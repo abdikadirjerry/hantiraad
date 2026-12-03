@@ -1,0 +1,314 @@
+# HantiRaad
+
+## Software Requirements Specification (SRS)
+
+**Version:** 0.1  
+**Project Type:** Real Estate Marketplace  
+**Target Market:** Hargeisa, Somaliland  
+**Currency:** USD  
+**Languages:** Somali and English  
+**Status:** Initial Draft
+
+---
+
+## 1. Introduction
+
+### 1.1 Purpose
+
+HantiRaad is a web-based real estate marketplace designed to connect property owners, real estate agents, and people interested in renting or purchasing properties.
+
+The platform will initially focus on Hargeisa, Somaliland.
+
+### 1.2 Problem Statement
+
+Finding houses, apartments, and land for rent or sale in Hargeisa can be difficult because property information is often scattered across social media, agents, and personal networks.
+
+Customers may struggle to:
+
+- Find available properties in one place.
+- Compare prices and property details.
+- Identify the location of a property.
+- Contact the appropriate seller or agent.
+- Determine whether a listing is still available.
+
+HantiRaad aims to make property discovery easier through a centralized online platform.
+
+### 1.3 Project Objectives
+
+- Centralize property listings.
+- Help customers discover properties efficiently.
+- Allow owners and agents to publish property listings.
+- Introduce an admin approval process.
+- Improve communication between customers and sellers.
+- Provide property search and filtering.
+
+---
+
+## 2. System Users and Roles
+
+### 2.1 Guest
+
+- Browse approved property listings.
+- Search and filter properties.
+- View property details and images.
+- Contact sellers through available public contact information.
+
+### 2.2 Registered Customer
+
+- Perform all guest activities.
+- Submit property inquiries.
+- Save properties to favorites.
+- Manage personal account information.
+
+### 2.3 Seller / Real Estate Agent
+
+- Register and log in.
+- Create property listings.
+- Upload multiple property images.
+- Edit and delete their own listings.
+- View listing approval status.
+- View inquiries received for their properties.
+
+### 2.4 Administrator
+
+- Access the admin dashboard.
+- Review submitted property listings.
+- Approve or reject listings.
+- Edit or remove inappropriate listings.
+- View and manage registered users.
+- Activate or deactivate user accounts.
+- View basic platform statistics.
+
+---
+
+## 3. Functional Requirements
+
+### FR-01: Authentication
+
+- Users shall be able to register and log in.
+- Passwords shall be securely hashed.
+- The system shall support role-based access.
+- Users shall be able to log out.
+
+### FR-02: Property Management
+
+- Sellers shall be able to create property listings.
+- Sellers shall be able to upload property images.
+- Sellers shall be able to edit and delete their own listings.
+- Each listing shall contain relevant property information.
+
+### FR-03: Property Categories
+
+The system shall support:
+
+- Houses
+- Apartments
+- Land
+
+### FR-04: Property Purpose
+
+The system shall support:
+
+- Rent
+- Sale
+
+### FR-05: Property Search and Filtering
+
+Customers shall be able to filter properties by:
+
+- Category
+- Purpose
+- Neighborhood
+- Minimum price
+- Maximum price
+
+### FR-06: Property Details
+
+Each property details page shall display:
+
+- Title
+- Description
+- Price
+- Category and purpose
+- Location
+- Images
+- Relevant property specifications
+- Seller contact information
+
+### FR-07: Listing Approval
+
+- Newly submitted listings shall have a pending status.
+- Pending listings shall not appear in public search results.
+- Administrators shall approve or reject submitted listings.
+- Only approved and available listings shall be publicly displayed.
+
+### FR-08: Customer Inquiries
+
+- Registered customers shall be able to submit inquiries.
+- Sellers shall be able to view inquiries related to their properties.
+- Customers shall be able to view their own inquiries.
+
+### FR-09: Favorites
+
+- Registered customers shall be able to save properties.
+- Customers shall be able to remove saved properties.
+- Customers shall be able to view their favorites.
+
+### FR-10: Seller Contact
+
+The platform shall support:
+
+- Phone contact
+- WhatsApp contact
+- In-app inquiries
+
+### FR-11: Property Availability
+
+Listings shall have an availability status:
+
+- Available
+- Rented
+- Sold
+
+---
+
+## 4. Non-Functional Requirements
+
+### NFR-01: Security
+
+- Passwords must never be stored as plain text.
+- Protected routes must require authentication.
+- Users must only access resources they are authorized to use.
+- Sellers must only modify their own listings.
+- Secrets must be stored in environment variables.
+
+### NFR-02: Performance
+
+- Public property listings should load efficiently.
+- Search and filtering should use appropriate database queries and indexes.
+- Images should be optimized for web delivery.
+
+### NFR-03: Usability
+
+- The interface should be simple and intuitive.
+- The application must be responsive on mobile, tablet, and desktop.
+
+### NFR-04: Maintainability
+
+- The application should use modular frontend and backend architecture.
+- Code should be organized and documented.
+- Git and GitHub shall be used for version control.
+
+### NFR-05: Reliability
+
+- The application should handle invalid input and unexpected errors safely.
+- The system should provide useful error messages.
+
+---
+
+## 5. Business Rules
+
+1. Only registered sellers and agents can submit property listings.
+2. Every newly submitted property starts with `pending` moderation status.
+3. Only administrators can approve or reject listings.
+4. Sellers cannot approve their own listings.
+5. Sellers can only edit or delete their own properties.
+6. Only approved and available properties appear publicly.
+7. A property can be approved but later marked as rented or sold.
+8. All property prices shall be represented in USD for the MVP.
+9. The MVP shall initially cover Hargeisa only.
+
+---
+
+## 6. Property Information
+
+A property listing should contain:
+
+| Field               | Description                           |
+| ------------------- | ------------------------------------- |
+| Title               | Property title                        |
+| Description         | Property description                  |
+| Category            | House, apartment, or land             |
+| Purpose             | Rent or sale                          |
+| Price               | Property price                        |
+| Currency            | USD                                   |
+| City                | Hargeisa                              |
+| Neighborhood        | Property neighborhood                 |
+| Bedrooms            | Number of bedrooms, where applicable  |
+| Bathrooms           | Number of bathrooms, where applicable |
+| Area                | Property size, where available        |
+| Images              | Property photographs                  |
+| Seller              | Listing owner or agent                |
+| Moderation Status   | Pending, approved, rejected           |
+| Availability Status | Available, rented, sold               |
+
+---
+
+## 7. MVP Scope
+
+### Included in MVP
+
+- User authentication
+- Role-based authorization
+- Property listing management
+- Property image uploads
+- Property search and filters
+- Property details
+- Admin approval
+- Seller dashboard
+- Admin dashboard
+- Customer inquiries
+- Favorites
+- Somali and English interface
+- Responsive design
+
+### Future Enhancements
+
+- Advanced AI property recommendations
+- Interactive maps and location-based search
+- Online payments
+- Property verification services
+- Mobile applications
+- Advanced analytics
+- Expansion to other cities
+
+---
+
+## 8. Technology Stack
+
+| Layer             | Technology     |
+| ----------------- | -------------- |
+| Frontend          | React.js       |
+| Styling           | Tailwind CSS   |
+| Backend           | Node.js        |
+| API Framework     | Express.js     |
+| Database          | MongoDB Atlas  |
+| ODM               | Mongoose       |
+| Authentication    | JWT            |
+| Password Security | bcrypt         |
+| Image Storage     | Cloudinary     |
+| Version Control   | Git and GitHub |
+
+### AI Integration (Proposed)
+
+The MVP may include an AI property description generator.
+
+Sellers can enter factual property details and receive a suggested description in Somali or English. Sellers must review and edit the generated description before submitting it.
+
+AI-generated content must not invent property features or verify property ownership.
+
+---
+
+## 9. Project Constraints
+
+- Development deadline: Approximately one month.
+- Initial target market: Hargeisa.
+- The project must follow the MERN stack.
+- The application must be suitable for a Telesom Academy graduation demonstration.
+- Features must be prioritized to ensure the MVP is completed on time.
+
+---
+
+## 10. Future Expansion
+
+HantiRaad may later expand into a larger real estate platform supporting additional cities, verified agents, property analytics, maps, advanced search, and mobile applications.
