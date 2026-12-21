@@ -1,13 +1,18 @@
 {
-  "name": "backend",
+  "name": "hantiraad-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "HantiRaad real estate marketplace API",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "nodemon server.js",
+    "start": "node server.js"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "hantiraad",
+    "real-estate",
+    "marketplace",
+    "api"
+  ],
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {

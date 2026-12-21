@@ -1,100 +1,160 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+
 const User = require("../models/User");
 const { protect, authorize } = require("../middleware/authMiddleware");
 
 const router = express.Router();
 
-// Register oo leh Server-side Validation
-router.post("/register", async (req, res) => {
-  try {
-    const { name, email, phone, password, role } = req.body;
+const createToken = (userId) => {
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
+};
 
-    if (!name || name.trim().length < 3) {
-      return res
-        .status(400)
-        .json({ message: "Magacu waa inuu ka koobnaadaa ugu yaraan 3 xaraf." });
-    }
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email || !emailRegex.test(email)) {
-      return res.status(400).json({ message: "Fadlan gali email sax ah." });
-    }
-    if (!phone || phone.replace(/\D/g, "").length < 7) {
-      return res
-        .status(400)
-        .json({ message: "Fadlan gali lambar telefoon oo sax ah." });
-    }
-    if (!password || password.length < 6) {
+const getSafeUser = (user) => ({
+  _id: user._id,
+  name: user.name,
+  email: user.email,
+  phone: user.phone,
+  role: user.role,
+});
+
+const normalizeEmail = (email) => {
+  return typeof email === "string" ? email.trim().toLowerCase() : "";
+};
+
+const validateEmail = (email) => {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+};
+
+// Register
+router.post("/register", async (req, res, next) => {
+  try {
+    const { name, phone, password } = req.body;
+    const email = normalizeEmail(req.body.email);
+
+    if (typeof name !== "string" || name.trim().length < 3) {
       return res.status(400).json({
-        message: "Password-ku waa inuu ka koobnaadaa ugu yaraan 6 xaraf.",
+        message: "Name must contain at least 3 characters.",
       });
     }
 
-    const userExists = await User.findOne({ email: email.toLowerCase() });
-    if (userExists)
-      return res
-        .status(400)
-        .json({ message: "Email-kan horay ayaa loo diiwaangeliyay." });
+    if (name.trim().length > 80) {
+      return res.status(400).json({
+        message: "Name cannot exceed 80 characters.",
+      });
+    }
 
-    const salt = await bcrypt.genSalt(12); // Strong hashing
-    const hashedPassword = await bcrypt.hash(password, salt);
-    const safeRole = role === "agent" ? "agent" : "user";
+    if (!validateEmail(email)) {
+      return res.status(400).json({
+        message: "Please provide a valid email address.",
+      });
+    }
+
+    if (
+      typeof phone !== "string" ||
+      phone.replace(/\D/g, "").length < 7 ||
+      phone.length > 20
+    ) {
+      return res.status(400).json({
+        message: "Please provide a valid phone number.",
+      });
+    }
+
+    if (
+      typeof password !== "string" ||
+      password.length < 8 ||
+      password.length > 128
+    ) {
+      return res.status(400).json({
+        message: "Password must contain between 8 and 128 characters.",
+      });
+    }
+
+    const existingUser = await User.findOne({ email });
+
+    if (existingUser) {
+      return res.status(409).json({
+        message: "An account with this email already exists.",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 12);
+
+    // Public registration must never create an admin account.
+    const safeRole = req.body.role === "agent" ? "agent" : "user";
 
     const user = await User.create({
       name: name.trim(),
-      email: email.toLowerCase().trim(),
+      email,
       phone: phone.trim(),
       password: hashedPassword,
       role: safeRole,
     });
 
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-      expiresIn: "7d",
-    });
-    res.status(201).json({
-      _id: user._id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      role: user.role,
+    const token = createToken(user._id);
+
+    return res.status(201).json({
+      ...getSafeUser(user),
       token,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "An account with this email already exists.",
+      });
+    }
+
+    return next(error);
   }
 });
 
 // Login
-router.post("/login", async (req, res) => {
+router.post("/login", async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-    const user = await User.findOne({ email });
+    const email = normalizeEmail(req.body.email);
+    const { password } = req.body;
 
-    if (user && (await bcrypt.compare(password, user.password))) {
-      const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-        expiresIn: "30d",
+    if (!validateEmail(email) || typeof password !== "string") {
+      return res.status(400).json({
+        message: "Please provide a valid email and password.",
       });
-      res.json({
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        token,
-      });
-    } else {
-      res.status(401).json({ message: "Email ama Password waa khalad" });
     }
+
+    const user = await User.findOne({ email }).select("+password");
+
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+      return res.status(401).json({
+        message: "Invalid email or password.",
+      });
+    }
+
+    if (!user.isActive) {
+      return res.status(403).json({
+        message: "Your account has been deactivated.",
+      });
+    }
+
+    const token = createToken(user._id);
+
+    return res.json({
+      ...getSafeUser(user),
+      token,
+    });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return next(error);
   }
 });
 
-// Admin: Soo saar dhammaan isticmaalayaasha
-router.get("/users", protect, authorize("admin"), async (req, res) => {
-  const users = await User.find().select("-password");
-  res.json(users);
+// Admin: View all users
+router.get("/users", protect, authorize("admin"), async (req, res, next) => {
+  try {
+    const users = await User.find().select("-password").sort({ createdAt: -1 });
+
+    return res.json(users);
+  } catch (error) {
+    return next(error);
+  }
 });
 
 module.exports = router;
