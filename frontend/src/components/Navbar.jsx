@@ -1,18 +1,31 @@
 import { Link, useNavigate } from "react-router-dom";
-import { Home, LogOut, ShieldCheck, PlusCircle, Heart } from "lucide-react";
+import {
+  Home,
+  LogOut,
+  ShieldCheck,
+  PlusCircle,
+  Heart,
+  UserCircle,
+} from "lucide-react";
 
 import { useAuth } from "../context/useAuth";
 import { useFavorites } from "../context/useFavorites";
+import API from "../api/axios";
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { favorites } = useFavorites();
-
   const navigate = useNavigate();
 
-  const handleLogout = () => {
-    logout();
-    navigate("/login");
+  const handleLogout = async () => {
+    try {
+      await API.post("/auth/logout");
+    } catch (error) {
+      console.error("Server logout failed:", error);
+    } finally {
+      logout();
+      navigate("/login", { replace: true });
+    }
   };
 
   return (
@@ -79,6 +92,14 @@ export default function Navbar() {
                   Admin Panel
                 </Link>
               )}
+
+              <Link
+                to="/profile"
+                className="flex items-center gap-1.5 text-gray-600 hover:text-emerald-700 font-medium text-sm"
+              >
+                <UserCircle className="w-4 h-4" />
+                <span>Profile</span>
+              </Link>
 
               <span className="text-sm text-gray-500 hidden sm:inline">
                 ({user.name})

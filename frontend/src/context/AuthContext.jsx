@@ -4,7 +4,6 @@ import { AuthContext } from "./auth-context";
 function getStoredUser() {
   try {
     const savedUser = localStorage.getItem("user");
-
     return savedUser ? JSON.parse(savedUser) : null;
   } catch (error) {
     console.error("Unable to read saved user:", error);
@@ -21,6 +20,21 @@ export function AuthProvider({ children }) {
     setUser(userData);
   };
 
+  const updateUser = (updatedData) => {
+    setUser((currentUser) => {
+      if (!currentUser) return null;
+
+      const nextUser = {
+        ...currentUser,
+        ...updatedData,
+      };
+
+      localStorage.setItem("user", JSON.stringify(nextUser));
+
+      return nextUser;
+    });
+  };
+
   const logout = () => {
     localStorage.removeItem("user");
     setUser(null);
@@ -29,6 +43,7 @@ export function AuthProvider({ children }) {
   const value = {
     user,
     login,
+    updateUser,
     logout,
   };
 

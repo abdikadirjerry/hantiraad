@@ -28,6 +28,11 @@ const userSchema = new mongoose.Schema(
       required: [true, "Password is required."],
       select: false,
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     role: {
       type: String,
       enum: ["user", "agent", "admin"],

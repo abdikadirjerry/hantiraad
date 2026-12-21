@@ -11,7 +11,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    const token = authorization.split(" ")[1];
+    const token = authorization.slice(7).trim();
 
     if (!token) {
       return res.status(401).json({
@@ -35,7 +35,18 @@ const protect = async (req, res, next) => {
       });
     }
 
+    // Tokens created before tokenVersion was introduced are treated as version 0.
+    const currentTokenVersion = user.tokenVersion ?? 0;
+    const tokenVersion = decoded.tokenVersion ?? 0;
+
+    if (tokenVersion !== currentTokenVersion) {
+      return res.status(401).json({
+        message: "Your session is no longer valid. Please log in again.",
+      });
+    }
+
     req.user = user;
+    req.token = token;
 
     return next();
   } catch (error) {

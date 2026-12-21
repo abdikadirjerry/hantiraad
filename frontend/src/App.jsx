@@ -11,6 +11,7 @@ import Home from "./pages/Home";
 import PropertyDetails from "./pages/PropertyDetails";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
+import Profile from "./pages/Profile";
 import AgentDashboard from "./pages/AgentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import MyInquiries from "./pages/MyInquiries";
@@ -81,6 +82,17 @@ export default function App() {
             />
 
             <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <PublicLayout>
+                    <Profile />
+                  </PublicLayout>
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
               path="/my-inquiries"
               element={
                 <ProtectedRoute allowedRoles={["user"]}>
@@ -117,6 +129,8 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </FavoritesProvider>
       </BrowserRouter>
