@@ -1,0 +1,77 @@
+import { Link } from "react-router-dom";
+import { MapPin, BedDouble, Bath, Maximize } from "lucide-react";
+
+export default function PropertyCard({ property }) {
+  const defaultImg =
+    "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
+
+  return (
+    <div className="bg-white rounded-xl shadow-sm border overflow-hidden hover:shadow-md transition">
+      <div className="relative h-52">
+        <img
+          src={property.images?.[0] || defaultImg}
+          alt={property.title}
+          className="w-full h-full object-cover"
+        />
+        <span
+          className={`absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold uppercase text-white ${property.listingType === "rent" ? "bg-blue-600" : "bg-emerald-600"}`}
+        >
+          {property.listingType === "rent" ? "Kiro" : "Iib"}
+        </span>
+        <span className="absolute top-3 right-3 bg-gray-900/75 text-white px-2.5 py-1 rounded-md text-xs capitalize">
+          {property.propertyCategory === "house"
+            ? "Guri"
+            : property.propertyCategory === "land"
+              ? "Dhul"
+              : "Apartment"}
+        </span>
+      </div>
+
+      <div className="p-4">
+        <div className="flex justify-between items-start mb-1">
+          <h3 className="font-bold text-lg text-gray-800 line-clamp-1">
+            {property.title}
+          </h3>
+        </div>
+        <p className="text-emerald-700 font-extrabold text-xl mb-2">
+          ${property.price.toLocaleString()}{" "}
+          {property.listingType === "rent" && (
+            <span className="text-xs font-normal text-gray-500">/ bishii</span>
+          )}
+        </p>
+
+        <div className="flex items-center text-gray-500 text-sm mb-3">
+          <MapPin className="w-4 h-4 mr-1 text-emerald-600" />
+          <span>{property.location?.district}</span>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-gray-600 border-t pt-3 mb-4">
+          {property.propertyCategory !== "land" ? (
+            <>
+              <span className="flex items-center gap-1">
+                <BedDouble className="w-4 h-4" />{" "}
+                {property.specifications?.bedrooms || 0} Qol
+              </span>
+              <span className="flex items-center gap-1">
+                <Bath className="w-4 h-4" />{" "}
+                {property.specifications?.bathrooms || 0} Suuli
+              </span>
+            </>
+          ) : (
+            <span className="flex items-center gap-1">
+              <Maximize className="w-4 h-4" /> Cabbirka:{" "}
+              {property.specifications?.areaSize || "N/A"}
+            </span>
+          )}
+        </div>
+
+        <Link
+          to={`/property/${property._id}`}
+          className="block text-center w-full bg-gray-900 text-white py-2 rounded-lg font-medium hover:bg-emerald-700 transition"
+        >
+          Faahfaahin & Dalbo
+        </Link>
+      </div>
+    </div>
+  );
+}
