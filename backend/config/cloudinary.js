@@ -7,11 +7,32 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// Ku hay sawirka xusuusta ku meel gaarka ah (MemoryStorage) inta Cloudinary loo dirayo
+const allowedMimeTypes = ["image/jpeg", "image/png", "image/webp"];
+
 const storage = multer.memoryStorage();
+
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // Ugu badnaan 5MB sawirkiiba
+
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 5,
+  },
+
+  fileFilter: (req, file, callback) => {
+    if (!allowedMimeTypes.includes(file.mimetype)) {
+      const error = new Error("Only JPEG, PNG and WebP images are allowed.");
+
+      error.status = 400;
+
+      return callback(error);
+    }
+
+    return callback(null, true);
+  },
 });
 
-module.exports = { cloudinary, upload };
+module.exports = {
+  cloudinary,
+  upload,
+};
