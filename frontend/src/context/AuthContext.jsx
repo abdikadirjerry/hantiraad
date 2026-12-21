@@ -1,12 +1,20 @@
-import { createContext, useState, useContext } from "react";
+import { useState } from "react";
+import { AuthContext } from "./auth-context";
 
-const AuthContext = createContext();
-
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
+function getStoredUser() {
+  try {
     const savedUser = localStorage.getItem("user");
+
     return savedUser ? JSON.parse(savedUser) : null;
-  });
+  } catch (error) {
+    console.error("Unable to read saved user:", error);
+    localStorage.removeItem("user");
+    return null;
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(getStoredUser);
 
   const login = (userData) => {
     localStorage.setItem("user", JSON.stringify(userData));
@@ -18,11 +26,11 @@ export const AuthProvider = ({ children }) => {
     setUser(null);
   };
 
-  return (
-    <AuthContext.Provider value={{ user, login, logout }}>
-      {children}
-    </AuthContext.Provider>
-  );
-};
+  const value = {
+    user,
+    login,
+    logout,
+  };
 
-export const useAuth = () => useContext(AuthContext);
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}

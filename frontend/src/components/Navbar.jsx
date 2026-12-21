@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
-import { Home, LogOut, User, ShieldCheck, PlusCircle } from "lucide-react";
+import { useAuth } from "../context/useAuth";
+import { Home, LogOut, ShieldCheck, PlusCircle } from "lucide-react";
 
 export default function Navbar() {
   const { user, logout } = useAuth();

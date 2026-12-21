@@ -11,7 +11,6 @@ import {
   Clock,
   DollarSign,
   Search,
-  ShieldAlert,
 } from "lucide-react";
 import {
   BarChart,
@@ -43,7 +42,29 @@ export default function AdminDashboard() {
   };
 
   useEffect(() => {
-    loadAdminData();
+    let isActive = true;
+
+    const fetchInitialData = async () => {
+      try {
+        const [propRes, userRes] = await Promise.all([
+          API.get("/properties/admin/all"),
+          API.get("/auth/users"),
+        ]);
+
+        if (!isActive) return;
+
+        setProperties(propRes.data);
+        setUsers(userRes.data);
+      } catch (error) {
+        console.error("Failed to load admin dashboard:", error);
+      }
+    };
+
+    fetchInitialData();
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   const updateStatus = async (id, status) => {

@@ -43,7 +43,29 @@ export default function AgentDashboard() {
   };
 
   useEffect(() => {
-    loadData();
+    let isActive = true;
+
+    const fetchInitialData = async () => {
+      try {
+        const [propRes, inqRes] = await Promise.all([
+          API.get("/properties/agent/my-properties"),
+          API.get("/inquiries/agent"),
+        ]);
+
+        if (!isActive) return;
+
+        setMyProperties(propRes.data);
+        setInquiries(inqRes.data);
+      } catch (error) {
+        console.error("Failed to load agent dashboard:", error);
+      }
+    };
+
+    fetchInitialData();
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   // Form Validation Function

@@ -5,7 +5,6 @@ import {
   Search,
   Home as HomeIcon,
   Building2,
-  Map,
   ShieldCheck,
   Sparkles,
   RotateCcw,
@@ -48,7 +47,29 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchProperties();
+    let isActive = true;
+
+    const fetchInitialProperties = async () => {
+      try {
+        const { data } = await API.get("/properties");
+
+        if (!isActive) return;
+
+        setProperties(data);
+      } catch (error) {
+        console.error("Khalad ayaa dhacay:", error);
+      } finally {
+        if (isActive) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchInitialProperties();
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   const handleSearch = (e) => {
