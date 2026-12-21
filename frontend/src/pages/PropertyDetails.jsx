@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
+import { useLanguage } from "../context/useLanguage";
 import {
   MapPin,
   Phone,
@@ -30,6 +31,7 @@ const isValidPhone = (value) => {
 export default function PropertyDetails() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { t, language } = useLanguage();
 
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -52,6 +54,7 @@ export default function PropertyDetails() {
       setSelectedIndex(0);
       setSent(false);
       setMessage("");
+      setPhone("");
       setInquiryError("");
 
       try {
@@ -62,10 +65,7 @@ export default function PropertyDetails() {
         }
       } catch (error) {
         if (isActive) {
-          setLoadError(
-            error.response?.data?.message ||
-              "Faahfaahinta hantida lama soo heli karin. Fadlan mar kale isku day.",
-          );
+          setLoadError(error.response?.data?.message || t("details.loadError"));
         }
       } finally {
         if (isActive) {
@@ -79,7 +79,7 @@ export default function PropertyDetails() {
     return () => {
       isActive = false;
     };
-  }, [id]);
+  }, [id, t]);
 
   const handleInquiry = async (event) => {
     event.preventDefault();
@@ -89,12 +89,12 @@ export default function PropertyDetails() {
     const trimmedPhone = phone.trim();
 
     if (trimmedMessage.length < 10 || trimmedMessage.length > 1000) {
-      setInquiryError("Fariintu waa inay u dhexeysaa 10 ilaa 1000 xaraf.");
+      setInquiryError(t("details.inquiryLength"));
       return;
     }
 
     if (trimmedPhone && !isValidPhone(trimmedPhone)) {
-      setInquiryError("Fadlan geli telefoon sax ah oo leh 7 ilaa 15 lambar.");
+      setInquiryError(t("details.phoneInvalid"));
       return;
     }
 
@@ -111,8 +111,7 @@ export default function PropertyDetails() {
       setMessage("");
     } catch (error) {
       setInquiryError(
-        error.response?.data?.message ||
-          "Codsiga lama diri karin. Fadlan mar kale isku day.",
+        error.response?.data?.message || t("details.inquiryError"),
       );
     } finally {
       setSubmitting(false);
@@ -152,9 +151,7 @@ export default function PropertyDetails() {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center p-10 text-center">
         <Loader2 className="h-8 w-8 animate-spin text-emerald-600" />
-        <p className="mt-3 text-sm text-slate-500">
-          Faahfaahinta hantida waa la soo rarayaa...
-        </p>
+        <p className="mt-3 text-sm text-slate-500">{t("details.loading")}</p>
       </div>
     );
   }
@@ -163,26 +160,33 @@ export default function PropertyDetails() {
     return (
       <div className="mx-auto max-w-2xl p-10 text-center">
         <AlertCircle className="mx-auto h-10 w-10 text-red-500" />
+
         <h2 className="mt-4 text-xl font-bold text-slate-900">
-          Hantida lama soo heli karin
+          {t("details.notFound")}
         </h2>
+
         <p className="mt-2 text-sm text-red-600">
-          {loadError || "Hantidan lama helin ama hadda lama heli karo."}
+          {loadError || t("details.notFoundDescription")}
         </p>
+
         <Link
           to="/"
           className="mt-5 inline-block rounded-xl bg-emerald-700 px-5 py-2.5 font-semibold text-white hover:bg-emerald-800"
         >
-          Ku noqo bogga hore
+          {t("details.backHome")}
         </Link>
       </div>
     );
   }
 
   const whatsappPhone = formatWhatsAppNumber(property.agent?.phone);
+
   const whatsappMessage = encodeURIComponent(
-    `Asc ${property.agent?.name || "Dilaal"}, waxaan ka arkay Hantiraad: "${property.title}" (${property.location?.district || ""}) oo qiimihiisu yahay $${(Number(property.price) || 0).toLocaleString()}. Ma heli karaa faahfaahin dheeraad ah?`,
+    language === "en"
+      ? `Hello ${property.agent?.name || "Agent"}, I found this property on Hantiraad: "${property.title}" (${property.location?.district || ""}) priced at $${(Number(property.price) || 0).toLocaleString()}. Could you please provide more information?`
+      : `Asc ${property.agent?.name || "Dilaal"}, waxaan ka arkay Hantiraad: "${property.title}" (${property.location?.district || ""}) oo qiimihiisu yahay $${(Number(property.price) || 0).toLocaleString()}. Ma heli karaa faahfaahin dheeraad ah?`,
   );
+
   const whatsappUrl = `https://wa.me/${whatsappPhone}?text=${whatsappMessage}`;
 
   const canSubmitInquiry =
@@ -192,6 +196,17 @@ export default function PropertyDetails() {
 
   const isUnavailable =
     property.status !== "approved" || property.availability !== "available";
+
+  const categoryLabels = {
+    house: t("propertyCard.house"),
+    apartment: t("propertyCard.apartment"),
+    land: t("propertyCard.land"),
+  };
+
+  const categoryLabel =
+    categoryLabels[property.propertyCategory] ||
+    property.propertyCategory ||
+    "—";
 
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-8 px-4 py-10 lg:grid-cols-3">
@@ -208,7 +223,7 @@ export default function PropertyDetails() {
               <button
                 type="button"
                 onClick={previousImage}
-                aria-label="Sawirkii hore"
+                aria-label={t("details.previousImage")}
                 className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white transition hover:bg-black/75"
               >
                 <ChevronLeft className="h-5 w-5" />
@@ -217,7 +232,7 @@ export default function PropertyDetails() {
               <button
                 type="button"
                 onClick={nextImage}
-                aria-label="Sawirka xiga"
+                aria-label={t("details.nextImage")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/50 p-2 text-white transition hover:bg-black/75"
               >
                 <ChevronRight className="h-5 w-5" />
@@ -237,7 +252,8 @@ export default function PropertyDetails() {
                 type="button"
                 key={`${image}-${index}`}
                 onClick={() => setSelectedIndex(index)}
-                aria-label={`Dooro sawirka ${index + 1}`}
+                aria-label={`${t("details.chooseImage")} ${index + 1}`}
+                aria-pressed={selectedIndex === index}
                 className={`h-16 w-20 flex-shrink-0 overflow-hidden rounded-lg border-2 transition ${
                   selectedIndex === index
                     ? "border-emerald-600 ring-2 ring-emerald-200"
@@ -246,7 +262,7 @@ export default function PropertyDetails() {
               >
                 <img
                   src={image}
-                  alt={`Sawir ${index + 1}`}
+                  alt={`${t("details.chooseImage")} ${index + 1}`}
                   className="h-full w-full object-cover"
                 />
               </button>
@@ -256,6 +272,7 @@ export default function PropertyDetails() {
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-3xl font-bold text-gray-900">{property.title}</h1>
+
           <span className="text-2xl font-extrabold text-emerald-700">
             ${(Number(property.price) || 0).toLocaleString()}
           </span>
@@ -263,36 +280,37 @@ export default function PropertyDetails() {
 
         <p className="mb-6 flex items-center text-gray-600">
           <MapPin className="mr-1 h-5 w-5 text-emerald-600" />
-          {property.location?.district || "Goobta lama sheegin"}
+          {property.location?.district || t("details.locationUnknown")}
           {property.location?.landmark && ` - (${property.location.landmark})`}
         </p>
 
         <div className="mb-6 grid grid-cols-3 gap-4 rounded-xl bg-gray-50 p-4 text-center">
           <div>
-            <p className="text-xs text-gray-500">Nooca</p>
-            <p className="font-bold capitalize">
-              {property.propertyCategory || "—"}
-            </p>
+            <p className="text-xs text-gray-500">{t("details.type")}</p>
+            <p className="font-bold capitalize">{categoryLabel}</p>
           </div>
 
           <div>
-            <p className="text-xs text-gray-500">Qolalka / Cabbirka</p>
+            <p className="text-xs text-gray-500">{t("details.roomsOrArea")}</p>
             <p className="font-bold">
               {property.propertyCategory === "land"
                 ? property.specifications?.areaSize || "—"
-                : `${property.specifications?.bedrooms ?? 0} Qol`}
+                : `${property.specifications?.bedrooms ?? 0} ${t("details.room")}`}
             </p>
           </div>
 
           <div>
-            <p className="text-xs text-gray-500">Ujeedada</p>
+            <p className="text-xs text-gray-500">{t("details.purpose")}</p>
             <p className="font-bold">
-              {property.listingType === "rent" ? "Kiro" : "Iib"}
+              {property.listingType === "rent"
+                ? t("details.rent")
+                : t("details.sale")}
             </p>
           </div>
         </div>
 
-        <h3 className="mb-2 text-lg font-bold">Faahfaahin Dheeraad ah</h3>
+        <h3 className="mb-2 text-lg font-bold">{t("details.description")}</h3>
+
         <p className="whitespace-pre-line leading-relaxed text-gray-700">
           {property.description}
         </p>
@@ -300,7 +318,7 @@ export default function PropertyDetails() {
 
       <div className="h-fit rounded-xl border bg-white p-6 shadow-sm">
         <h3 className="mb-4 border-b pb-3 text-xl font-bold">
-          La Xiriir Dilaalka / Iibiyaha
+          {t("details.contactSeller")}
         </h3>
 
         <div className="mb-4 flex items-center gap-3">
@@ -310,11 +328,12 @@ export default function PropertyDetails() {
 
           <div>
             <p className="font-bold text-gray-800">
-              {property.agent?.name || "Dilaal"}
+              {property.agent?.name || t("details.agent")}
             </p>
+
             <p className="flex items-center gap-1 text-sm text-gray-500">
               <Phone className="h-3.5 w-3.5" />
-              {property.agent?.phone || "Telefoon lama hayo"}
+              {property.agent?.phone || t("details.noPhone")}
             </p>
           </div>
         </div>
@@ -333,15 +352,18 @@ export default function PropertyDetails() {
             >
               <path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.274.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.1.824z" />
             </svg>
-            <span>Kala Hadal WhatsApp</span>
+
+            <span>{t("details.whatsapp")}</span>
           </a>
         )}
 
         <div className="relative mb-4 flex items-center py-2">
           <div className="flex-grow border-t border-gray-200" />
+
           <span className="mx-3 flex-shrink text-xs uppercase text-gray-400">
-            Ama fariin halkan ka dir
+            {t("details.sendMessage")}
           </span>
+
           <div className="flex-grow border-t border-gray-200" />
         </div>
 
@@ -351,9 +373,8 @@ export default function PropertyDetails() {
             className="flex items-start gap-2 rounded-lg bg-emerald-50 p-4 text-emerald-800"
           >
             <CheckCircle className="mt-0.5 h-5 w-5 flex-shrink-0" />
-            <p className="text-sm">
-              Codsigaaga waa la diray! Dilaalku wuu kula soo xiriiri doonaa.
-            </p>
+
+            <p className="text-sm">{t("details.sent")}</p>
           </div>
         ) : canSubmitInquiry ? (
           <form onSubmit={handleInquiry} className="space-y-3">
@@ -362,14 +383,15 @@ export default function PropertyDetails() {
                 htmlFor="inquiry-phone"
                 className="mb-1 block text-sm font-semibold text-slate-700"
               >
-                Telefoonkaaga
+                {t("details.yourPhone")}
               </label>
+
               <input
                 id="inquiry-phone"
                 type="tel"
                 required
                 maxLength={30}
-                placeholder="Lambarkaaga (WhatsApp / Wacitaan)"
+                placeholder={t("details.phonePlaceholder")}
                 className="w-full rounded-lg border p-2.5 outline-none focus:border-emerald-600"
                 value={phone || user?.phone || ""}
                 onChange={(event) => setPhone(event.target.value)}
@@ -383,26 +405,29 @@ export default function PropertyDetails() {
                   htmlFor="inquiry-message"
                   className="text-sm font-semibold text-slate-700"
                 >
-                  Fariintaada
+                  {t("details.yourMessage")}
                 </label>
+
                 <span className="text-xs text-slate-400">
                   {message.trim().length}/1000
                 </span>
               </div>
+
               <textarea
                 id="inquiry-message"
                 rows={4}
                 required
                 minLength={10}
                 maxLength={1000}
-                placeholder="Waxaan rabaa inaan soo arko gurigan..."
+                placeholder={t("details.messagePlaceholder")}
                 className="w-full rounded-lg border p-2.5 outline-none focus:border-emerald-600"
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
                 disabled={submitting}
               />
+
               <p className="mt-1 text-xs text-slate-500">
-                Fariintu waa inay ugu yaraan 10 xaraf noqotaa.
+                {t("details.messageMin")}
               </p>
             </div>
 
@@ -426,27 +451,29 @@ export default function PropertyDetails() {
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 py-2.5 font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {submitting ? "Waa la dirayaa..." : "Dir Codsiga"}
+
+              {submitting ? t("details.sending") : t("details.sendInquiry")}
             </button>
           </form>
         ) : isUnavailable ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-            Hantidan hadda lama heli karo ama wali ma helin ansixinta Admin-ka.
+            {t("details.unavailable")}
           </div>
         ) : user ? (
           <div className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-600">
-            Foomka codsiga waxaa isticmaali kara macaamiisha oo keliya.
+            {t("details.customerOnly")}
           </div>
         ) : (
           <div className="rounded-lg bg-gray-50 p-4 text-center">
             <p className="mb-3 text-sm text-gray-600">
-              Si aad u dalbato gurigan ama dhulkan, fadlan soo gal akoonkaaga.
+              {t("details.loginRequired")}
             </p>
+
             <Link
               to="/login"
               className="inline-block rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white"
             >
-              Soo Gal Hadda
+              {t("details.loginNow")}
             </Link>
           </div>
         )}
