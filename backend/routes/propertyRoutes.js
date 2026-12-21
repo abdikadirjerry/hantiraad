@@ -444,9 +444,37 @@ router.post(
 
       const price = Number(req.body.price);
 
-      if (!Number.isFinite(price) || price <= 0) {
+      if (
+        !Number.isFinite(price) ||
+        price < 1 ||
+        price > 100000000000
+      ) {
         return res.status(400).json({
           message: "Enter a valid property price.",
+        });
+      }
+
+      const bedrooms = Number(specifications.bedrooms ?? 0);
+      const bathrooms = Number(specifications.bathrooms ?? 0);
+      const areaSize = specifications.areaSize ?? "";
+
+      if (
+        !Number.isInteger(bedrooms) ||
+        bedrooms < 0 ||
+        bedrooms > 100 ||
+        !Number.isInteger(bathrooms) ||
+        bathrooms < 0 ||
+        bathrooms > 100
+      ) {
+        return res.status(400).json({
+          message:
+            "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
+        });
+      }
+
+      if (typeof areaSize !== "string" || areaSize.length > 100) {
+        return res.status(400).json({
+          message: "Area size must not exceed 100 characters.",
         });
       }
 
@@ -522,9 +550,9 @@ router.post(
           landmark: location.landmark || "",
         },
         specifications: {
-          bedrooms: Number(specifications.bedrooms) || 0,
-          bathrooms: Number(specifications.bathrooms) || 0,
-          areaSize: specifications.areaSize || "",
+          bedrooms,
+          bathrooms,
+          areaSize: areaSize.trim(),
         },
         images: uploadedImages.map((image) => image.url),
         imagePublicIds: uploadedImages.map((image) => image.publicId),
