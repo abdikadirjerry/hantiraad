@@ -1,23 +1,29 @@
 import { Link } from "react-router-dom";
-import { Heart, ArrowLeft, BookmarkX } from "lucide-react";
+import {
+  Heart,
+  ArrowLeft,
+  BookmarkX,
+  AlertCircle,
+  RefreshCw,
+} from "lucide-react";
 
 import PropertyCard from "../components/PropertyCard";
 import { useFavorites } from "../context/useFavorites";
 
 export default function Favorites() {
-  const { favorites, loading } = useFavorites();
+  const { favorites, loading, error, refreshFavorites } = useFavorites();
 
   return (
     <section className="min-h-[70vh] bg-slate-50 py-12">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <div className="flex items-center gap-3 mb-2">
-              <div className="w-11 h-11 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
-                <Heart className="w-6 h-6 fill-current" />
+            <div className="mb-2 flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                <Heart className="h-6 w-6 fill-current" />
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+              <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
                 Guryaha aan Keydsaday
               </h1>
             </div>
@@ -30,62 +36,84 @@ export default function Favorites() {
 
           <Link
             to="/"
-            className="inline-flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-2.5 rounded-xl font-semibold text-sm hover:bg-slate-100 transition"
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="h-4 w-4" />
             Ku Noqo Guryaha
           </Link>
         </div>
 
-        <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-6">
+        <div className="mb-6 flex items-center justify-between border-b border-slate-200 pb-4">
           <h2 className="font-bold text-slate-800">Hantidaada Keydsan</h2>
 
-          <span className="text-sm font-semibold bg-rose-50 text-rose-700 px-3 py-1 rounded-full">
+          <span className="rounded-full bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-700">
             {favorites.length} Hanti
           </span>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {[1, 2, 3].map((item) => (
               <div
                 key={item}
-                className="bg-white rounded-xl border overflow-hidden animate-pulse"
+                className="animate-pulse overflow-hidden rounded-xl border bg-white"
               >
                 <div className="h-52 bg-slate-200" />
-                <div className="p-4 space-y-3">
-                  <div className="h-5 bg-slate-200 rounded w-3/4" />
-                  <div className="h-6 bg-slate-200 rounded w-1/3" />
-                  <div className="h-10 bg-slate-200 rounded" />
+                <div className="space-y-3 p-4">
+                  <div className="h-5 w-3/4 rounded bg-slate-200" />
+                  <div className="h-6 w-1/3 rounded bg-slate-200" />
+                  <div className="h-10 rounded bg-slate-200" />
                 </div>
               </div>
             ))}
           </div>
+        ) : error ? (
+          <div
+            className="mx-auto max-w-2xl rounded-2xl border border-red-200 bg-white p-10 text-center"
+            role="alert"
+          >
+            <AlertCircle className="mx-auto h-10 w-10 text-red-500" />
+
+            <h3 className="mt-4 text-xl font-bold text-slate-900">
+              Favorites lama soo rari karin
+            </h3>
+
+            <p className="mt-2 text-sm leading-6 text-slate-600">{error}</p>
+
+            <button
+              type="button"
+              onClick={refreshFavorites}
+              className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Mar kale isku day
+            </button>
+          </div>
         ) : favorites.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-10 sm:p-16 text-center max-w-2xl mx-auto">
-            <div className="w-16 h-16 mx-auto rounded-full bg-rose-50 text-rose-500 flex items-center justify-center mb-5">
-              <BookmarkX className="w-8 h-8" />
+          <div className="mx-auto max-w-2xl rounded-2xl border border-slate-200 bg-white p-10 text-center sm:p-16">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-rose-50 text-rose-500">
+              <BookmarkX className="h-8 w-8" />
             </div>
 
-            <h3 className="text-xl font-bold text-slate-900 mb-2">
+            <h3 className="mb-2 text-xl font-bold text-slate-900">
               Weli waxba ma keydsan
             </h3>
 
-            <p className="text-slate-500 text-sm leading-6 mb-6">
+            <p className="mb-6 text-sm leading-6 text-slate-500">
               Markaad hesho guri ama dhul aad xiisaynayso, taabo calaamadda
               wadnaha si aad halkan ugu keydsato.
             </p>
 
             <Link
               to="/"
-              className="inline-flex items-center justify-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-6 py-3 rounded-xl font-bold text-sm transition"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"
             >
-              <Heart className="w-4 h-4" />
+              <Heart className="h-4 w-4" />
               Baadh Guryaha
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {favorites.map((property) => (
               <PropertyCard key={property._id} property={property} />
             ))}

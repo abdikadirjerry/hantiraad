@@ -47,6 +47,13 @@ export default function AgentDashboard() {
   const [inquiryActionError, setInquiryActionError] = useState("");
   const [inquiryActionSuccess, setInquiryActionSuccess] = useState("");
 
+  const [processingAvailabilityId, setProcessingAvailabilityId] =
+    useState(null);
+  const [availabilityMessage, setAvailabilityMessage] = useState({
+    type: "",
+    text: "",
+  });
+
   const isEditing = Boolean(editingPropertyId);
 
   // Create and clean up temporary previews for newly selected images.
@@ -389,6 +396,46 @@ export default function AgentDashboard() {
       alert("Hantida si guul leh ayaa loo tirtiray.");
     } catch (error) {
       alert(error.response?.data?.message || "Hantida lama tirtiri karin.");
+    }
+  };
+
+  const handleAvailabilityChange = async (property, availability) => {
+    if (property.availability === availability) return;
+
+    setProcessingAvailabilityId(property._id);
+    setAvailabilityMessage({ type: "", text: "" });
+
+    try {
+      const response = await API.patch(
+        `/properties/${property._id}/availability`,
+        { availability },
+      );
+
+      setMyProperties((currentProperties) =>
+        currentProperties.map((currentProperty) =>
+          currentProperty._id === property._id
+            ? {
+                ...currentProperty,
+                availability:
+                  response.data.property?.availability || availability,
+              }
+            : currentProperty,
+        ),
+      );
+
+      setAvailabilityMessage({
+        type: "success",
+        text: `Availability-ga "${property.title}" si guul leh ayaa loo beddelay "${availability}".`,
+      });
+    } catch (error) {
+      setAvailabilityMessage({
+        type: "error",
+        text:
+          error.response?.data?.message ||
+          "Availability-ga lama beddeli karin. Fadlan mar kale isku day.",
+      });
+    } finally {
+      setProcessingAvailabilityId(null);
     }
   };
 
@@ -878,136 +925,177 @@ export default function AgentDashboard() {
 
       {/* MY PROPERTIES */}
       {activeTab === "list" && (
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex items-center justify-between border-b border-slate-200 p-5">
-            <div>
-              <h3 className="font-bold text-slate-800">
-                Hantida Aad Soo Gelisay ({myProperties.length})
-              </h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Waxaad halkan ka maamuli kartaa hantidaada.
-              </p>
+        <div className="space-y-4">
+          {availabilityMessage.text && (
+            <div
+              role={availabilityMessage.type === "error" ? "alert" : "status"}
+              className={`rounded-xl border p-4 text-sm ${
+                availabilityMessage.type === "success"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-red-200 bg-red-50 text-red-700"
+              }`}
+            >
+              {availabilityMessage.text}
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-200 p-5">
+              <div>
+                <h3 className="font-bold text-slate-800">
+                  Hantida Aad Soo Gelisay ({myProperties.length})
+                </h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Waxaad halkan ka maamuli kartaa hantidaada.
+                </p>
+              </div>
+
+              <button
+                onClick={() => {
+                  resetForm();
+                  setActiveTab("add");
+                }}
+                className="flex items-center gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 sm:text-sm"
+              >
+                <PlusCircle className="h-4 w-4" />
+                Hanti Cusub
+              </button>
             </div>
 
-            <button
-              onClick={() => {
-                resetForm();
-                setActiveTab("add");
-              }}
-              className="flex items-center gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 sm:text-sm"
-            >
-              <PlusCircle className="h-4 w-4" />
-              Hanti Cusub
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
-                <tr>
-                  <th className="p-4">Hantida</th>
-                  <th className="p-4">Qiimaha</th>
-                  <th className="p-4">Xaafadda</th>
-                  <th className="p-4">Ansixinta</th>
-                  <th className="p-4">Availability</th>
-                  <th className="p-4 text-right">Actions</th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-100">
-                {myProperties.map((property) => (
-                  <tr key={property._id} className="hover:bg-slate-50">
-                    <td className="p-4">
-                      <div className="flex min-w-48 items-center gap-3">
-                        <img
-                          src={
-                            property.images?.[0] ||
-                            "https://via.placeholder.com/60"
-                          }
-                          alt=""
-                          className="h-12 w-12 rounded-lg object-cover"
-                        />
-
-                        <span className="font-bold text-slate-900">
-                          {property.title}
-                        </span>
-                      </div>
-                    </td>
-
-                    <td className="p-4 font-bold text-emerald-700">
-                      ${Number(property.price).toLocaleString()}
-                    </td>
-
-                    <td className="p-4 text-slate-600">
-                      {property.location?.district}
-                    </td>
-
-                    <td className="p-4">
-                      <div className="space-y-2">
-                        <span
-                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
-                            property.status === "approved"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : property.status === "rejected"
-                                ? "bg-red-100 text-red-700"
-                                : "bg-amber-100 text-amber-700"
-                          }`}
-                        >
-                          {property.status}
-                        </span>
-
-                        {property.status === "rejected" && (
-                          <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
-                            <p className="mb-1 text-xs font-bold text-red-800">
-                              Sababta loo diiday:
-                            </p>
-
-                            <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
-                              {property.rejectionReason ||
-                                "Ma jirto sabab la diiwaangeliyay."}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    <td className="p-4">
-                      <span className="text-xs font-semibold capitalize text-slate-600">
-                        {property.availability || "available"}
-                      </span>
-                    </td>
-
-                    <td className="p-4">
-                      <div className="flex justify-end gap-2">
-                        <button
-                          onClick={() => startEditing(property)}
-                          className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"
-                          title="Wax ka beddel"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-
-                        <button
-                          onClick={() => handleDelete(property._id)}
-                          className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                          title="Tirtir"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-
-                {myProperties.length === 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
                   <tr>
-                    <td colSpan="6" className="p-10 text-center text-slate-500">
-                      Weli wax hanti ah maadan soo gelin.
-                    </td>
+                    <th className="p-4">Hantida</th>
+                    <th className="p-4">Qiimaha</th>
+                    <th className="p-4">Xaafadda</th>
+                    <th className="p-4">Ansixinta</th>
+                    <th className="p-4">Availability</th>
+                    <th className="p-4 text-right">Actions</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100">
+                  {myProperties.map((property) => (
+                    <tr key={property._id} className="hover:bg-slate-50">
+                      <td className="p-4">
+                        <div className="flex min-w-48 items-center gap-3">
+                          <img
+                            src={
+                              property.images?.[0] ||
+                              "https://via.placeholder.com/60"
+                            }
+                            alt=""
+                            className="h-12 w-12 rounded-lg object-cover"
+                          />
+
+                          <span className="font-bold text-slate-900">
+                            {property.title}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="p-4 font-bold text-emerald-700">
+                        ${Number(property.price).toLocaleString()}
+                      </td>
+
+                      <td className="p-4 text-slate-600">
+                        {property.location?.district}
+                      </td>
+
+                      <td className="p-4">
+                        <div className="space-y-2">
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                              property.status === "approved"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : property.status === "rejected"
+                                  ? "bg-red-100 text-red-700"
+                                  : "bg-amber-100 text-amber-700"
+                            }`}
+                          >
+                            {property.status}
+                          </span>
+
+                          {property.status === "rejected" && (
+                            <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
+                              <p className="mb-1 text-xs font-bold text-red-800">
+                                Sababta loo diiday:
+                              </p>
+
+                              <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
+                                {property.rejectionReason ||
+                                  "Ma jirto sabab la diiwaangeliyay."}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="p-4">
+                        <select
+                          value={property.availability || "available"}
+                          disabled={processingAvailabilityId === property._id}
+                          onChange={(event) =>
+                            handleAvailabilityChange(
+                              property,
+                              event.target.value,
+                            )
+                          }
+                          className="min-w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold capitalize text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60"
+                          aria-label={`Beddel availability-ga ${property.title}`}
+                        >
+                          <option value="available">Available</option>
+
+                          {property.propertyCategory !== "land" && (
+                            <option value="rented">Rented</option>
+                          )}
+
+                          <option value="sold">Sold</option>
+                        </select>
+
+                        {processingAvailabilityId === property._id && (
+                          <p className="mt-1 text-xs text-emerald-600">
+                            Waa la cusboonaysiinayaa...
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="p-4">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            onClick={() => startEditing(property)}
+                            className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"
+                            title="Wax ka beddel"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+
+                          <button
+                            onClick={() => handleDelete(property._id)}
+                            className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                            title="Tirtir"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+
+                  {myProperties.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan="6"
+                        className="p-10 text-center text-slate-500"
+                      >
+                        Weli wax hanti ah maadan soo gelin.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

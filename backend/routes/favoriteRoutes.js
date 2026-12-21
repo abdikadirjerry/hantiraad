@@ -23,17 +23,17 @@ const favoritePropertyFields = [
   "createdAt",
 ].join(" ");
 
-// All favorite endpoints are restricted to authenticated customers.
 router.use(protect, authorize("user"));
 
 // GET /api/favorites
-// Return only the authenticated customer's saved properties.
+// Return approved saved properties, including sold and rented properties.
 router.get("/", async (req, res, next) => {
   try {
     const user = await User.findById(req.user._id)
       .select("favorites")
       .populate({
         path: "favorites",
+        match: { status: "approved" },
         select: favoritePropertyFields,
       });
 
@@ -43,7 +43,7 @@ router.get("/", async (req, res, next) => {
       });
     }
 
-    // Ignore references to properties that may have been deleted.
+    // Exclude deleted properties and properties no longer approved.
     const favorites = user.favorites.filter(Boolean);
 
     return res.status(200).json({

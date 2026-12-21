@@ -366,3 +366,75 @@ test("allows removing a reference to a deleted property", async () => {
 
   assert.equal(savedUser.favorites.length, 0);
 });
+
+test("hides pending and rejected properties from customer favorites", async () => {
+  const pendingProperty = await createProperty({
+    title: "Pending Property",
+    status: "pending",
+  });
+
+  const rejectedProperty = await createProperty({
+    title: "Rejected Property",
+    status: "rejected",
+  });
+
+  const approvedProperty = await createProperty({
+    title: "Approved Property",
+  });
+
+  await User.findByIdAndUpdate(customer._id, {
+    $addToSet: {
+      favorites: {
+        $each: [
+          pendingProperty._id,
+          rejectedProperty._id,
+          approvedProperty._id,
+        ],
+      },
+    },
+  });
+
+  const response = await favoritesRequest("get", "", createToken(customer));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.count, 1);
+  assert.equal(response.body.favorites.length, 1);
+  assert.equal(response.body.favorites[0]._id, approvedProperty._id.toString());
+
+  // Hidden properties remain saved in the database.
+  const savedUser = await User.findById(customer._id);
+
+  assert.equal(savedUser.favorites.length, 3);
+});
+
+test("keeps sold and rented approved properties in customer favorites", async () => {
+  const soldProperty = await createProperty({
+    title: "Sold Property",
+    availability: "sold",
+  });
+
+  const rentedProperty = await createProperty({
+    title: "Rented Property",
+    listingType: "rent",
+    availability: "rented",
+  });
+
+  await User.findByIdAndUpdate(customer._id, {
+    $addToSet: {
+      favorites: {
+        $each: [soldProperty._id, rentedProperty._id],
+      },
+    },
+  });
+
+  const response = await favoritesRequest("get", "", createToken(customer));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.count, 2);
+
+  const availabilityValues = response.body.favorites
+    .map((item) => item.availability)
+    .sort();
+
+  assert.deepEqual(availabilityValues, ["rented", "sold"]);
+});

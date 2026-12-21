@@ -9,63 +9,76 @@ export function FavoritesProvider({ children }) {
 
   const [favorites, setFavorites] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const isCustomer = user?.role === "user";
+  const token = user?.token;
 
   const fetchFavorites = useCallback(async () => {
-    if (!isCustomer) {
-      setFavorites([]);
-      setLoading(false);
-      return;
+    if (!isCustomer || !token) {
+      return false;
     }
 
     setLoading(true);
+    setError("");
 
     try {
       const { data } = await API.get("/favorites");
 
       setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
-    } catch (error) {
+
+      return true;
+    } catch (requestError) {
       console.error(
         "Unable to load favorites:",
-        error.response?.data?.message || error.message,
+        requestError.response?.data?.message || requestError.message,
       );
 
-      setFavorites([]);
+      setError(
+        requestError.response?.data?.message ||
+          "Favorites lama soo rari karin. Fadlan mar kale isku day.",
+      );
+
+      return false;
     } finally {
       setLoading(false);
     }
-  }, [isCustomer]);
+  }, [isCustomer, token]);
 
   useEffect(() => {
-    let isActive = true;
+    let cancelled = false;
 
     const loadFavorites = async () => {
-      if (!isCustomer) {
+      if (!isCustomer || !token) {
         setFavorites([]);
+        setError("");
         setLoading(false);
         return;
       }
 
       setLoading(true);
+      setError("");
 
       try {
         const { data } = await API.get("/favorites");
 
-        if (isActive) {
+        if (!cancelled) {
           setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
         }
-      } catch (error) {
-        if (isActive) {
-          console.error(
-            "Unable to load favorites:",
-            error.response?.data?.message || error.message,
-          );
+      } catch (requestError) {
+        console.error(
+          "Unable to load favorites:",
+          requestError.response?.data?.message || requestError.message,
+        );
 
-          setFavorites([]);
+        if (!cancelled) {
+          setError(
+            requestError.response?.data?.message ||
+              "Favorites lama soo rari karin. Fadlan mar kale isku day.",
+          );
         }
       } finally {
-        if (isActive) {
+        if (!cancelled) {
           setLoading(false);
         }
       }
@@ -74,9 +87,9 @@ export function FavoritesProvider({ children }) {
     loadFavorites();
 
     return () => {
-      isActive = false;
+      cancelled = true;
     };
-  }, [isCustomer, user?.token]);
+  }, [isCustomer, token]);
 
   const isFavorite = useCallback(
     (propertyId) => favorites.some((property) => property._id === propertyId),
@@ -136,6 +149,7 @@ export function FavoritesProvider({ children }) {
     () => ({
       favorites,
       loading,
+      error,
       isFavorite,
       addFavorite,
       removeFavorite,
@@ -145,6 +159,7 @@ export function FavoritesProvider({ children }) {
     [
       favorites,
       loading,
+      error,
       isFavorite,
       addFavorite,
       removeFavorite,

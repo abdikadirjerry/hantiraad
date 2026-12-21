@@ -20,6 +20,19 @@ export default function PropertyCard({ property }) {
   const saved = isFavorite(property._id);
   const isCustomer = user?.role === "user";
 
+  const isApproved = property.status === "approved";
+  const isAvailable = property.availability === "available";
+  const canOpenDetails = isApproved && isAvailable;
+
+  const availabilityLabel =
+    property.availability === "sold"
+      ? "Waa la iibiyey"
+      : property.availability === "rented"
+        ? "Waa la kiraystay"
+        : !isApproved
+          ? "Ansixin ma helin"
+          : "";
+
   const handleFavorite = async () => {
     if (!user) {
       navigate("/login");
@@ -44,29 +57,43 @@ export default function PropertyCard({ property }) {
   };
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border overflow-hidden hover:shadow-md transition">
+    <div className="overflow-hidden rounded-xl border bg-white shadow-sm transition hover:shadow-md">
       <div className="relative h-52">
         <img
           src={property.images?.[0] || defaultImg}
-          alt={property.title}
-          className="w-full h-full object-cover"
+          alt={property.title || "Property"}
+          className="h-full w-full object-cover"
         />
 
         <span
-          className={`absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold uppercase text-white ${
+          className={`absolute left-3 top-3 rounded-full px-3 py-1 text-xs font-bold uppercase text-white ${
             property.listingType === "rent" ? "bg-blue-600" : "bg-emerald-600"
           }`}
         >
           {property.listingType === "rent" ? "Kiro" : "Iib"}
         </span>
 
-        <span className="absolute top-3 right-3 bg-gray-900/75 text-white px-2.5 py-1 rounded-md text-xs capitalize">
+        <span className="absolute right-3 top-3 rounded-md bg-gray-900/75 px-2.5 py-1 text-xs capitalize text-white">
           {property.propertyCategory === "house"
             ? "Guri"
             : property.propertyCategory === "land"
               ? "Dhul"
               : "Apartment"}
         </span>
+
+        {availabilityLabel && (
+          <span
+            className={`absolute bottom-3 left-3 rounded-md px-3 py-1.5 text-xs font-bold text-white shadow ${
+              property.availability === "sold"
+                ? "bg-red-600"
+                : property.availability === "rented"
+                  ? "bg-amber-600"
+                  : "bg-slate-700"
+            }`}
+          >
+            {availabilityLabel}
+          </span>
+        )}
 
         {isCustomer && (
           <button
@@ -76,69 +103,73 @@ export default function PropertyCard({ property }) {
             aria-label={saved ? "Ka saar Favorites" : "Ku dar Favorites"}
             aria-pressed={saved}
             title={saved ? "Ka saar Favorites" : "Ku dar Favorites"}
-            className={`absolute bottom-3 right-3 w-10 h-10 rounded-full flex items-center justify-center shadow-md transition disabled:opacity-60 ${
+            className={`absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full shadow-md transition disabled:cursor-not-allowed disabled:opacity-60 ${
               saved
                 ? "bg-rose-600 text-white hover:bg-rose-700"
-                : "bg-white/95 text-gray-700 hover:text-rose-600 hover:bg-white"
+                : "bg-white/95 text-gray-700 hover:bg-white hover:text-rose-600"
             }`}
           >
-            <Heart className={`w-5 h-5 ${saved ? "fill-current" : ""}`} />
+            <Heart className={`h-5 w-5 ${saved ? "fill-current" : ""}`} />
           </button>
         )}
       </div>
 
       <div className="p-4">
-        <div className="flex justify-between items-start mb-1">
-          <h3 className="font-bold text-lg text-gray-800 line-clamp-1">
-            {property.title}
-          </h3>
-        </div>
+        <h3 className="mb-1 line-clamp-1 text-lg font-bold text-gray-800">
+          {property.title}
+        </h3>
 
-        <p className="text-emerald-700 font-extrabold text-xl mb-2">
+        <p className="mb-2 text-xl font-extrabold text-emerald-700">
           ${Number(property.price || 0).toLocaleString()}{" "}
           {property.listingType === "rent" && (
             <span className="text-xs font-normal text-gray-500">/ bishii</span>
           )}
         </p>
 
-        <div className="flex items-center text-gray-500 text-sm mb-3">
-          <MapPin className="w-4 h-4 mr-1 text-emerald-600" />
+        <div className="mb-3 flex items-center text-sm text-gray-500">
+          <MapPin className="mr-1 h-4 w-4 text-emerald-600" />
           <span>{property.location?.district || "Goobta lama sheegin"}</span>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-gray-600 border-t pt-3 mb-4">
+        <div className="mb-4 flex items-center justify-between border-t pt-3 text-xs text-gray-600">
           {property.propertyCategory !== "land" ? (
             <>
               <span className="flex items-center gap-1">
-                <BedDouble className="w-4 h-4" />
+                <BedDouble className="h-4 w-4" />
                 {property.specifications?.bedrooms || 0} Qol
               </span>
 
               <span className="flex items-center gap-1">
-                <Bath className="w-4 h-4" />
+                <Bath className="h-4 w-4" />
                 {property.specifications?.bathrooms || 0} Suuli
               </span>
             </>
           ) : (
             <span className="flex items-center gap-1">
-              <Maximize className="w-4 h-4" />
+              <Maximize className="h-4 w-4" />
               Cabbirka: {property.specifications?.areaSize || "N/A"}
             </span>
           )}
         </div>
 
         {errorMessage && (
-          <p className="text-xs text-red-600 mb-3" role="alert">
+          <p className="mb-3 text-xs text-red-600" role="alert">
             {errorMessage}
           </p>
         )}
 
-        <Link
-          to={`/property/${property._id}`}
-          className="block text-center w-full bg-gray-900 text-white py-2 rounded-lg font-medium hover:bg-emerald-700 transition"
-        >
-          Faahfaahin & Dalbo
-        </Link>
+        {canOpenDetails ? (
+          <Link
+            to={`/property/${property._id}`}
+            className="block w-full rounded-lg bg-gray-900 py-2 text-center font-medium text-white transition hover:bg-emerald-700"
+          >
+            Faahfaahin & Dalbo
+          </Link>
+        ) : (
+          <div className="rounded-lg bg-slate-100 px-3 py-2 text-center text-sm font-semibold text-slate-600">
+            {availabilityLabel || "Hantidan hadda lama heli karo"}
+          </div>
+        )}
       </div>
     </div>
   );
