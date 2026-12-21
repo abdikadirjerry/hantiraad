@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
+import { useLanguage } from "../context/useLanguage";
 import { Mail, Lock, AlertCircle, LogIn } from "lucide-react";
 
 export default function Login() {
@@ -11,6 +12,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
 
   const { login } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const validate = () => {
@@ -18,38 +20,39 @@ export default function Login() {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!formData.email.trim()) {
-      errors.email = "Fadlan gali email-kaaga.";
+      errors.email = t("login.emailRequired");
     } else if (!emailRegex.test(formData.email)) {
-      errors.email = "Qaabka email-ku ma saxna (tusaale: magac@gmail.com).";
+      errors.email = t("login.emailInvalid");
     }
 
     if (!formData.password) {
-      errors.password = "Fadlan gali password-kaaga.";
+      errors.password = t("login.passwordRequired");
     } else if (formData.password.length < 6) {
-      errors.password =
-        "Password-ku waa inuu ka koobnaadaa ugu yaraan 6 xaraf.";
+      errors.password = t("login.passwordMin");
     }
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setServerError("");
+
     if (!validate()) return;
 
     setLoading(true);
+
     try {
       const { data } = await API.post("/auth/login", formData);
       login(data);
+
       if (data.role === "admin") navigate("/admin");
       else if (data.role === "agent") navigate("/agent");
       else navigate("/");
-    } catch (err) {
+    } catch (error) {
       setServerError(
-        err.response?.data?.message ||
-          "Email-ka ama Password-ka aad galisay waa khalad.",
+        error.response?.data?.message || t("login.invalidCredentials"),
       );
     } finally {
       setLoading(false);
@@ -57,84 +60,99 @@ export default function Login() {
   };
 
   return (
-    <div className="max-w-md mx-auto mt-14 px-4">
-      <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-        <div className="text-center mb-6">
-          <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-xl flex items-center justify-center mx-auto mb-3">
-            <LogIn className="w-6 h-6" />
+    <div className="mx-auto mt-14 max-w-md px-4">
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+        <div className="mb-6 text-center">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+            <LogIn className="h-6 w-6" />
           </div>
+
           <h2 className="text-2xl font-extrabold text-slate-900">
-            Ku Soo Dhawoow Hantiraad
+            {t("login.title")}
           </h2>
-          <p className="text-sm text-slate-500 mt-1">
-            Gali xogtaada si aad u maamusho akoonkaaga
+
+          <p className="mt-1 text-sm text-slate-500">
+            {t("login.description")}
           </p>
         </div>
 
         {serverError && (
-          <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-sm mb-5 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <div
+            role="alert"
+            className="mb-5 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{serverError}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {/* Email */}
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Email-ka
+            <label className="mb-1 block text-sm font-semibold text-slate-700">
+              {t("login.email")}
             </label>
+
             <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+
               <input
                 type="email"
-                placeholder="tusaale@gmail.com"
+                autoComplete="email"
+                placeholder="example@gmail.com"
                 value={formData.email}
-                onChange={(e) => {
-                  setFormData({ ...formData, email: e.target.value });
-                  if (fieldErrors.email)
+                onChange={(event) => {
+                  setFormData({ ...formData, email: event.target.value });
+                  if (fieldErrors.email) {
                     setFieldErrors({ ...fieldErrors, email: null });
+                  }
                 }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none transition ${
+                className={`w-full rounded-xl border py-2.5 pl-10 pr-4 text-sm outline-none transition ${
                   fieldErrors.email
                     ? "border-red-500 bg-red-50/30"
                     : "border-slate-300 focus:border-emerald-600"
                 }`}
               />
             </div>
+
             {fieldErrors.email && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" /> {fieldErrors.email}
+              <p className="mt-1 flex items-center gap-1 text-xs text-red-600">
+                <AlertCircle className="h-3.5 w-3.5" />
+                {fieldErrors.email}
               </p>
             )}
           </div>
 
-          {/* Password */}
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Password-ka
+            <label className="mb-1 block text-sm font-semibold text-slate-700">
+              {t("login.password")}
             </label>
+
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+              <Lock className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
+
               <input
                 type="password"
+                autoComplete="current-password"
                 placeholder="••••••••"
                 value={formData.password}
-                onChange={(e) => {
-                  setFormData({ ...formData, password: e.target.value });
-                  if (fieldErrors.password)
+                onChange={(event) => {
+                  setFormData({ ...formData, password: event.target.value });
+                  if (fieldErrors.password) {
                     setFieldErrors({ ...fieldErrors, password: null });
+                  }
                 }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none transition ${
+                className={`w-full rounded-xl border py-2.5 pl-10 pr-4 text-sm outline-none transition ${
                   fieldErrors.password
                     ? "border-red-500 bg-red-50/30"
                     : "border-slate-300 focus:border-emerald-600"
                 }`}
               />
             </div>
+
             {fieldErrors.password && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" /> {fieldErrors.password}
+              <p className="mt-1 flex items-center gap-1 text-xs text-red-600">
+                <AlertCircle className="h-3.5 w-3.5" />
+                {fieldErrors.password}
               </p>
             )}
           </div>
@@ -142,19 +160,19 @@ export default function Login() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl shadow-sm transition disabled:bg-slate-400"
+            className="w-full rounded-xl bg-emerald-700 py-3 font-bold text-white shadow-sm transition hover:bg-emerald-800 disabled:bg-slate-400"
           >
-            {loading ? "Waa la hubinayaa..." : "Soo Gal"}
+            {loading ? t("login.checking") : t("login.submit")}
           </button>
         </form>
 
-        <p className="text-center text-sm text-slate-600 mt-6">
-          Akoon cusub ma u baahan tahay?{" "}
+        <p className="mt-6 text-center text-sm text-slate-600">
+          {t("login.noAccount")}{" "}
           <Link
             to="/register"
-            className="text-emerald-700 font-bold hover:underline"
+            className="font-bold text-emerald-700 hover:underline"
           >
-            Is-diiwaangeli hadda
+            {t("login.register")}
           </Link>
         </p>
       </div>
