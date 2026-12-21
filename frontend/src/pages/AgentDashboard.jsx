@@ -43,6 +43,9 @@ export default function AgentDashboard() {
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
   const [pageError, setPageError] = useState("");
+  const [processingInquiryId, setProcessingInquiryId] = useState(null);
+  const [inquiryActionError, setInquiryActionError] = useState("");
+  const [inquiryActionSuccess, setInquiryActionSuccess] = useState("");
 
   const isEditing = Boolean(editingPropertyId);
 
@@ -390,13 +393,30 @@ export default function AgentDashboard() {
   };
 
   const handleInquiryStatus = async (id, status) => {
+    setProcessingInquiryId(id);
+    setInquiryActionError("");
+    setInquiryActionSuccess("");
+
     try {
       await API.patch(`/inquiries/${id}/status`, { status });
-      await loadData();
+
+      setInquiries((previousInquiries) =>
+        previousInquiries.map((inquiry) =>
+          inquiry._id === id ? { ...inquiry, status } : inquiry,
+        ),
+      );
+
+      setInquiryActionSuccess(
+        status === "contacted"
+          ? "Inquiry-ga waxaa loo beddelay contacted."
+          : "Inquiry-ga si guul leh ayaa loo xiray.",
+      );
     } catch (error) {
-      alert(
+      setInquiryActionError(
         error.response?.data?.message || "Xaaladda codsiga lama beddeli karin.",
       );
+    } finally {
+      setProcessingInquiryId(null);
     }
   };
 
@@ -993,66 +1013,148 @@ export default function AgentDashboard() {
       )}
 
       {/* INQUIRIES */}
+      {/* INQUIRIES */}
       {activeTab === "inquiries" && (
         <div className="space-y-4">
+          {inquiryActionError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
+              {inquiryActionError}
+            </div>
+          )}
+
+          {inquiryActionSuccess && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
+            >
+              {inquiryActionSuccess}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-slate-900">
+                Codsiyada Macaamiisha ({inquiries.length})
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Maamul fariimaha ay macaamiishu kaaga soo direen hantidaada.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={loadData}
+              className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Cusboonaysii
+            </button>
+          </div>
+
           {inquiries.length === 0 ? (
-            <div className="rounded-2xl border bg-white p-10 text-center text-slate-500">
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">
+              <MessageSquare className="mx-auto mb-3 h-9 w-9 text-slate-300" />
               Weli wax codsi ah laguma soo dirin.
             </div>
           ) : (
-            inquiries.map((inquiry) => (
-              <div
-                key={inquiry._id}
-                className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-bold text-slate-900">
-                      {inquiry.user?.name}
-                    </p>
+            inquiries.map((inquiry) => {
+              const isProcessing = processingInquiryId === inquiry._id;
 
-                    <span className="text-sm font-semibold text-emerald-700">
-                      ({inquiry.phone})
-                    </span>
+              return (
+                <article
+                  key={inquiry._id}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                >
+                  <div className="flex flex-col justify-between gap-4 sm:flex-row">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-bold text-slate-900">
+                          {inquiry.user?.name || "Customer"}
+                        </p>
 
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
-                        inquiry.status === "contacted"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-amber-100 text-amber-700"
-                      }`}
-                    >
-                      {inquiry.status}
-                    </span>
+                        <span className="text-sm font-semibold text-emerald-700">
+                          {inquiry.phone ||
+                            inquiry.user?.phone ||
+                            "Phone unavailable"}
+                        </span>
+
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                            inquiry.status === "contacted"
+                              ? "bg-sky-100 text-sky-700"
+                              : inquiry.status === "closed"
+                                ? "bg-slate-100 text-slate-700"
+                                : "bg-amber-100 text-amber-700"
+                          }`}
+                        >
+                          {inquiry.status}
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-sm text-slate-500">
+                        Hantida:{" "}
+                        <strong className="text-slate-800">
+                          {inquiry.property?.title || "Property unavailable"}
+                        </strong>
+                      </p>
+
+                      <p className="mt-3 whitespace-pre-line break-words rounded-xl border bg-slate-50 p-3 text-sm text-slate-700">
+                        {inquiry.message}
+                      </p>
+
+                      <p className="mt-2 text-xs text-slate-400">
+                        {inquiry.createdAt
+                          ? new Date(inquiry.createdAt).toLocaleString()
+                          : "Date unavailable"}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+                      {inquiry.status === "pending" && (
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={() =>
+                            handleInquiryStatus(inquiry._id, "contacted")
+                          }
+                          className="flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isProcessing ? (
+                            "Waa la sugayaa..."
+                          ) : (
+                            <>
+                              <CheckCircle2 className="h-4 w-4" />
+                              Waan la hadlay
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {inquiry.status === "contacted" && (
+                        <button
+                          type="button"
+                          disabled={isProcessing}
+                          onClick={() =>
+                            handleInquiryStatus(inquiry._id, "closed")
+                          }
+                          className="flex items-center gap-1.5 rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isProcessing ? "Waa la sugayaa..." : "Xir codsiga"}
+                        </button>
+                      )}
+
+                      {inquiry.status === "closed" && (
+                        <span className="text-xs font-semibold text-slate-500">
+                          Codsigan waa la xiray.
+                        </span>
+                      )}
+                    </div>
                   </div>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Hantida:{" "}
-                    <strong className="text-slate-800">
-                      {inquiry.property?.title}
-                    </strong>
-                  </p>
-
-                  <p className="mt-2 rounded-xl border bg-slate-50 p-3 text-sm text-slate-700">
-                    "{inquiry.message}"
-                  </p>
-                </div>
-
-                {inquiry.status === "pending" && (
-                  <div className="flex items-center">
-                    <button
-                      onClick={() =>
-                        handleInquiryStatus(inquiry._id, "contacted")
-                      }
-                      className="flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      Waan la hadlay
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))
+                </article>
+              );
+            })
           )}
         </div>
       )}

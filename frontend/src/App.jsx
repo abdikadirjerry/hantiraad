@@ -11,7 +11,7 @@ import AgentDashboard from "./pages/AgentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import MyInquiries from "./pages/MyInquiries";
 
-// Layout u gaar ah bogagga dadweynaha (Public)
+// Public pages share the main Navbar and Footer.
 const PublicLayout = ({ children }) => (
   <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
     <Navbar />
@@ -20,12 +20,18 @@ const PublicLayout = ({ children }) => (
   </div>
 );
 
-// Ilaalinta bogagga u baahan Login iyo Role gaar ah
+// Protect pages by authentication and user role.
 const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user } = useAuth();
-  if (!user) return <Navigate to="/login" />;
-  if (allowedRoles && !allowedRoles.includes(user.role))
-    return <Navigate to="/" />;
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (allowedRoles && !allowedRoles.includes(user.role)) {
+    return <Navigate to="/" replace />;
+  }
+
   return children;
 };
 
@@ -34,7 +40,6 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Bogagga Dadweynaha (Waxay leeyihiin Navbar + Footer) */}
           <Route
             path="/"
             element={
@@ -43,6 +48,7 @@ export default function App() {
               </PublicLayout>
             }
           />
+
           <Route
             path="/property/:id"
             element={
@@ -51,6 +57,7 @@ export default function App() {
               </PublicLayout>
             }
           />
+
           <Route
             path="/login"
             element={
@@ -59,6 +66,7 @@ export default function App() {
               </PublicLayout>
             }
           />
+
           <Route
             path="/register"
             element={
@@ -68,15 +76,17 @@ export default function App() {
             }
           />
 
-          {/* Bogagga Dashboards-ka (Ma laha Navbar-ka sare, waxay leeyihiin Sidebar u gaar ah) */}
+          {/* Customers only */}
           <Route
             path="/my-inquiries"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["user"]}>
                 <MyInquiries />
               </ProtectedRoute>
             }
           />
+
+          {/* Agents and admins */}
           <Route
             path="/agent"
             element={
@@ -85,6 +95,8 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+
+          {/* Admin only */}
           <Route
             path="/admin"
             element={
