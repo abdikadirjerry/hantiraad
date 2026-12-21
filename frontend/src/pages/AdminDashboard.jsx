@@ -49,6 +49,9 @@ export default function AdminDashboard() {
   const [actionMessage, setActionMessage] = useState(null);
   const [processingUserId, setProcessingUserId] = useState(null);
   const [processingPropertyId, setProcessingPropertyId] = useState(null);
+  const [rejectionModal, setRejectionModal] = useState(null);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [rejectionError, setRejectionError] = useState("");
 
   const loadAdminData = useCallback(async () => {
     const [propRes, userRes] = await Promise.all([
@@ -117,24 +120,11 @@ export default function AdminDashboard() {
 
   // Property moderation
   const updateStatus = async (id, status) => {
-    let rejectionReason;
-
     if (status === "rejected") {
-      rejectionReason = window.prompt(
-        "Geli sababta hantidan loo diiday (ugu yaraan 5 xaraf):",
-      );
-
-      if (rejectionReason === null) return;
-
-      rejectionReason = rejectionReason.trim();
-
-      if (rejectionReason.length < 5) {
-        showMessage(
-          "error",
-          "Sababta diidmada waa inay ugu yaraan 5 xaraf noqotaa.",
-        );
-        return;
-      }
+      setRejectionModal({ propertyId: id });
+      setRejectionReason("");
+      setRejectionError("");
+      return;
     }
 
     setProcessingPropertyId(id);
@@ -143,21 +133,58 @@ export default function AdminDashboard() {
     try {
       await API.patch(`/properties/${id}/status`, {
         status,
-        ...(status === "rejected" ? { rejectionReason } : {}),
       });
 
-      showMessage(
-        "success",
-        status === "approved"
-          ? "Hantida si guul leh ayaa loo ansixiyay."
-          : "Hantida waa la diiday.",
-      );
+      showMessage("success", "Hantida si guul leh ayaa loo ansixiyay.");
 
       await refreshAdminData();
     } catch (error) {
       showMessage(
         "error",
         error.response?.data?.message || "Xaaladda hantida lama beddeli karin.",
+      );
+    } finally {
+      setProcessingPropertyId(null);
+    }
+  };
+
+  const submitRejection = async (event) => {
+    event.preventDefault();
+
+    const trimmedReason = rejectionReason.trim();
+
+    if (trimmedReason.length < 5 || trimmedReason.length > 1000) {
+      setRejectionError(
+        "Sababta diidmada waa inay u dhexeysaa 5 ilaa 1000 xaraf.",
+      );
+      return;
+    }
+
+    if (!rejectionModal) return;
+
+    setProcessingPropertyId(rejectionModal.propertyId);
+    setActionMessage(null);
+    setRejectionError("");
+
+    try {
+      await API.patch(`/properties/${rejectionModal.propertyId}/status`, {
+        status: "rejected",
+        rejectionReason: trimmedReason,
+      });
+
+      setRejectionModal(null);
+      setRejectionReason("");
+
+      showMessage(
+        "success",
+        "Hantida waa la diiday, sababtana waa la kaydiyay.",
+      );
+
+      await refreshAdminData();
+    } catch (error) {
+      setRejectionError(
+        error.response?.data?.message ||
+          "Hantida lama diidi karin. Fadlan mar kale isku day.",
       );
     } finally {
       setProcessingPropertyId(null);
@@ -977,6 +1004,121 @@ export default function AdminDashboard() {
           </>
         )}
       </div>
+      {rejectionModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-start justify-between">
+              <div>
+                <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-red-100 text-red-600">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+
+                <h2 className="text-xl font-bold text-slate-900">
+                  Diidmada Hantida
+                </h2>
+
+                <p className="mt-1 text-sm text-slate-500">
+                  Sharax sababta hantidan aan loo ansixin karin.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={processingPropertyId !== null}
+                onClick={() => {
+                  setRejectionModal(null);
+                  setRejectionReason("");
+                  setRejectionError("");
+                }}
+                className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                aria-label="Close modal"
+              >
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={submitRejection}>
+              <label
+                htmlFor="rejection-reason"
+                className="mb-2 block text-sm font-semibold text-slate-700"
+              >
+                Sababta diidmada
+              </label>
+
+              <textarea
+                id="rejection-reason"
+                value={rejectionReason}
+                onChange={(event) => {
+                  setRejectionReason(event.target.value);
+                  setRejectionError("");
+                }}
+                rows={5}
+                maxLength={1000}
+                placeholder="Tusaale: Sawirrada hantidu ma cadda, fadlan soo geli sawirro tayo leh..."
+                disabled={processingPropertyId !== null}
+                className="w-full resize-none rounded-xl border border-slate-300 p-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-red-500 focus:ring-2 focus:ring-red-100 disabled:bg-slate-50"
+              />
+
+              <div className="mt-2 flex items-center justify-between">
+                <span
+                  className={`text-xs ${
+                    rejectionReason.trim().length < 5
+                      ? "text-red-500"
+                      : "text-emerald-600"
+                  }`}
+                >
+                  {rejectionReason.trim().length < 5
+                    ? "Ugu yaraan 5 xaraf ayaa loo baahan yahay."
+                    : "Sababtu waa diyaar."}
+                </span>
+
+                <span className="text-xs text-slate-500">
+                  {rejectionReason.length}/1000
+                </span>
+              </div>
+
+              {rejectionError && (
+                <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                  {rejectionError}
+                </p>
+              )}
+
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  disabled={processingPropertyId !== null}
+                  onClick={() => {
+                    setRejectionModal(null);
+                    setRejectionReason("");
+                    setRejectionError("");
+                  }}
+                  className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Ka noqo
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={
+                    processingPropertyId !== null ||
+                    rejectionReason.trim().length < 5 ||
+                    rejectionReason.trim().length > 1000
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {processingPropertyId !== null && (
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                  )}
+
+                  {processingPropertyId !== null
+                    ? "Waa la dirayaa..."
+                    : "Xaqiiji Diidmada"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 }

@@ -1074,15 +1074,17 @@ router.patch(
         });
       }
 
-      if (
-        status === "rejected" &&
-        (typeof rejectionReason !== "string" ||
-          rejectionReason.trim().length < 5)
-      ) {
-        return res.status(400).json({
-          message:
-            "Please provide a rejection reason of at least 5 characters.",
-        });
+      if (status === "rejected") {
+        if (
+          typeof rejectionReason !== "string" ||
+          rejectionReason.trim().length < 5 ||
+          rejectionReason.trim().length > 1000
+        ) {
+          return res.status(400).json({
+            message:
+              "Rejection reason must contain between 5 and 1000 characters.",
+          });
+        }
       }
 
       const property = await Property.findById(req.params.id);

@@ -923,17 +923,32 @@ export default function AgentDashboard() {
                     </td>
 
                     <td className="p-4">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
-                          property.status === "approved"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : property.status === "rejected"
-                              ? "bg-red-100 text-red-700"
-                              : "bg-amber-100 text-amber-700"
-                        }`}
-                      >
-                        {property.status}
-                      </span>
+                      <div className="space-y-2">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                            property.status === "approved"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : property.status === "rejected"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-700"
+                          }`}
+                        >
+                          {property.status}
+                        </span>
+
+                        {property.status === "rejected" && (
+                          <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
+                            <p className="mb-1 text-xs font-bold text-red-800">
+                              Sababta loo diiday:
+                            </p>
+
+                            <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
+                              {property.rejectionReason ||
+                                "Ma jirto sabab la diiwaangeliyay."}
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </td>
 
                     <td className="p-4">
