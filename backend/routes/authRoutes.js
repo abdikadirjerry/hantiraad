@@ -1,6 +1,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 
 const User = require("../models/User");
 const { protect, authorize } = require("../middleware/authMiddleware");
@@ -8,7 +9,9 @@ const { protect, authorize } = require("../middleware/authMiddleware");
 const router = express.Router();
 
 const createToken = (userId) => {
-  return jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
+    expiresIn: "7d",
+  });
 };
 
 const getSafeUser = (user) => ({
@@ -149,12 +152,94 @@ router.post("/login", async (req, res, next) => {
 // Admin: View all users
 router.get("/users", protect, authorize("admin"), async (req, res, next) => {
   try {
-    const users = await User.find().select("-password").sort({ createdAt: -1 });
+    const users = await User.find()
+      .select("-password")
+      .sort({ createdAt: -1 });
 
     return res.json(users);
   } catch (error) {
     return next(error);
   }
 });
+
+// Admin: Activate or deactivate a user account
+router.patch(
+  "/users/:id/status",
+  protect,
+  authorize("admin"),
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const { isActive } = req.body;
+
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({
+          message: "Invalid user ID.",
+        });
+      }
+
+      if (typeof isActive !== "boolean") {
+        return res.status(400).json({
+          message: "isActive must be a boolean value.",
+        });
+      }
+
+      const targetUser = await User.findById(id);
+
+      if (!targetUser) {
+        return res.status(404).json({
+          message: "User not found.",
+        });
+      }
+
+      // An administrator cannot deactivate their own account.
+      if (
+        !isActive &&
+        targetUser._id.toString() === req.user._id.toString()
+      ) {
+        return res.status(400).json({
+          message: "You cannot deactivate your own account.",
+        });
+      }
+
+      // Never deactivate the final active administrator.
+      if (
+        !isActive &&
+        targetUser.role === "admin" &&
+        targetUser.isActive
+      ) {
+        const activeAdminCount = await User.countDocuments({
+          role: "admin",
+          isActive: true,
+        });
+
+        if (activeAdminCount <= 1) {
+          return res.status(400).json({
+            message: "The last active administrator cannot be deactivated.",
+          });
+        }
+      }
+
+      targetUser.isActive = isActive;
+      await targetUser.save();
+
+      return res.json({
+        message: isActive
+          ? "User account activated successfully."
+          : "User account deactivated successfully.",
+        user: {
+          _id: targetUser._id,
+          name: targetUser.name,
+          email: targetUser.email,
+          phone: targetUser.phone,
+          role: targetUser.role,
+          isActive: targetUser.isActive,
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
 
 module.exports = router;

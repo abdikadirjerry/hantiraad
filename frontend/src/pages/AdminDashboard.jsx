@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
+import { useAuth } from "../context/useAuth";
 import {
   LayoutDashboard,
   Building2,
@@ -11,6 +12,11 @@ import {
   Clock,
   DollarSign,
   Search,
+  UserCheck,
+  UserX,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle,
 } from "lucide-react";
 import {
   BarChart,
@@ -26,25 +32,41 @@ import {
 } from "recharts";
 
 export default function AdminDashboard() {
+  const { user: currentUser } = useAuth();
+
   const [activeTab, setActiveTab] = useState("overview");
   const [properties, setProperties] = useState([]);
   const [users, setUsers] = useState([]);
+
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [userSearch, setUserSearch] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState("all");
+  const [userStatusFilter, setUserStatusFilter] = useState("all");
 
-  const loadAdminData = async () => {
+  const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState("");
+  const [actionMessage, setActionMessage] = useState(null);
+  const [processingUserId, setProcessingUserId] = useState(null);
+  const [processingPropertyId, setProcessingPropertyId] = useState(null);
+
+  const loadAdminData = useCallback(async () => {
     const [propRes, userRes] = await Promise.all([
       API.get("/properties/admin/all"),
       API.get("/auth/users"),
     ]);
-    setProperties(propRes.data);
-    setUsers(userRes.data);
-  };
+
+    setProperties(Array.isArray(propRes.data) ? propRes.data : []);
+    setUsers(Array.isArray(userRes.data) ? userRes.data : []);
+  }, []);
 
   useEffect(() => {
     let isActive = true;
 
     const fetchInitialData = async () => {
+      setLoading(true);
+      setPageError("");
+
       try {
         const [propRes, userRes] = await Promise.all([
           API.get("/properties/admin/all"),
@@ -53,10 +75,19 @@ export default function AdminDashboard() {
 
         if (!isActive) return;
 
-        setProperties(propRes.data);
-        setUsers(userRes.data);
+        setProperties(Array.isArray(propRes.data) ? propRes.data : []);
+        setUsers(Array.isArray(userRes.data) ? userRes.data : []);
       } catch (error) {
-        console.error("Failed to load admin dashboard:", error);
+        if (!isActive) return;
+
+        setPageError(
+          error.response?.data?.message ||
+            "Dashboard-ka lama soo gelin karin. Fadlan isku day mar kale.",
+        );
+      } finally {
+        if (isActive) {
+          setLoading(false);
+        }
       }
     };
 
@@ -67,82 +98,289 @@ export default function AdminDashboard() {
     };
   }, []);
 
-  const updateStatus = async (id, status) => {
-    await API.patch(`/properties/${id}/status`, { status });
-    loadAdminData();
+  const showMessage = (type, message) => {
+    setActionMessage({ type, message });
   };
 
-  const deleteProperty = async (id) => {
-    if (confirm("Ma hubtaa inaad si joogto ah u tirtirto hantidan?")) {
-      await API.delete(`/properties/${id}`);
-      loadAdminData();
+  const refreshAdminData = async () => {
+    try {
+      await loadAdminData();
+      return true;
+    } catch (error) {
+      showMessage(
+        "error",
+        error.response?.data?.message || "Xogta lama cusboonaysiin karin.",
+      );
+      return false;
     }
   };
 
-  // Xisaabinta Tirakoobka (KPIs & Charts Data)
+  // Property moderation
+  const updateStatus = async (id, status) => {
+    let rejectionReason;
+
+    if (status === "rejected") {
+      rejectionReason = window.prompt(
+        "Geli sababta hantidan loo diiday (ugu yaraan 5 xaraf):",
+      );
+
+      if (rejectionReason === null) return;
+
+      rejectionReason = rejectionReason.trim();
+
+      if (rejectionReason.length < 5) {
+        showMessage(
+          "error",
+          "Sababta diidmada waa inay ugu yaraan 5 xaraf noqotaa.",
+        );
+        return;
+      }
+    }
+
+    setProcessingPropertyId(id);
+    setActionMessage(null);
+
+    try {
+      await API.patch(`/properties/${id}/status`, {
+        status,
+        ...(status === "rejected" ? { rejectionReason } : {}),
+      });
+
+      showMessage(
+        "success",
+        status === "approved"
+          ? "Hantida si guul leh ayaa loo ansixiyay."
+          : "Hantida waa la diiday.",
+      );
+
+      await refreshAdminData();
+    } catch (error) {
+      showMessage(
+        "error",
+        error.response?.data?.message || "Xaaladda hantida lama beddeli karin.",
+      );
+    } finally {
+      setProcessingPropertyId(null);
+    }
+  };
+
+  const deleteProperty = async (id) => {
+    const confirmed = window.confirm(
+      "Ma hubtaa inaad si joogto ah u tirtirto hantidan?",
+    );
+
+    if (!confirmed) return;
+
+    setProcessingPropertyId(id);
+    setActionMessage(null);
+
+    try {
+      await API.delete(`/properties/${id}`);
+
+      showMessage("success", "Hantida si guul leh ayaa loo tirtiray.");
+      await refreshAdminData();
+    } catch (error) {
+      showMessage(
+        "error",
+        error.response?.data?.message || "Hantida lama tirtiri karin.",
+      );
+    } finally {
+      setProcessingPropertyId(null);
+    }
+  };
+
+  // User account management
+  const toggleUserStatus = async (targetUser) => {
+    const nextStatus = !targetUser.isActive;
+
+    if (!nextStatus && targetUser._id === currentUser?._id) {
+      showMessage(
+        "error",
+        "Ma deactivate-gareyn kartid account-ka aad hadda isticmaalayso.",
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(
+      nextStatus
+        ? `Ma hubtaa inaad activate-gareyso account-ka ${targetUser.name}?`
+        : `Ma hubtaa inaad deactivate-gareyso account-ka ${targetUser.name}?`,
+    );
+
+    if (!confirmed) return;
+
+    setProcessingUserId(targetUser._id);
+    setActionMessage(null);
+
+    try {
+      const response = await API.patch(`/auth/users/${targetUser._id}/status`, {
+        isActive: nextStatus,
+      });
+
+      setUsers((previousUsers) =>
+        previousUsers.map((item) =>
+          item._id === targetUser._id
+            ? { ...item, isActive: response.data.user.isActive }
+            : item,
+        ),
+      );
+
+      showMessage(
+        "success",
+        response.data.message ||
+          "Account status-ka si guul leh ayaa loo beddelay.",
+      );
+    } catch (error) {
+      showMessage(
+        "error",
+        error.response?.data?.message ||
+          "Account status-ka lama beddeli karin.",
+      );
+    } finally {
+      setProcessingUserId(null);
+    }
+  };
+
+  // Dashboard statistics
   const stats = useMemo(() => {
     const pendingCount = properties.filter(
-      (p) => p.status === "pending",
+      (property) => property.status === "pending",
     ).length;
-    const approvedCount = properties.filter(
-      (p) => p.status === "approved",
-    ).length;
-    const totalValue = properties.reduce((acc, p) => acc + (p.price || 0), 0);
 
-    // Garaafka Noocyada Hantida (Guri, Dhul, Apartment)
+    const approvedCount = properties.filter(
+      (property) => property.status === "approved",
+    ).length;
+
+    const totalValue = properties.reduce(
+      (total, property) => total + (Number(property.price) || 0),
+      0,
+    );
+
+    const activeUsers = users.filter((item) => item.isActive !== false).length;
+
+    const inactiveUsers = users.length - activeUsers;
+
     const categoryData = [
       {
         name: "Guryo (House)",
-        count: properties.filter((p) => p.propertyCategory === "house").length,
+        count: properties.filter(
+          (property) => property.propertyCategory === "house",
+        ).length,
       },
       {
         name: "Dhulal (Land)",
-        count: properties.filter((p) => p.propertyCategory === "land").length,
+        count: properties.filter(
+          (property) => property.propertyCategory === "land",
+        ).length,
       },
       {
         name: "Apartments",
-        count: properties.filter((p) => p.propertyCategory === "apartment")
+        count: properties.filter(
+          (property) => property.propertyCategory === "apartment",
+        ).length,
+      },
+    ];
+
+    const typeData = [
+      {
+        name: "Kiro (Rent)",
+        value: properties.filter((property) => property.listingType === "rent")
+          .length,
+      },
+      {
+        name: "Iib (Sale)",
+        value: properties.filter((property) => property.listingType === "sale")
           .length,
       },
     ];
 
-    // Garaafka Kiro vs Iib
-    const typeData = [
-      {
-        name: "Kiro (Rent)",
-        value: properties.filter((p) => p.listingType === "rent").length,
-      },
-      {
-        name: "Iib (Sale)",
-        value: properties.filter((p) => p.listingType === "sale").length,
-      },
-    ];
-
-    return { pendingCount, approvedCount, totalValue, categoryData, typeData };
-  }, [properties]);
+    return {
+      pendingCount,
+      approvedCount,
+      totalValue,
+      activeUsers,
+      inactiveUsers,
+      categoryData,
+      typeData,
+    };
+  }, [properties, users]);
 
   const COLORS = ["#047857", "#D97706"];
 
   const menuItems = [
-    { id: "overview", label: "Guudmar & Charts", icon: LayoutDashboard },
+    {
+      id: "overview",
+      label: "Guudmar & Charts",
+      icon: LayoutDashboard,
+    },
     {
       id: "properties",
       label: "Maamulka Hantida",
       icon: Building2,
       badge: stats.pendingCount,
     },
-    { id: "users", label: "Isticmaalayaasha", icon: Users },
+    {
+      id: "users",
+      label: "Isticmaalayaasha",
+      icon: Users,
+      badge: stats.inactiveUsers,
+    },
   ];
 
-  // Shaandhaynta Guryaha
-  const filteredProperties = properties.filter((p) => {
+  // Property filtering
+  const filteredProperties = properties.filter((property) => {
+    const title = String(property.title || "").toLowerCase();
+    const district = String(property.location?.district || "").toLowerCase();
+    const agentName = String(property.agent?.name || "").toLowerCase();
+
+    const query = searchTerm.toLowerCase();
+
     const matchesSearch =
-      p.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.location?.district?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.agent?.name?.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === "all" || p.status === statusFilter;
+      title.includes(query) ||
+      district.includes(query) ||
+      agentName.includes(query);
+
+    const matchesStatus =
+      statusFilter === "all" || property.status === statusFilter;
+
     return matchesSearch && matchesStatus;
   });
+
+  // User filtering
+  const filteredUsers = users.filter((item) => {
+    const query = userSearch.toLowerCase();
+
+    const matchesSearch =
+      String(item.name || "")
+        .toLowerCase()
+        .includes(query) ||
+      String(item.email || "")
+        .toLowerCase()
+        .includes(query) ||
+      String(item.phone || "")
+        .toLowerCase()
+        .includes(query);
+
+    const matchesRole =
+      userRoleFilter === "all" || item.role === userRoleFilter;
+
+    const matchesStatus =
+      userStatusFilter === "all" ||
+      (userStatusFilter === "active" && item.isActive !== false) ||
+      (userStatusFilter === "inactive" && item.isActive === false);
+
+    return matchesSearch && matchesRole && matchesStatus;
+  });
+
+  const formatDate = (date) => {
+    if (!date) return "—";
+
+    const parsedDate = new Date(date);
+
+    return Number.isNaN(parsedDate.getTime())
+      ? "—"
+      : parsedDate.toLocaleDateString();
+  };
 
   return (
     <DashboardLayout
@@ -151,274 +389,594 @@ export default function AdminDashboard() {
       activeTab={activeTab}
       setActiveTab={setActiveTab}
     >
-      {/* TAB 1: OVERVIEW & CHARTS */}
-      {activeTab === "overview" && (
-        <div className="space-y-6">
-          {/* KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">
-                  Wadarta Hantida
-                </p>
-                <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                  {properties.length}
-                </p>
-              </div>
-              <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
-                <Building2 className="w-6 h-6" />
-              </div>
-            </div>
+      <div className="space-y-5">
+        {actionMessage && (
+          <div
+            role="alert"
+            className={`flex items-start gap-3 rounded-xl border p-4 ${
+              actionMessage.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-red-200 bg-red-50 text-red-800"
+            }`}
+          >
+            {actionMessage.type === "success" ? (
+              <CheckCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            )}
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">
-                  Sugaya Ansixin
-                </p>
-                <p className="text-3xl font-extrabold text-amber-600 mt-1">
-                  {stats.pendingCount}
-                </p>
-              </div>
-              <div className="bg-amber-50 p-3.5 rounded-xl text-amber-600">
-                <Clock className="w-6 h-6" />
-              </div>
-            </div>
+            <p className="text-sm font-medium">{actionMessage.message}</p>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">
-                  Isticmaalayaasha
-                </p>
-                <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                  {users.length}
-                </p>
-              </div>
-              <div className="bg-sky-50 p-3.5 rounded-xl text-sky-600">
-                <Users className="w-6 h-6" />
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-semibold text-slate-500 uppercase">
-                  Qiimaha Guud
-                </p>
-                <p className="text-2xl font-extrabold text-emerald-700 mt-1">
-                  ${stats.totalValue.toLocaleString()}
-                </p>
-              </div>
-              <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
-                <DollarSign className="w-6 h-6" />
-              </div>
-            </div>
-          </div>
-
-          {/* Charts Section */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-              <h3 className="font-bold text-slate-800 mb-4">
-                Tirada Hantida Nooc Kasta
-              </h3>
-              <div className="h-72">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={stats.categoryData}>
-                    <XAxis dataKey="name" stroke="#64748b" fontSize={12} />
-                    <YAxis
-                      allowDecimals={false}
-                      stroke="#64748b"
-                      fontSize={12}
-                    />
-                    <Tooltip />
-                    <Bar dataKey="count" fill="#047857" radius={[8, 8, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-              <h3 className="font-bold text-slate-800 mb-4">
-                Saamiga Kiro vs. Iib
-              </h3>
-              <div className="h-72">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={stats.typeData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={90}
-                      label
-                    >
-                      {stats.typeData.map((_, idx) => (
-                        <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: PROPERTIES MANAGEMENT */}
-      {activeTab === "properties" && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row gap-3 justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-              <input
-                type="text"
-                placeholder="Raadi hanti, xaafad, ama magaca dilaalka..."
-                className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-            <select
-              className="border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+            <button
+              type="button"
+              onClick={() => setActionMessage(null)}
+              className="ml-auto text-sm font-bold"
+              aria-label="Close message"
             >
-              <option value="all">Dhammaan Xaaladaha</option>
-              <option value="pending">Sugaya Ansixin (Pending)</option>
-              <option value="approved">La Ansixiyay (Approved)</option>
-              <option value="rejected">La Diiday (Rejected)</option>
-            </select>
+              ×
+            </button>
           </div>
+        )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-                <tr>
-                  <th className="p-4">Hantida</th>
-                  <th className="p-4">Dilaalka</th>
-                  <th className="p-4">Qiimaha</th>
-                  <th className="p-4">Xaaladda</th>
-                  <th className="p-4 text-right">Go'aan (Actions)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredProperties.map((p) => (
-                  <tr key={p._id} className="hover:bg-slate-50/80">
-                    <td className="p-4 flex items-center gap-3">
-                      <img
-                        src={p.images?.[0] || "https://via.placeholder.com/60"}
-                        alt=""
-                        className="w-12 h-12 rounded-lg object-cover"
-                      />
-                      <div>
-                        <p className="font-bold text-slate-900">{p.title}</p>
-                        <p className="text-xs text-slate-500">
-                          {p.location?.district} • {p.propertyCategory}
-                        </p>
-                      </div>
-                    </td>
-                    <td className="p-4">
-                      <p className="font-medium text-slate-800">
-                        {p.agent?.name}
+        {pageError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+          >
+            <p className="font-semibold">{pageError}</p>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPageError("");
+                setLoading(true);
+
+                refreshAdminData().finally(() => {
+                  setLoading(false);
+                });
+              }}
+              className="mt-3 inline-flex items-center gap-2 font-bold underline"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Mar kale isku day
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center">
+            <RefreshCw className="w-8 h-8 animate-spin text-emerald-600" />
+            <p className="mt-4 text-sm text-slate-500">
+              Dashboard-ka waa la soo gelinayaa...
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* TAB 1: OVERVIEW & CHARTS */}
+            {activeTab === "overview" && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 uppercase">
+                        Wadarta Hantida
                       </p>
-                      <p className="text-xs text-slate-500">{p.agent?.phone}</p>
-                    </td>
-                    <td className="p-4 font-bold text-emerald-700">
-                      ${p.price.toLocaleString()}
-                    </td>
-                    <td className="p-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
-                          p.status === "approved"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : p.status === "rejected"
-                              ? "bg-red-100 text-red-700"
-                              : "bg-amber-100 text-amber-700"
-                        }`}
-                      >
-                        {p.status}
-                      </span>
-                    </td>
-                    <td className="p-4 text-right space-x-1.5">
-                      <button
-                        onClick={() => updateStatus(p._id, "approved")}
-                        title="Ansixi"
-                        className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded-lg transition"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => updateStatus(p._id, "rejected")}
-                        title="Diid"
-                        className="p-2 bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white rounded-lg transition"
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => deleteProperty(p._id)}
-                        title="Tirtir"
-                        className="p-2 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white rounded-lg transition"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                      <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                        {properties.length}
+                      </p>
+                    </div>
+                    <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
+                      <Building2 className="w-6 h-6" />
+                    </div>
+                  </div>
 
-      {/* TAB 3: USERS MANAGEMENT */}
-      {activeTab === "users" && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-slate-200">
-            <h3 className="font-bold text-slate-800">
-              Dhammaan Isticmaalayaasha Diiwaangashan ({users.length})
-            </h3>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
-                <tr>
-                  <th className="p-4">Magaca</th>
-                  <th className="p-4">Email</th>
-                  <th className="p-4">Telefoonka</th>
-                  <th className="p-4">Doorka (Role)</th>
-                  <th className="p-4">Taariikhda</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u._id} className="hover:bg-slate-50">
-                    <td className="p-4 font-bold text-slate-900">{u.name}</td>
-                    <td className="p-4 text-slate-600">{u.email}</td>
-                    <td className="p-4 text-slate-600">{u.phone}</td>
-                    <td className="p-4">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
-                          u.role === "admin"
-                            ? "bg-amber-100 text-amber-800"
-                            : u.role === "agent"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-100 text-slate-700"
-                        }`}
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 uppercase">
+                        Sugaya Ansixin
+                      </p>
+                      <p className="text-3xl font-extrabold text-amber-600 mt-1">
+                        {stats.pendingCount}
+                      </p>
+                    </div>
+                    <div className="bg-amber-50 p-3.5 rounded-xl text-amber-600">
+                      <Clock className="w-6 h-6" />
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 uppercase">
+                        Isticmaalayaasha
+                      </p>
+                      <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                        {users.length}
+                      </p>
+                      <p className="text-xs text-emerald-700 mt-1">
+                        {stats.activeUsers} active
+                      </p>
+                    </div>
+                    <div className="bg-sky-50 p-3.5 rounded-xl text-sky-600">
+                      <Users className="w-6 h-6" />
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-500 uppercase">
+                        Wadarta Qiimaha Listings
+                      </p>
+                      <p className="text-2xl font-extrabold text-emerald-700 mt-1">
+                        ${stats.totalValue.toLocaleString()}
+                      </p>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Isku darka qiimaha kirada iyo iibka
+                      </p>
+                    </div>
+                    <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
+                      <DollarSign className="w-6 h-6" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                    <h3 className="font-bold text-slate-800 mb-4">
+                      Tirada Hantida Nooc Kasta
+                    </h3>
+
+                    <div className="h-72">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={stats.categoryData}>
+                          <XAxis
+                            dataKey="name"
+                            stroke="#64748b"
+                            fontSize={12}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            stroke="#64748b"
+                            fontSize={12}
+                          />
+                          <Tooltip />
+                          <Bar
+                            dataKey="count"
+                            fill="#047857"
+                            radius={[8, 8, 0, 0]}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                    <h3 className="font-bold text-slate-800 mb-4">
+                      Saamiga Kiro vs. Iib
+                    </h3>
+
+                    <div className="h-72">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={stats.typeData}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            outerRadius={90}
+                            label
+                          >
+                            {stats.typeData.map((item, index) => (
+                              <Cell
+                                key={item.name}
+                                fill={COLORS[index % COLORS.length]}
+                              />
+                            ))}
+                          </Pie>
+                          <Tooltip />
+                          <Legend />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: PROPERTIES MANAGEMENT */}
+            {activeTab === "properties" && (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row gap-3 justify-between">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+
+                    <input
+                      type="text"
+                      placeholder="Raadi hanti, xaafad, ama magaca dilaalka..."
+                      className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
+                      value={searchTerm}
+                      onChange={(event) => setSearchTerm(event.target.value)}
+                    />
+                  </div>
+
+                  <select
+                    className="border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"
+                    value={statusFilter}
+                    onChange={(event) => setStatusFilter(event.target.value)}
+                  >
+                    <option value="all">Dhammaan Xaaladaha</option>
+                    <option value="pending">Sugaya Ansixin (Pending)</option>
+                    <option value="approved">La Ansixiyay (Approved)</option>
+                    <option value="rejected">La Diiday (Rejected)</option>
+                  </select>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+                      <tr>
+                        <th className="p-4">Hantida</th>
+                        <th className="p-4">Dilaalka</th>
+                        <th className="p-4">Qiimaha</th>
+                        <th className="p-4">Xaaladda</th>
+                        <th className="p-4 text-right">Go'aan (Actions)</th>
+                      </tr>
+                    </thead>
+
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {filteredProperties.map((property) => {
+                        const isProcessing =
+                          processingPropertyId === property._id;
+
+                        return (
+                          <tr
+                            key={property._id}
+                            className="hover:bg-slate-50/80"
+                          >
+                            <td className="p-4">
+                              <div className="flex items-center gap-3 min-w-56">
+                                <img
+                                  src={
+                                    property.images?.[0] ||
+                                    "https://placehold.co/60x60?text=No+Image"
+                                  }
+                                  alt={property.title || "Property"}
+                                  className="w-12 h-12 rounded-lg object-cover"
+                                />
+
+                                <div>
+                                  <p className="font-bold text-slate-900">
+                                    {property.title || "Untitled property"}
+                                  </p>
+                                  <p className="text-xs text-slate-500">
+                                    {property.location?.district || "—"} •{" "}
+                                    {property.propertyCategory || "—"}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="p-4">
+                              <p className="font-medium text-slate-800">
+                                {property.agent?.name || "Unknown agent"}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {property.agent?.phone || "—"}
+                              </p>
+                            </td>
+
+                            <td className="p-4 font-bold text-emerald-700 whitespace-nowrap">
+                              ${(Number(property.price) || 0).toLocaleString()}
+                            </td>
+
+                            <td className="p-4">
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                                  property.status === "approved"
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : property.status === "rejected"
+                                      ? "bg-red-100 text-red-700"
+                                      : "bg-amber-100 text-amber-700"
+                                }`}
+                              >
+                                {property.status || "unknown"}
+                              </span>
+
+                              {property.status === "rejected" &&
+                                property.rejectionReason && (
+                                  <p className="mt-2 text-xs text-red-600 max-w-48">
+                                    {property.rejectionReason}
+                                  </p>
+                                )}
+                            </td>
+
+                            <td className="p-4 text-right whitespace-nowrap">
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isProcessing ||
+                                    property.status === "approved"
+                                  }
+                                  onClick={() =>
+                                    updateStatus(property._id, "approved")
+                                  }
+                                  title="Ansixi"
+                                  className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  {isProcessing ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-4 h-4" />
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isProcessing ||
+                                    property.status === "rejected"
+                                  }
+                                  onClick={() =>
+                                    updateStatus(property._id, "rejected")
+                                  }
+                                  title="Diid"
+                                  className="p-2 bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <XCircle className="w-4 h-4" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() => deleteProperty(property._id)}
+                                  title="Tirtir"
+                                  className="p-2 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {filteredProperties.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="p-10 text-center text-slate-500"
+                          >
+                            Wax hanti ah lagama helin raadintaada.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: USERS MANAGEMENT */}
+            {activeTab === "users" && (
+              <div className="space-y-5">
+                {/* User statistics */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="bg-white rounded-xl border border-slate-200 p-4">
+                    <p className="text-sm text-slate-500">Dhammaan Users</p>
+                    <p className="text-2xl font-bold text-slate-900 mt-1">
+                      {users.length}
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-emerald-200 p-4">
+                    <p className="text-sm text-emerald-700">Active Accounts</p>
+                    <p className="text-2xl font-bold text-emerald-700 mt-1">
+                      {stats.activeUsers}
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-red-200 p-4">
+                    <p className="text-sm text-red-700">Inactive Accounts</p>
+                    <p className="text-2xl font-bold text-red-700 mt-1">
+                      {stats.inactiveUsers}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="p-5 border-b border-slate-200 space-y-4">
+                    <div>
+                      <h3 className="font-bold text-slate-800">
+                        Maamulka Isticmaalayaasha
+                      </h3>
+                      <p className="text-sm text-slate-500 mt-1">
+                        Maamul account-yada iyo xaaladda isticmaalayaasha.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+
+                        <input
+                          type="text"
+                          placeholder="Raadi magac, email ama telefoon..."
+                          value={userSearch}
+                          onChange={(event) =>
+                            setUserSearch(event.target.value)
+                          }
+                          className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <select
+                        value={userRoleFilter}
+                        onChange={(event) =>
+                          setUserRoleFilter(event.target.value)
+                        }
+                        className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="p-4 text-slate-500">
-                      {new Date(u.createdAt).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                        <option value="all">Dhammaan Roles</option>
+                        <option value="admin">Admin</option>
+                        <option value="agent">Agent</option>
+                        <option value="user">User</option>
+                      </select>
+
+                      <select
+                        value={userStatusFilter}
+                        onChange={(event) =>
+                          setUserStatusFilter(event.target.value)
+                        }
+                        className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
+                      >
+                        <option value="all">Dhammaan Accounts</option>
+                        <option value="active">Active</option>
+                        <option value="inactive">Inactive</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="px-5 py-3 bg-slate-50 border-b border-slate-200">
+                    <p className="text-xs font-medium text-slate-500">
+                      Waxaa la helay {filteredUsers.length} isticmaalayaal.
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-sm">
+                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+                        <tr>
+                          <th className="p-4">Magaca</th>
+                          <th className="p-4">Email</th>
+                          <th className="p-4">Telefoonka</th>
+                          <th className="p-4">Role</th>
+                          <th className="p-4">Account Status</th>
+                          <th className="p-4">Taariikhda</th>
+                          <th className="p-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredUsers.map((item) => {
+                          const isCurrentUser = item._id === currentUser?._id;
+
+                          const isActive = item.isActive !== false;
+                          const isProcessing = processingUserId === item._id;
+
+                          return (
+                            <tr key={item._id} className="hover:bg-slate-50">
+                              <td className="p-4">
+                                <p className="font-bold text-slate-900">
+                                  {item.name || "Unknown"}
+                                </p>
+
+                                {isCurrentUser && (
+                                  <span className="text-xs text-emerald-700 font-medium">
+                                    Your account
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="p-4 text-slate-600">
+                                {item.email || "—"}
+                              </td>
+
+                              <td className="p-4 text-slate-600 whitespace-nowrap">
+                                {item.phone || "—"}
+                              </td>
+
+                              <td className="p-4">
+                                <span
+                                  className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                                    item.role === "admin"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : item.role === "agent"
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-slate-100 text-slate-700"
+                                  }`}
+                                >
+                                  {item.role || "unknown"}
+                                </span>
+                              </td>
+
+                              <td className="p-4">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${
+                                    isActive
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-red-100 text-red-700"
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${
+                                      isActive ? "bg-emerald-600" : "bg-red-600"
+                                    }`}
+                                  />
+                                  {isActive ? "Active" : "Inactive"}
+                                </span>
+                              </td>
+
+                              <td className="p-4 text-slate-500 whitespace-nowrap">
+                                {formatDate(item.createdAt)}
+                              </td>
+
+                              <td className="p-4 text-right">
+                                <button
+                                  type="button"
+                                  disabled={isProcessing || isCurrentUser}
+                                  onClick={() => toggleUserStatus(item)}
+                                  title={
+                                    isCurrentUser
+                                      ? "Ma beddeli kartid status-ka account-kaaga"
+                                      : isActive
+                                        ? "Deactivate account"
+                                        : "Activate account"
+                                  }
+                                  className={`inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    isActive
+                                      ? "bg-red-50 text-red-700 hover:bg-red-600 hover:text-white"
+                                      : "bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white"
+                                  }`}
+                                >
+                                  {isProcessing ? (
+                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                  ) : isActive ? (
+                                    <UserX className="w-4 h-4" />
+                                  ) : (
+                                    <UserCheck className="w-4 h-4" />
+                                  )}
+
+                                  {isProcessing
+                                    ? "Processing..."
+                                    : isActive
+                                      ? "Deactivate"
+                                      : "Activate"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+
+                        {filteredUsers.length === 0 && (
+                          <tr>
+                            <td
+                              colSpan={7}
+                              className="p-10 text-center text-slate-500"
+                            >
+                              Wax user ah lagama helin raadintaada.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </DashboardLayout>
   );
 }

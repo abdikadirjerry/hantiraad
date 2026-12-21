@@ -82,7 +82,37 @@ export default function AgentDashboard() {
   };
 
   useEffect(() => {
-    loadData();
+    let isActive = true;
+
+    const fetchInitialData = async () => {
+      try {
+        const [propRes, inqRes] = await Promise.all([
+          API.get("/properties/agent/my-properties"),
+          API.get("/inquiries/agent"),
+        ]);
+
+        if (!isActive) return;
+
+        setMyProperties(propRes.data);
+        setInquiries(inqRes.data);
+        setPageError("");
+      } catch (error) {
+        if (!isActive) return;
+
+        console.error("Failed to load agent dashboard:", error);
+
+        setPageError(
+          error.response?.data?.message ||
+            "Xogta dashboard-ka lama soo heli karin.",
+        );
+      }
+    };
+
+    fetchInitialData();
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   const resetForm = () => {
