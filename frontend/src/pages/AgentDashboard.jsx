@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
+import { useLanguage } from "../context/useLanguage";
 import {
   PlusCircle,
   Building2,
@@ -30,6 +31,11 @@ const INITIAL_FORM = {
 const MAX_IMAGES = 5;
 
 export default function AgentDashboard() {
+  const { language } = useLanguage();
+  const isEnglish = language === "en";
+
+  const tr = (somali, english) => (isEnglish ? english : somali);
+
   const [activeTab, setActiveTab] = useState("add");
   const [myProperties, setMyProperties] = useState([]);
   const [inquiries, setInquiries] = useState([]);
@@ -56,7 +62,6 @@ export default function AgentDashboard() {
 
   const isEditing = Boolean(editingPropertyId);
 
-  // Create and clean up temporary previews for newly selected images.
   const newImagePreviews = useMemo(
     () =>
       newImages.map((file) => ({
@@ -67,10 +72,40 @@ export default function AgentDashboard() {
   );
 
   useEffect(() => {
-    return () => {
-      newImagePreviews.forEach((preview) => URL.revokeObjectURL(preview.url));
+    let isActive = true;
+
+    const fetchInitialData = async () => {
+      try {
+        const [propRes, inqRes] = await Promise.all([
+          API.get("/properties/agent/my-properties"),
+          API.get("/inquiries/agent"),
+        ]);
+
+        if (!isActive) return;
+
+        setMyProperties(propRes.data);
+        setInquiries(inqRes.data);
+        setPageError("");
+      } catch (error) {
+        if (!isActive) return;
+
+        console.error("Failed to load agent dashboard:", error);
+
+        setPageError(
+          error.response?.data?.message ||
+            (language === "en"
+              ? "Dashboard data could not be loaded."
+              : "Xogta dashboard-ka lama soo heli karin."),
+        );
+      }
     };
-  }, [newImagePreviews]);
+
+    fetchInitialData();
+
+    return () => {
+      isActive = false;
+    };
+  }, [language]);
 
   const loadData = async () => {
     try {
@@ -86,7 +121,10 @@ export default function AgentDashboard() {
       console.error("Failed to load agent dashboard:", error);
       setPageError(
         error.response?.data?.message ||
-          "Xogta dashboard-ka lama soo heli karin.",
+          tr(
+            "Xogta dashboard-ka lama soo heli karin.",
+            "Dashboard data could not be loaded.",
+          ),
       );
     }
   };
@@ -113,7 +151,9 @@ export default function AgentDashboard() {
 
         setPageError(
           error.response?.data?.message ||
-            "Xogta dashboard-ka lama soo heli karin.",
+            (language === "en"
+              ? "Dashboard data could not be loaded."
+              : "Xogta dashboard-ka lama soo heli karin."),
         );
       }
     };
@@ -123,7 +163,7 @@ export default function AgentDashboard() {
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [language]);
 
   const resetForm = () => {
     setForm(INITIAL_FORM);
@@ -141,7 +181,10 @@ export default function AgentDashboard() {
       form.title.trim().length < 5 ||
       form.title.trim().length > 120
     ) {
-      newErrors.title = "Cinwaanku waa inuu ka koobnaadaa 5 ilaa 120 xaraf.";
+      newErrors.title = tr(
+        "Cinwaanku waa inuu ka koobnaadaa 5 ilaa 120 xaraf.",
+        "Title must contain between 5 and 120 characters.",
+      );
     }
 
     if (
@@ -149,11 +192,17 @@ export default function AgentDashboard() {
       !Number.isFinite(Number(form.price)) ||
       Number(form.price) < 1
     ) {
-      newErrors.price = "Fadlan gali qiimo sax ah.";
+      newErrors.price = tr(
+        "Fadlan gali qiimo sax ah.",
+        "Please enter a valid price.",
+      );
     }
 
     if (!form.district || form.district.trim().length < 2) {
-      newErrors.district = "Fadlan qor magaca xaafadda.";
+      newErrors.district = tr(
+        "Fadlan qor magaca xaafadda.",
+        "Please enter the district name.",
+      );
     }
 
     if (
@@ -161,28 +210,42 @@ export default function AgentDashboard() {
       form.description.trim().length < 15 ||
       form.description.trim().length > 5000
     ) {
-      newErrors.description =
-        "Faahfaahintu waa inay ka koobnaataa 15 ilaa 5000 xaraf.";
+      newErrors.description = tr(
+        "Faahfaahintu waa inay ka koobnaataa 15 ilaa 5000 xaraf.",
+        "Description must contain between 15 and 5,000 characters.",
+      );
     }
 
     if (form.propertyCategory === "land") {
       if (form.listingType !== "sale") {
-        newErrors.listingType = "Dhulka waxaa lagu iibin karaa oo keliya sale.";
+        newErrors.listingType = tr(
+          "Dhulka waxaa lagu iibin karaa oo keliya sale.",
+          "Land can only be listed for sale.",
+        );
       }
 
       if (!form.areaSize.trim()) {
-        newErrors.areaSize = "Fadlan qor cabbirka dhulka.";
+        newErrors.areaSize = tr(
+          "Fadlan qor cabbirka dhulka.",
+          "Please enter the land area.",
+        );
       }
     }
 
     const totalImages = existingImages.length + newImages.length;
 
     if (totalImages < 1) {
-      newErrors.images = "Ugu yaraan hal sawir ayaa loo baahan yahay.";
+      newErrors.images = tr(
+        "Ugu yaraan hal sawir ayaa loo baahan yahay.",
+        "At least one image is required.",
+      );
     }
 
     if (totalImages > MAX_IMAGES) {
-      newErrors.images = "Ugu badnaan 5 sawir ayaa la oggol yahay.";
+      newErrors.images = tr(
+        "Ugu badnaan 5 sawir ayaa la oggol yahay.",
+        "A maximum of 5 images is allowed.",
+      );
     }
 
     setErrors(newErrors);
@@ -225,7 +288,10 @@ export default function AgentDashboard() {
     if (remainingSlots <= 0) {
       setErrors((current) => ({
         ...current,
-        images: "Waxaad gaartay xadka 5 sawir.",
+        images: tr(
+          "Waxaad gaartay xadka 5 sawir.",
+          "You have reached the 5-image limit.",
+        ),
       }));
       return;
     }
@@ -239,7 +305,10 @@ export default function AgentDashboard() {
     if (invalidFiles.length > 0) {
       setErrors((current) => ({
         ...current,
-        images: "Sawirrada la oggol yahay waa JPG, PNG iyo WebP.",
+        images: tr(
+          "Sawirrada la oggol yahay waa JPG, PNG iyo WebP.",
+          "Allowed image formats are JPG, PNG, and WebP.",
+        ),
       }));
       return;
     }
@@ -250,7 +319,10 @@ export default function AgentDashboard() {
       ...current,
       images:
         selectedFiles.length > remainingSlots
-          ? "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka 5 sawir."
+          ? tr(
+              "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka 5 sawir.",
+              "Some images were not added because the limit is 5 images.",
+            )
           : null,
     }));
   };
@@ -358,7 +430,10 @@ export default function AgentDashboard() {
         });
 
         alert(
-          "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
+          tr(
+            "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
+            "Property updated successfully. It is waiting for admin approval.",
+          ),
         );
       } else {
         await API.post("/properties", formData, {
@@ -368,7 +443,10 @@ export default function AgentDashboard() {
         });
 
         alert(
-          "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
+          tr(
+            "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
+            "Your property was submitted successfully! It is waiting for admin approval.",
+          ),
         );
       }
 
@@ -380,7 +458,10 @@ export default function AgentDashboard() {
 
       alert(
         error.response?.data?.message ||
-          "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+          tr(
+            "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+            "Something went wrong. Please try again.",
+          ),
       );
     } finally {
       setUploading(false);
@@ -388,14 +469,33 @@ export default function AgentDashboard() {
   };
 
   const handleDelete = async (id) => {
-    if (!confirm("Ma hubtaa inaad tirtirto hantidan?")) return;
+    if (
+      !confirm(
+        tr(
+          "Ma hubtaa inaad tirtirto hantidan?",
+          "Are you sure you want to delete this property?",
+        ),
+      )
+    )
+      return;
 
     try {
       await API.delete(`/properties/${id}`);
       await loadData();
-      alert("Hantida si guul leh ayaa loo tirtiray.");
+      alert(
+        tr(
+          "Hantida si guul leh ayaa loo tirtiray.",
+          "Property deleted successfully.",
+        ),
+      );
     } catch (error) {
-      alert(error.response?.data?.message || "Hantida lama tirtiri karin.");
+      alert(
+        error.response?.data?.message ||
+          tr(
+            "Hantida lama tirtiri karin.",
+            "The property could not be deleted.",
+          ),
+      );
     }
   };
 
@@ -423,16 +523,28 @@ export default function AgentDashboard() {
         ),
       );
 
+      const availabilityLabel = {
+        available: tr("La heli karo", "Available"),
+        rented: tr("La kireeyay", "Rented"),
+        sold: tr("La iibiyay", "Sold"),
+      };
+
       setAvailabilityMessage({
         type: "success",
-        text: `Availability-ga "${property.title}" si guul leh ayaa loo beddelay "${availability}".`,
+        text: tr(
+          `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${availabilityLabel[availability] || availability}".`,
+          `"${property.title}" availability was successfully changed to "${availabilityLabel[availability] || availability}".`,
+        ),
       });
     } catch (error) {
       setAvailabilityMessage({
         type: "error",
         text:
           error.response?.data?.message ||
-          "Availability-ga lama beddeli karin. Fadlan mar kale isku day.",
+          tr(
+            "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
+            "Property availability could not be updated. Please try again.",
+          ),
       });
     } finally {
       setProcessingAvailabilityId(null);
@@ -455,12 +567,22 @@ export default function AgentDashboard() {
 
       setInquiryActionSuccess(
         status === "contacted"
-          ? "Inquiry-ga waxaa loo beddelay contacted."
-          : "Inquiry-ga si guul leh ayaa loo xiray.",
+          ? tr(
+              "Codsiga waxaa loo beddelay in lala xiriiray macmiilka.",
+              "Inquiry status changed to contacted.",
+            )
+          : tr(
+              "Codsiga si guul leh ayaa loo xiray.",
+              "Inquiry closed successfully.",
+            ),
       );
     } catch (error) {
       setInquiryActionError(
-        error.response?.data?.message || "Xaaladda codsiga lama beddeli karin.",
+        error.response?.data?.message ||
+          tr(
+            "Xaaladda codsiga lama beddeli karin.",
+            "Inquiry status could not be updated.",
+          ),
       );
     } finally {
       setProcessingInquiryId(null);
@@ -474,25 +596,39 @@ export default function AgentDashboard() {
   const menuItems = [
     {
       id: "add",
-      label: isEditing ? "Wax ka beddel hantida" : "Soo Geli Hanti Cusub",
+      label: isEditing
+        ? tr("Wax ka beddel hantida", "Edit Property")
+        : tr("Soo Geli Hanti Cusub", "Add New Property"),
       icon: PlusCircle,
     },
     {
       id: "list",
-      label: "Hantidayda",
+      label: tr("Hantidayda", "My Properties"),
       icon: Building2,
     },
     {
       id: "inquiries",
-      label: "Codsiyada Macaamiisha",
+      label: tr("Codsiyada Macaamiisha", "Customer Inquiries"),
       icon: MessageSquare,
       badge: pendingInquiries,
     },
   ];
 
+  const getStatusLabel = (status) => {
+    const labels = {
+      pending: tr("Sugaya", "Pending"),
+      approved: tr("La ansixiyay", "Approved"),
+      rejected: tr("La diiday", "Rejected"),
+      contacted: tr("Lala xiriiray", "Contacted"),
+      closed: tr("La xiray", "Closed"),
+    };
+
+    return labels[status] || status;
+  };
+
   return (
     <DashboardLayout
-      title="Xarunta Dilaalka (Agent Panel)"
+      title={tr("Xarunta Dilaalka", "Agent Dashboard")}
       menuItems={menuItems}
       activeTab={activeTab}
       setActiveTab={(tab) => {
@@ -516,14 +652,23 @@ export default function AgentDashboard() {
             <div>
               <h2 className="mb-1 text-xl font-bold text-slate-900">
                 {isEditing
-                  ? "Wax ka beddel xogta hantida"
-                  : "Diiwaangeli Guri ama Dhul Cusub"}
+                  ? tr("Wax ka beddel xogta hantida", "Edit Property Details")
+                  : tr(
+                      "Diiwaangeli Guri ama Dhul Cusub",
+                      "Register a New Property",
+                    )}
               </h2>
 
               <p className="text-sm text-slate-500">
                 {isEditing
-                  ? "Cusboonaysii xogta hantidaada iyo sawirradeeda."
-                  : "Buuxi dhammaan xogta muhiimka ah si macmiilku u helo xog sax ah."}
+                  ? tr(
+                      "Cusboonaysii xogta hantidaada iyo sawirradeeda.",
+                      "Update your property details and images.",
+                    )
+                  : tr(
+                      "Buuxi dhammaan xogta muhiimka ah si macmiilku u helo xog sax ah.",
+                      "Complete all important details so customers receive accurate information.",
+                    )}
               </p>
             </div>
 
@@ -537,7 +682,7 @@ export default function AgentDashboard() {
                 className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
               >
                 <X className="h-4 w-4" />
-                Jooji
+                {tr("Jooji", "Cancel")}
               </button>
             )}
           </div>
@@ -546,13 +691,16 @@ export default function AgentDashboard() {
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Cinwaanka Hantida *
+                  {tr("Cinwaanka Hantida *", "Property Title *")}
                 </label>
 
                 <input
                   value={form.title}
                   onChange={(event) => updateField("title", event.target.value)}
-                  placeholder="Tusaale: Guri Villa ah oo 4 qol leh"
+                  placeholder={tr(
+                    "Tusaale: Guri Villa ah oo 4 qol leh",
+                    "Example: Four-bedroom villa",
+                  )}
                   className={`w-full rounded-xl border p-3 text-sm outline-none ${
                     errors.title
                       ? "border-red-500 bg-red-50/30"
@@ -567,7 +715,7 @@ export default function AgentDashboard() {
 
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Qiimaha ($) *
+                  {tr("Qiimaha ($) *", "Price ($) *")}
                 </label>
 
                 <input
@@ -575,7 +723,7 @@ export default function AgentDashboard() {
                   min="1"
                   value={form.price}
                   onChange={(event) => updateField("price", event.target.value)}
-                  placeholder="Tusaale: 450"
+                  placeholder="450"
                   className={`w-full rounded-xl border p-3 text-sm outline-none ${
                     errors.price
                       ? "border-red-500 bg-red-50/30"
@@ -590,7 +738,7 @@ export default function AgentDashboard() {
 
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Ujeedada (Kiro / Iib)
+                  {tr("Ujeedada (Kiro / Iib)", "Listing Purpose (Rent / Sale)")}
                 </label>
 
                 <select
@@ -601,8 +749,8 @@ export default function AgentDashboard() {
                   disabled={form.propertyCategory === "land"}
                   className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none disabled:bg-slate-100"
                 >
-                  <option value="rent">Kiro (Rent)</option>
-                  <option value="sale">Iib (Sale)</option>
+                  <option value="rent">{tr("Kiro", "Rent")}</option>
+                  <option value="sale">{tr("Iib", "Sale")}</option>
                 </select>
 
                 {errors.listingType && (
@@ -614,7 +762,7 @@ export default function AgentDashboard() {
 
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Nooca Hantida
+                  {tr("Nooca Hantida", "Property Category")}
                 </label>
 
                 <select
@@ -622,15 +770,17 @@ export default function AgentDashboard() {
                   onChange={(event) => handleCategoryChange(event.target.value)}
                   className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none"
                 >
-                  <option value="house">Guri (House)</option>
-                  <option value="land">Dhul (Land)</option>
-                  <option value="apartment">Apartment</option>
+                  <option value="house">{tr("Guri", "House")}</option>
+                  <option value="land">{tr("Dhul", "Land")}</option>
+                  <option value="apartment">
+                    {tr("Apartment", "Apartment")}
+                  </option>
                 </select>
               </div>
 
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Xaafadda *
+                  {tr("Xaafadda *", "District *")}
                 </label>
 
                 <input
@@ -638,7 +788,10 @@ export default function AgentDashboard() {
                   onChange={(event) =>
                     updateField("district", event.target.value)
                   }
-                  placeholder="Tusaale: Jigjiga Yar"
+                  placeholder={tr(
+                    "Tusaale: Jigjiga Yar",
+                    "Example: Jigjiga Yar",
+                  )}
                   className={`w-full rounded-xl border p-3 text-sm outline-none ${
                     errors.district
                       ? "border-red-500 bg-red-50/30"
@@ -653,7 +806,7 @@ export default function AgentDashboard() {
 
               <div>
                 <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  Meel Caan ah oo u dhow (Landmark)
+                  {tr("Meel Caan ah oo u dhow (Landmark)", "Nearby Landmark")}
                 </label>
 
                 <input
@@ -661,7 +814,10 @@ export default function AgentDashboard() {
                   onChange={(event) =>
                     updateField("landmark", event.target.value)
                   }
-                  placeholder="Tusaale: Agagaarka Masjidka..."
+                  placeholder={tr(
+                    "Tusaale: Agagaarka Masjidka...",
+                    "Example: Near the mosque...",
+                  )}
                   className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none focus:border-emerald-600"
                 />
               </div>
@@ -670,7 +826,7 @@ export default function AgentDashboard() {
                 <>
                   <div>
                     <label className="mb-1 block text-sm font-semibold text-slate-700">
-                      Tirada Qolalka
+                      {tr("Tirada Qolalka", "Bedrooms")}
                     </label>
 
                     <input
@@ -688,7 +844,7 @@ export default function AgentDashboard() {
 
                   <div>
                     <label className="mb-1 block text-sm font-semibold text-slate-700">
-                      Tirada Suuliyada
+                      {tr("Tirada Suuliyada", "Bathrooms")}
                     </label>
 
                     <input
@@ -707,7 +863,7 @@ export default function AgentDashboard() {
               ) : (
                 <div className="md:col-span-2">
                   <label className="mb-1 block text-sm font-semibold text-slate-700">
-                    Cabbirka Dhulka *
+                    {tr("Cabbirka Dhulka *", "Land Area *")}
                   </label>
 
                   <input
@@ -715,7 +871,10 @@ export default function AgentDashboard() {
                     onChange={(event) =>
                       updateField("areaSize", event.target.value)
                     }
-                    placeholder="Tusaale: 20m x 20m (1 Baloodh)"
+                    placeholder={tr(
+                      "Tusaale: 20m x 20m (1 Baloodh)",
+                      "Example: 20m x 20m (one plot)",
+                    )}
                     className={`w-full rounded-xl border p-3 text-sm outline-none ${
                       errors.areaSize
                         ? "border-red-500 bg-red-50/30"
@@ -737,18 +896,21 @@ export default function AgentDashboard() {
               <div>
                 <div className="mb-3 flex items-center justify-between">
                   <label className="text-sm font-semibold text-slate-700">
-                    Sawirrada Hadda Jira
+                    {tr("Sawirrada Hadda Jira", "Existing Images")}
                   </label>
 
                   <span className="text-xs text-slate-500">
-                    {existingImages.length} sawir ayaa la hayaa
+                    {existingImages.length}{" "}
+                    {tr("sawir ayaa la hayaa", "images retained")}
                   </span>
                 </div>
 
                 {existingImages.length === 0 ? (
                   <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-                    Sawirradii hore waa laga saaray. Waa inaad ku dartaa sawir
-                    cusub.
+                    {tr(
+                      "Sawirradii hore waa laga saaray. Waa inaad ku dartaa sawir cusub.",
+                      "Previous images have been removed. You must add a new image.",
+                    )}
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
@@ -759,7 +921,7 @@ export default function AgentDashboard() {
                       >
                         <img
                           src={image.url}
-                          alt={`Sawirka hantida ${index + 1}`}
+                          alt={`${tr("Sawirka hantida", "Property image")} ${index + 1}`}
                           className="h-24 w-full object-cover"
                         />
 
@@ -772,7 +934,7 @@ export default function AgentDashboard() {
                             type="button"
                             onClick={() => removeExistingImage(image.publicId)}
                             className="absolute right-1 top-1 rounded-full bg-red-600 p-1.5 text-white shadow hover:bg-red-700"
-                            title="Ka saar sawirkan"
+                            title={tr("Ka saar sawirkan", "Remove this image")}
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -783,8 +945,10 @@ export default function AgentDashboard() {
                 )}
 
                 <p className="mt-2 text-xs text-slate-500">
-                  Sawirrada Legacy-ga ah lama saari karo qaybtaan sababtoo ah
-                  lama hayo Cloudinary ID-gooda.
+                  {tr(
+                    "Sawirrada Legacy-ga ah lagama saari karo qaybtaan sababtoo ah lama hayo Cloudinary ID-gooda.",
+                    "Legacy images cannot be removed here because their Cloudinary IDs are unavailable.",
+                  )}
                 </p>
               </div>
             )}
@@ -793,8 +957,11 @@ export default function AgentDashboard() {
             <div>
               <label className="mb-1 block text-sm font-semibold text-slate-700">
                 {isEditing
-                  ? "Ku dar Sawirro Cusub"
-                  : "Sawirrada Hantida (Ugu badnaan 5 sawir) *"}
+                  ? tr("Ku dar Sawirro Cusub", "Add New Images")
+                  : tr(
+                      "Sawirrada Hantida (Ugu badnaan 5 sawir) *",
+                      "Property Images (Maximum 5) *",
+                    )}
               </label>
 
               <label
@@ -807,11 +974,17 @@ export default function AgentDashboard() {
                 <ImagePlus className="mb-2 h-7 w-7 text-emerald-700" />
 
                 <span className="text-sm font-semibold text-emerald-900">
-                  Guji halkan si aad u doorato sawirro
+                  {tr(
+                    "Guji halkan si aad u doorato sawirro",
+                    "Click here to select images",
+                  )}
                 </span>
 
                 <span className="mt-1 text-xs text-slate-500">
-                  JPG, PNG ama WebP. Ugu badnaan 5 sawir guud ahaan.
+                  {tr(
+                    "JPG, PNG ama WebP. Ugu badnaan 5 sawir guud ahaan.",
+                    "JPG, PNG, or WebP. Maximum 5 images in total.",
+                  )}
                 </span>
 
                 <input
@@ -836,7 +1009,7 @@ export default function AgentDashboard() {
               {newImages.length > 0 && (
                 <div className="mt-3">
                   <p className="mb-2 text-xs font-semibold text-slate-600">
-                    Sawirrada Cusub ({newImages.length})
+                    {tr("Sawirrada Cusub", "New Images")} ({newImages.length})
                   </p>
 
                   <div className="flex flex-wrap gap-3">
@@ -855,7 +1028,7 @@ export default function AgentDashboard() {
                           type="button"
                           onClick={() => removeNewImage(index)}
                           className="absolute right-1 top-1 rounded-full bg-red-600 p-1 text-white"
-                          title="Ka saar sawirkan"
+                          title={tr("Ka saar sawirkan", "Remove this image")}
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -869,7 +1042,7 @@ export default function AgentDashboard() {
             {/* DESCRIPTION */}
             <div>
               <label className="mb-1 block text-sm font-semibold text-slate-700">
-                Faahfaahin Buuxda *
+                {tr("Faahfaahin Buuxda *", "Full Description *")}
               </label>
 
               <textarea
@@ -878,7 +1051,10 @@ export default function AgentDashboard() {
                 onChange={(event) =>
                   updateField("description", event.target.value)
                 }
-                placeholder="Sharaxaad ka bixi guriga ama dhulka, biyaha, korontada, waddada..."
+                placeholder={tr(
+                  "Sharaxaad ka bixi guriga ama dhulka, biyaha, korontada, waddada...",
+                  "Describe the property, water supply, electricity, road access...",
+                )}
                 className={`w-full rounded-xl border p-3 text-sm outline-none ${
                   errors.description
                     ? "border-red-500 bg-red-50/30"
@@ -895,8 +1071,10 @@ export default function AgentDashboard() {
 
             {isEditing && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-                Marka aad kaydiso isbeddelada, hantida waxaa dib loogu celin
-                doonaa Pending si Admin-ku u ansixiyo.
+                {tr(
+                  "Marka aad kaydiso isbeddelada, hantida waxaa dib loogu celin doonaa Pending si Admin-ku u ansixiyo.",
+                  "After saving your changes, the property will return to Pending status and require admin approval again.",
+                )}
               </div>
             )}
 
@@ -906,16 +1084,16 @@ export default function AgentDashboard() {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 py-3.5 font-bold text-white shadow-md transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {uploading ? (
-                "Fadlan sug..."
+                tr("Fadlan sug...", "Please wait...")
               ) : isEditing ? (
                 <>
                   <CheckCircle2 className="h-5 w-5" />
-                  Kaydi Isbeddelada
+                  {tr("Kaydi Isbeddelada", "Save Changes")}
                 </>
               ) : (
                 <>
                   <Upload className="h-5 w-5" />
-                  Daabac Hantida
+                  {tr("Gudbi Hantida", "Submit Property")}
                 </>
               )}
             </button>
@@ -943,10 +1121,14 @@ export default function AgentDashboard() {
             <div className="flex items-center justify-between border-b border-slate-200 p-5">
               <div>
                 <h3 className="font-bold text-slate-800">
-                  Hantida Aad Soo Gelisay ({myProperties.length})
+                  {tr("Hantida Aad Soo Gelisay", "Your Listed Properties")} (
+                  {myProperties.length})
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">
-                  Waxaad halkan ka maamuli kartaa hantidaada.
+                  {tr(
+                    "Waxaad halkan ka maamuli kartaa hantidaada.",
+                    "You can manage your properties here.",
+                  )}
                 </p>
               </div>
 
@@ -958,7 +1140,7 @@ export default function AgentDashboard() {
                 className="flex items-center gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 sm:text-sm"
               >
                 <PlusCircle className="h-4 w-4" />
-                Hanti Cusub
+                {tr("Hanti Cusub", "Add Property")}
               </button>
             </div>
 
@@ -966,12 +1148,14 @@ export default function AgentDashboard() {
               <table className="w-full border-collapse text-left text-sm">
                 <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
                   <tr>
-                    <th className="p-4">Hantida</th>
-                    <th className="p-4">Qiimaha</th>
-                    <th className="p-4">Xaafadda</th>
-                    <th className="p-4">Ansixinta</th>
-                    <th className="p-4">Availability</th>
-                    <th className="p-4 text-right">Actions</th>
+                    <th className="p-4">{tr("Hantida", "Property")}</th>
+                    <th className="p-4">{tr("Qiimaha", "Price")}</th>
+                    <th className="p-4">{tr("Xaafadda", "District")}</th>
+                    <th className="p-4">{tr("Ansixinta", "Approval")}</th>
+                    <th className="p-4">{tr("Xaaladda", "Availability")}</th>
+                    <th className="p-4 text-right">
+                      {tr("Hawlaha", "Actions")}
+                    </th>
                   </tr>
                 </thead>
 
@@ -1014,18 +1198,21 @@ export default function AgentDashboard() {
                                   : "bg-amber-100 text-amber-700"
                             }`}
                           >
-                            {property.status}
+                            {getStatusLabel(property.status)}
                           </span>
 
                           {property.status === "rejected" && (
                             <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
                               <p className="mb-1 text-xs font-bold text-red-800">
-                                Sababta loo diiday:
+                                {tr("Sababta loo diiday:", "Rejection reason:")}
                               </p>
 
                               <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
                                 {property.rejectionReason ||
-                                  "Ma jirto sabab la diiwaangeliyay."}
+                                  tr(
+                                    "Ma jirto sabab la diiwaangeliyay.",
+                                    "No reason was recorded.",
+                                  )}
                               </p>
                             </div>
                           )}
@@ -1043,20 +1230,26 @@ export default function AgentDashboard() {
                             )
                           }
                           className="min-w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold capitalize text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60"
-                          aria-label={`Beddel availability-ga ${property.title}`}
+                          aria-label={`${tr("Beddel xaaladda", "Change availability")} ${property.title}`}
                         >
-                          <option value="available">Available</option>
+                          <option value="available">
+                            {tr("La heli karo", "Available")}
+                          </option>
 
                           {property.propertyCategory !== "land" && (
-                            <option value="rented">Rented</option>
+                            <option value="rented">
+                              {tr("La kireeyay", "Rented")}
+                            </option>
                           )}
 
-                          <option value="sold">Sold</option>
+                          <option value="sold">
+                            {tr("La iibiyay", "Sold")}
+                          </option>
                         </select>
 
                         {processingAvailabilityId === property._id && (
                           <p className="mt-1 text-xs text-emerald-600">
-                            Waa la cusboonaysiinayaa...
+                            {tr("Waa la cusboonaysiinayaa...", "Updating...")}
                           </p>
                         )}
                       </td>
@@ -1066,7 +1259,8 @@ export default function AgentDashboard() {
                           <button
                             onClick={() => startEditing(property)}
                             className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"
-                            title="Wax ka beddel"
+                            title={tr("Wax ka beddel", "Edit")}
+                            aria-label={tr("Wax ka beddel", "Edit")}
                           >
                             <Pencil className="h-4 w-4" />
                           </button>
@@ -1074,7 +1268,8 @@ export default function AgentDashboard() {
                           <button
                             onClick={() => handleDelete(property._id)}
                             className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                            title="Tirtir"
+                            title={tr("Tirtir", "Delete")}
+                            aria-label={tr("Tirtir", "Delete")}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -1089,7 +1284,10 @@ export default function AgentDashboard() {
                         colSpan="6"
                         className="p-10 text-center text-slate-500"
                       >
-                        Weli wax hanti ah maadan soo gelin.
+                        {tr(
+                          "Weli wax hanti ah maadan soo gelin.",
+                          "You have not listed any properties yet.",
+                        )}
                       </td>
                     </tr>
                   )}
@@ -1100,7 +1298,6 @@ export default function AgentDashboard() {
         </div>
       )}
 
-      {/* INQUIRIES */}
       {/* INQUIRIES */}
       {activeTab === "inquiries" && (
         <div className="space-y-4">
@@ -1125,10 +1322,14 @@ export default function AgentDashboard() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-bold text-slate-900">
-                Codsiyada Macaamiisha ({inquiries.length})
+                {tr("Codsiyada Macaamiisha", "Customer Inquiries")} (
+                {inquiries.length})
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Maamul fariimaha ay macaamiishu kaaga soo direen hantidaada.
+                {tr(
+                  "Maamul fariimaha ay macaamiishu kaaga soo direen hantidaada.",
+                  "Manage messages customers have sent about your properties.",
+                )}
               </p>
             </div>
 
@@ -1137,14 +1338,17 @@ export default function AgentDashboard() {
               onClick={loadData}
               className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
             >
-              Cusboonaysii
+              {tr("Cusboonaysii", "Refresh")}
             </button>
           </div>
 
           {inquiries.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">
               <MessageSquare className="mx-auto mb-3 h-9 w-9 text-slate-300" />
-              Weli wax codsi ah laguma soo dirin.
+              {tr(
+                "Weli wax codsi ah laguma soo dirin.",
+                "You have not received any inquiries yet.",
+              )}
             </div>
           ) : (
             inquiries.map((inquiry) => {
@@ -1165,7 +1369,7 @@ export default function AgentDashboard() {
                         <span className="text-sm font-semibold text-emerald-700">
                           {inquiry.phone ||
                             inquiry.user?.phone ||
-                            "Phone unavailable"}
+                            tr("Telefoon lama hayo", "Phone unavailable")}
                         </span>
 
                         <span
@@ -1177,14 +1381,18 @@ export default function AgentDashboard() {
                                 : "bg-amber-100 text-amber-700"
                           }`}
                         >
-                          {inquiry.status}
+                          {getStatusLabel(inquiry.status)}
                         </span>
                       </div>
 
                       <p className="mt-2 text-sm text-slate-500">
-                        Hantida:{" "}
+                        {tr("Hantida:", "Property:")}{" "}
                         <strong className="text-slate-800">
-                          {inquiry.property?.title || "Property unavailable"}
+                          {inquiry.property?.title ||
+                            tr(
+                              "Hantida lama heli karo",
+                              "Property unavailable",
+                            )}
                         </strong>
                       </p>
 
@@ -1194,8 +1402,10 @@ export default function AgentDashboard() {
 
                       <p className="mt-2 text-xs text-slate-400">
                         {inquiry.createdAt
-                          ? new Date(inquiry.createdAt).toLocaleString()
-                          : "Date unavailable"}
+                          ? new Date(inquiry.createdAt).toLocaleString(
+                              isEnglish ? "en-US" : "so-SO",
+                            )
+                          : tr("Taariikh lama hayo", "Date unavailable")}
                       </p>
                     </div>
 
@@ -1210,11 +1420,11 @@ export default function AgentDashboard() {
                           className="flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {isProcessing ? (
-                            "Waa la sugayaa..."
+                            tr("Waa la sugayaa...", "Please wait...")
                           ) : (
                             <>
                               <CheckCircle2 className="h-4 w-4" />
-                              Waan la hadlay
+                              {tr("Waan la hadlay", "Mark as Contacted")}
                             </>
                           )}
                         </button>
@@ -1229,13 +1439,18 @@ export default function AgentDashboard() {
                           }
                           className="flex items-center gap-1.5 rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isProcessing ? "Waa la sugayaa..." : "Xir codsiga"}
+                          {isProcessing
+                            ? tr("Waa la sugayaa...", "Please wait...")
+                            : tr("Xir codsiga", "Close Inquiry")}
                         </button>
                       )}
 
                       {inquiry.status === "closed" && (
                         <span className="text-xs font-semibold text-slate-500">
-                          Codsigan waa la xiray.
+                          {tr(
+                            "Codsigan waa la xiray.",
+                            "This inquiry has been closed.",
+                          )}
                         </span>
                       )}
                     </div>
