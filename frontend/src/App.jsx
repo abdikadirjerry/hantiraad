@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import { FavoritesProvider } from "./context/FavoritesContext";
+import { LanguageProvider } from "./context/LanguageContext";
 import { useAuth } from "./context/useAuth";
 
 import Navbar from "./components/Navbar";
@@ -41,99 +42,101 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <FavoritesProvider>
-          <Routes>
-            <Route
-              path="/"
-              element={
-                <PublicLayout>
-                  <Home />
-                </PublicLayout>
-              }
-            />
-
-            <Route
-              path="/property/:id"
-              element={
-                <PublicLayout>
-                  <PropertyDetails />
-                </PublicLayout>
-              }
-            />
-
-            <Route
-              path="/login"
-              element={
-                <PublicLayout>
-                  <Login />
-                </PublicLayout>
-              }
-            />
-
-            <Route
-              path="/register"
-              element={
-                <PublicLayout>
-                  <Register />
-                </PublicLayout>
-              }
-            />
-
-            <Route
-              path="/profile"
-              element={
-                <ProtectedRoute>
+    <LanguageProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <FavoritesProvider>
+            <Routes>
+              <Route
+                path="/"
+                element={
                   <PublicLayout>
-                    <Profile />
+                    <Home />
                   </PublicLayout>
-                </ProtectedRoute>
-              }
-            />
+                }
+              />
 
-            <Route
-              path="/my-inquiries"
-              element={
-                <ProtectedRoute allowedRoles={["user"]}>
-                  <MyInquiries />
-                </ProtectedRoute>
-              }
-            />
-
-            <Route
-              path="/favorites"
-              element={
-                <ProtectedRoute allowedRoles={["user"]}>
+              <Route
+                path="/property/:id"
+                element={
                   <PublicLayout>
-                    <Favorites />
+                    <PropertyDetails />
                   </PublicLayout>
-                </ProtectedRoute>
-              }
-            />
+                }
+              />
 
-            <Route
-              path="/agent"
-              element={
-                <ProtectedRoute allowedRoles={["agent", "admin"]}>
-                  <AgentDashboard />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/login"
+                element={
+                  <PublicLayout>
+                    <Login />
+                  </PublicLayout>
+                }
+              />
 
-            <Route
-              path="/admin"
-              element={
-                <ProtectedRoute allowedRoles={["admin"]}>
-                  <AdminDashboard />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/register"
+                element={
+                  <PublicLayout>
+                    <Register />
+                  </PublicLayout>
+                }
+              />
 
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </FavoritesProvider>
-      </BrowserRouter>
-    </AuthProvider>
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <PublicLayout>
+                      <Profile />
+                    </PublicLayout>
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/my-inquiries"
+                element={
+                  <ProtectedRoute allowedRoles={["user"]}>
+                    <MyInquiries />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/favorites"
+                element={
+                  <ProtectedRoute allowedRoles={["user"]}>
+                    <PublicLayout>
+                      <Favorites />
+                    </PublicLayout>
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/agent"
+                element={
+                  <ProtectedRoute allowedRoles={["agent", "admin"]}>
+                    <AgentDashboard />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute allowedRoles={["admin"]}>
+                    <AdminDashboard />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </FavoritesProvider>
+        </BrowserRouter>
+      </AuthProvider>
+    </LanguageProvider>
   );
 }

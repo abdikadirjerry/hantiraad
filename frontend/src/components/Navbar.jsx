@@ -10,11 +10,16 @@ import {
 
 import { useAuth } from "../context/useAuth";
 import { useFavorites } from "../context/useFavorites";
+import { useLanguage } from "../context/useLanguage";
+
+import LanguageSwitcher from "./LanguageSwitcher";
 import API from "../api/axios";
 
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { favorites } = useFavorites();
+  const { t } = useLanguage();
+
   const navigate = useNavigate();
 
   const handleLogout = async () => {
@@ -44,7 +49,7 @@ export default function Navbar() {
             to="/"
             className="text-gray-600 hover:text-emerald-700 font-medium text-sm sm:text-base"
           >
-            Guryaha & Dhulka
+            {t("navbar.properties")}
           </Link>
 
           {user ? (
@@ -55,7 +60,7 @@ export default function Navbar() {
                     to="/my-inquiries"
                     className="text-gray-600 hover:text-emerald-700 font-medium text-sm sm:text-base"
                   >
-                    Codsiyadayda
+                    {t("navbar.inquiries")}
                   </Link>
 
                   <Link
@@ -63,7 +68,8 @@ export default function Navbar() {
                     className="flex items-center gap-1.5 text-gray-600 hover:text-rose-600 font-medium text-sm sm:text-base"
                   >
                     <Heart className="w-4 h-4" />
-                    <span>Favorites</span>
+                    <span>{t("navbar.favorites")}</span>
+
                     {favorites.length > 0 && (
                       <span className="min-w-5 h-5 px-1 rounded-full bg-rose-100 text-rose-700 text-xs flex items-center justify-center font-bold">
                         {favorites.length}
@@ -79,7 +85,7 @@ export default function Navbar() {
                   className="flex items-center gap-1 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg font-medium hover:bg-emerald-100 text-sm"
                 >
                   <PlusCircle className="w-4 h-4" />
-                  Agent Panel
+                  {t("navbar.agentPanel")}
                 </Link>
               )}
 
@@ -89,7 +95,7 @@ export default function Navbar() {
                   className="flex items-center gap-1 bg-amber-50 text-amber-700 px-3 py-1.5 rounded-lg font-medium hover:bg-amber-100 text-sm"
                 >
                   <ShieldCheck className="w-4 h-4" />
-                  Admin Panel
+                  {t("navbar.adminPanel")}
                 </Link>
               )}
 
@@ -98,7 +104,7 @@ export default function Navbar() {
                 className="flex items-center gap-1.5 text-gray-600 hover:text-emerald-700 font-medium text-sm"
               >
                 <UserCircle className="w-4 h-4" />
-                <span>Profile</span>
+                <span>{t("navbar.profile")}</span>
               </Link>
 
               <span className="text-sm text-gray-500 hidden sm:inline">
@@ -111,7 +117,7 @@ export default function Navbar() {
                 className="flex items-center gap-1 text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-lg text-sm font-medium"
               >
                 <LogOut className="w-4 h-4" />
-                Ka Bax
+                {t("navbar.logout")}
               </button>
             </>
           ) : (
@@ -120,17 +126,19 @@ export default function Navbar() {
                 to="/login"
                 className="text-gray-700 hover:text-emerald-700 px-3 py-2 font-medium"
               >
-                Soo Gal
+                {t("navbar.login")}
               </Link>
 
               <Link
                 to="/register"
                 className="bg-emerald-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-emerald-700"
               >
-                Is-diiwaangeli
+                {t("navbar.register")}
               </Link>
             </div>
           )}
+
+          <LanguageSwitcher />
         </div>
       </div>
     </nav>
