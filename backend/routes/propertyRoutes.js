@@ -1,6 +1,8 @@
 const express = require("express");
 const mongoose = require("mongoose");
 
+const User = require("../models/User");
+
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, upload } = require("../config/cloudinary");
@@ -951,20 +953,41 @@ router.delete(
         });
       }
 
-      // New records contain Cloudinary public IDs.
-      // Legacy records without IDs remain deletable, but their
-      // Cloudinary assets cannot safely be identified from URLs alone.
       const publicIds = Array.isArray(property.imagePublicIds)
         ? property.imagePublicIds
         : [];
 
-      // Clean Cloudinary first. If deletion fails, keep the database
-      // record so the remaining image references are not lost.
+      // Clean Cloudinary first. If cleanup fails, preserve the property
+      // and its favorites references.
       if (publicIds.length > 0) {
         await deleteCloudinaryImages(publicIds);
       }
 
+      // Delete the property from MongoDB.
       await property.deleteOne();
+
+      // Remove the deleted property from every customer's favorites.
+      // This cleanup must not turn a successful deletion into a failed
+      // response because the property has already been deleted.
+      let favoritesCleanup = "completed";
+
+      try {
+        await User.updateMany(
+          { favorites: property._id },
+          {
+            $pull: {
+              favorites: property._id,
+            },
+          },
+        );
+      } catch (cleanupError) {
+        favoritesCleanup = "failed";
+
+        console.error(
+          "Favorites cleanup failed after property deletion:",
+          cleanupError,
+        );
+      }
 
       return res.json({
         message: "Property deleted successfully.",
@@ -972,6 +995,7 @@ router.delete(
           publicIds.length > 0
             ? "completed"
             : "not_available_for_legacy_images",
+        favoritesCleanup,
       });
     } catch (error) {
       return next(error);

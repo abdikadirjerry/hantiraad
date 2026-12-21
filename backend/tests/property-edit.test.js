@@ -482,3 +482,104 @@ test("admin can edit a property without resetting its approval status", async ()
   assert.equal(response.body.property.status, "approved");
   assert.equal(response.body.property.title, "Updated Modern Family House");
 });
+
+test("rejects property deletion without authentication", async () => {
+  const response = await request(app).delete(`/api/properties/${property._id}`);
+
+  assert.equal(response.status, 401);
+
+  const existingProperty = await Property.findById(property._id);
+
+  assert.ok(existingProperty);
+});
+
+test("prevents another agent from deleting the property", async () => {
+  const response = await request(app)
+    .delete(`/api/properties/${property._id}`)
+    .set("Authorization", `Bearer ${createToken(anotherAgent)}`);
+
+  assert.equal(response.status, 403);
+  assert.equal(
+    response.body.message,
+    "You cannot delete another user's property.",
+  );
+
+  const existingProperty = await Property.findById(property._id);
+
+  assert.ok(existingProperty);
+});
+
+test("removes a deleted property from all customers' favorites", async () => {
+  const customerOne = await createUser({
+    name: "First Customer",
+    role: "user",
+  });
+
+  const customerTwo = await createUser({
+    name: "Second Customer",
+    role: "user",
+  });
+
+  await Promise.all([
+    User.updateOne(
+      { _id: customerOne._id },
+      { $addToSet: { favorites: property._id } },
+    ),
+    User.updateOne(
+      { _id: customerTwo._id },
+      { $addToSet: { favorites: property._id } },
+    ),
+  ]);
+
+  const response = await request(app)
+    .delete(`/api/properties/${property._id}`)
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.message, "Property deleted successfully.");
+  assert.equal(response.body.favoritesCleanup, "completed");
+
+  const [deletedProperty, updatedCustomerOne, updatedCustomerTwo] =
+    await Promise.all([
+      Property.findById(property._id),
+      User.findById(customerOne._id),
+      User.findById(customerTwo._id),
+    ]);
+
+  assert.equal(deletedProperty, null);
+  assert.equal(updatedCustomerOne.favorites.length, 0);
+  assert.equal(updatedCustomerTwo.favorites.length, 0);
+});
+
+test("does not delete property or favorites when Cloudinary cleanup fails", async () => {
+  const customer = await createUser({
+    name: "Favorites Customer",
+    role: "user",
+  });
+
+  await User.updateOne(
+    { _id: customer._id },
+    { $addToSet: { favorites: property._id } },
+  );
+
+  deleteShouldFail = true;
+
+  const response = await request(app)
+    .delete(`/api/properties/${property._id}`)
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+
+  assert.notEqual(response.status, 200);
+
+  const [existingProperty, updatedCustomer] = await Promise.all([
+    Property.findById(property._id),
+    User.findById(customer._id),
+  ]);
+
+  assert.ok(existingProperty);
+
+  assert.equal(updatedCustomer.favorites.length, 1);
+  assert.equal(
+    updatedCustomer.favorites[0].toString(),
+    property._id.toString(),
+  );
+});
