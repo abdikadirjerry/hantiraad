@@ -9,9 +9,13 @@ import {
 
 import PropertyCard from "../components/PropertyCard";
 import { useFavorites } from "../context/useFavorites";
+import { useLanguage } from "../context/useLanguage";
 
 export default function Favorites() {
   const { favorites, loading, error, refreshFavorites } = useFavorites();
+  const { language } = useLanguage();
+
+  const tr = (somali, english) => (language === "en" ? english : somali);
 
   return (
     <section className="min-h-[70vh] bg-slate-50 py-12">
@@ -24,13 +28,15 @@ export default function Favorites() {
               </div>
 
               <h1 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
-                Guryaha aan Keydsaday
+                {tr("Guryaha aan Keydsaday", "My Saved Properties")}
               </h1>
             </div>
 
             <p className="text-sm text-slate-500">
-              Halkan waxaad ka arki kartaa guryaha iyo dhulalka aad Favorites ku
-              dartay.
+              {tr(
+                "Halkan waxaad ka arki kartaa guryaha iyo dhulalka aad Favorites ku dartay.",
+                "Here you can view the houses and land properties you have added to your favorites.",
+              )}
             </p>
           </div>
 
@@ -39,15 +45,21 @@ export default function Favorites() {
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             <ArrowLeft className="h-4 w-4" />
-            Ku Noqo Guryaha
+            {tr("Ku Noqo Guryaha", "Back to Properties")}
           </Link>
         </div>
 
         <div className="mb-6 flex items-center justify-between border-b border-slate-200 pb-4">
-          <h2 className="font-bold text-slate-800">Hantidaada Keydsan</h2>
+          <h2 className="font-bold text-slate-800">
+            {tr("Hantidaada Keydsan", "Your Saved Properties")}
+          </h2>
 
           <span className="rounded-full bg-rose-50 px-3 py-1 text-sm font-semibold text-rose-700">
-            {favorites.length} Hanti
+            {favorites.length}{" "}
+            {tr(
+              favorites.length === 1 ? "Hanti" : "Hanti",
+              favorites.length === 1 ? "Property" : "Properties",
+            )}
           </span>
         </div>
 
@@ -75,7 +87,7 @@ export default function Favorites() {
             <AlertCircle className="mx-auto h-10 w-10 text-red-500" />
 
             <h3 className="mt-4 text-xl font-bold text-slate-900">
-              Favorites lama soo rari karin
+              {tr("Favorites lama soo rari karin", "Unable to load favorites")}
             </h3>
 
             <p className="mt-2 text-sm leading-6 text-slate-600">{error}</p>
@@ -86,7 +98,7 @@ export default function Favorites() {
               className="mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"
             >
               <RefreshCw className="h-4 w-4" />
-              Mar kale isku day
+              {tr("Mar kale isku day", "Try Again")}
             </button>
           </div>
         ) : favorites.length === 0 ? (
@@ -96,12 +108,14 @@ export default function Favorites() {
             </div>
 
             <h3 className="mb-2 text-xl font-bold text-slate-900">
-              Weli waxba ma keydsan
+              {tr("Weli waxba ma keydsan", "No Saved Properties Yet")}
             </h3>
 
             <p className="mb-6 text-sm leading-6 text-slate-500">
-              Markaad hesho guri ama dhul aad xiisaynayso, taabo calaamadda
-              wadnaha si aad halkan ugu keydsato.
+              {tr(
+                "Markaad hesho guri ama dhul aad xiisaynayso, taabo calaamadda wadnaha si aad halkan ugu keydsato.",
+                "When you find a house or land property you like, click the heart icon to save it here.",
+              )}
             </p>
 
             <Link
@@ -109,7 +123,7 @@ export default function Favorites() {
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-6 py-3 text-sm font-bold text-white transition hover:bg-emerald-800"
             >
               <Heart className="h-4 w-4" />
-              Baadh Guryaha
+              {tr("Baadh Guryaha", "Browse Properties")}
             </Link>
           </div>
         ) : (
