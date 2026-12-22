@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useAuth } from "../context/useAuth";
+import { useLanguage } from "../context/useLanguage";
 import {
   LayoutDashboard,
   Building2,
@@ -34,6 +35,11 @@ import {
 
 export default function AdminDashboard() {
   const { user: currentUser } = useAuth();
+  const { language } = useLanguage();
+
+  const isEnglish = language === "en";
+
+  const tr = (somali, english) => (isEnglish ? english : somali);
 
   const [activeTab, setActiveTab] = useState("overview");
   const [properties, setProperties] = useState([]);
@@ -392,24 +398,24 @@ export default function AdminDashboard() {
   const menuItems = [
     {
       id: "overview",
-      label: "Guudmar & Charts",
+      label: tr("Guudmar & Jaantusyo", "Overview & Charts"),
       icon: LayoutDashboard,
     },
     {
       id: "properties",
-      label: "Maamulka Hantida",
+      label: tr("Maamulka Hantida", "Property Management"),
       icon: Building2,
       badge: stats.pendingCount,
     },
     {
       id: "users",
-      label: "Isticmaalayaasha",
+      label: tr("Isticmaalayaasha", "Users"),
       icon: Users,
       badge: stats.inactiveUsers,
     },
     {
       id: "inquiries",
-      label: "Maamulka Inquiries",
+      label: tr("Maamulka Weydiimaha", "Inquiry Management"),
       icon: MessageSquare,
       badge: stats.pendingInquiries,
     },
@@ -544,73 +550,95 @@ export default function AdminDashboard() {
             {activeTab === "overview" && (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                  {/* Total Properties */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                     <div>
                       <p className="text-xs font-semibold text-slate-500 uppercase">
-                        Wadarta Hantida
+                        {tr("Wadarta Hantida", "Total Properties")}
                       </p>
+
                       <p className="text-3xl font-extrabold text-slate-900 mt-1">
                         {properties.length}
                       </p>
                     </div>
+
                     <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
                       <Building2 className="w-6 h-6" />
                     </div>
                   </div>
 
+                  {/* Awaiting Approval */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                     <div>
                       <p className="text-xs font-semibold text-slate-500 uppercase">
-                        Sugaya Ansixin
+                        {tr("Sugaya Ansixin", "Awaiting Approval")}
                       </p>
+
                       <p className="text-3xl font-extrabold text-amber-600 mt-1">
                         {stats.pendingCount}
                       </p>
                     </div>
+
                     <div className="bg-amber-50 p-3.5 rounded-xl text-amber-600">
                       <Clock className="w-6 h-6" />
                     </div>
                   </div>
 
+                  {/* Total Users */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                     <div>
                       <p className="text-xs font-semibold text-slate-500 uppercase">
-                        Isticmaalayaasha
+                        {tr("Isticmaalayaasha", "Total Users")}
                       </p>
+
                       <p className="text-3xl font-extrabold text-slate-900 mt-1">
                         {users.length}
                       </p>
+
                       <p className="text-xs text-emerald-700 mt-1">
-                        {stats.activeUsers} active
+                        {stats.activeUsers} {tr("firfircoon", "active")}
                       </p>
                     </div>
+
                     <div className="bg-sky-50 p-3.5 rounded-xl text-sky-600">
                       <Users className="w-6 h-6" />
                     </div>
                   </div>
 
+                  {/* Total Property Value */}
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
                     <div>
                       <p className="text-xs font-semibold text-slate-500 uppercase">
-                        Wadarta Qiimaha Listings
+                        {tr("Wadarta Qiimaha Hantida", "Total Property Value")}
                       </p>
+
                       <p className="text-2xl font-extrabold text-emerald-700 mt-1">
                         ${stats.totalValue.toLocaleString()}
                       </p>
+
                       <p className="text-xs text-slate-400 mt-1">
-                        Isku darka qiimaha kirada iyo iibka
+                        {tr(
+                          "Isku darka qiimaha kirada iyo iibka",
+                          "Combined value of rental and sale listings",
+                        )}
                       </p>
                     </div>
+
                     <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
                       <DollarSign className="w-6 h-6" />
                     </div>
                   </div>
                 </div>
 
+                {/* Charts */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {/* Properties by Category */}
                   <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                     <h3 className="font-bold text-slate-800 mb-4">
-                      Tirada Hantida Nooc Kasta
+                      {tr(
+                        "Tirada Hantida Nooc Kasta",
+                        "Properties by Category",
+                      )}
                     </h3>
 
                     <div className="h-72">
@@ -621,12 +649,15 @@ export default function AdminDashboard() {
                             stroke="#64748b"
                             fontSize={12}
                           />
+
                           <YAxis
                             allowDecimals={false}
                             stroke="#64748b"
                             fontSize={12}
                           />
+
                           <Tooltip />
+
                           <Bar
                             dataKey="count"
                             fill="#047857"
@@ -637,9 +668,10 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
+                  {/* Rent vs Sale Distribution */}
                   <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                     <h3 className="font-bold text-slate-800 mb-4">
-                      Saamiga Kiro vs. Iib
+                      {tr("Saamiga Kiro vs. Iib", "Rent vs. Sale Distribution")}
                     </h3>
 
                     <div className="h-72">
@@ -661,6 +693,7 @@ export default function AdminDashboard() {
                               />
                             ))}
                           </Pie>
+
                           <Tooltip />
                           <Legend />
                         </PieChart>
@@ -680,11 +713,33 @@ export default function AdminDashboard() {
 
                     <input
                       type="text"
-                      placeholder="Raadi hanti, xaafad, ama magaca dilaalka..."
+                      placeholder={tr(
+                        "Raadi hanti, xaafad, ama magaca dilaalka...",
+                        "Search property, district, or agent name...",
+                      )}
                       className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
                       value={searchTerm}
                       onChange={(event) => setSearchTerm(event.target.value)}
                     />
+
+                    <select
+                      className="border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"
+                      value={statusFilter}
+                      onChange={(event) => setStatusFilter(event.target.value)}
+                    >
+                      <option value="all">
+                        {tr("Dhammaan Xaaladaha", "All Statuses")}
+                      </option>
+                      <option value="pending">
+                        {tr("Sugaya Ansixin", "Pending")}
+                      </option>
+                      <option value="approved">
+                        {tr("La Ansixiyay", "Approved")}
+                      </option>
+                      <option value="rejected">
+                        {tr("La Diiday", "Rejected")}
+                      </option>
+                    </select>
                   </div>
 
                   <select
@@ -703,11 +758,13 @@ export default function AdminDashboard() {
                   <table className="w-full text-left border-collapse">
                     <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
                       <tr>
-                        <th className="p-4">Hantida</th>
-                        <th className="p-4">Dilaalka</th>
-                        <th className="p-4">Qiimaha</th>
-                        <th className="p-4">Xaaladda</th>
-                        <th className="p-4 text-right">Go'aan (Actions)</th>
+                        <th className="p-4">{tr("Hantida", "Property")}</th>
+                        <th className="p-4">{tr("Dilaalka", "Agent")}</th>
+                        <th className="p-4">{tr("Qiimaha", "Price")}</th>
+                        <th className="p-4">{tr("Xaaladda", "Status")}</th>
+                        <th className="p-4 text-right">
+                          {tr("Go'aannada", "Actions")}
+                        </th>
                       </tr>
                     </thead>
 
@@ -767,7 +824,13 @@ export default function AdminDashboard() {
                                       : "bg-amber-100 text-amber-700"
                                 }`}
                               >
-                                {property.status || "unknown"}
+                                {property.status === "approved"
+                                  ? tr("La Ansixiyay", "Approved")
+                                  : property.status === "rejected"
+                                    ? tr("La Diiday", "Rejected")
+                                    : property.status === "pending"
+                                      ? tr("Sugaya Ansixin", "Pending")
+                                      : tr("Lama yaqaan", "Unknown")}
                               </span>
 
                               {property.status === "rejected" &&
@@ -789,7 +852,7 @@ export default function AdminDashboard() {
                                   onClick={() =>
                                     updateStatus(property._id, "approved")
                                   }
-                                  title="Ansixi"
+                                  title={tr("Ansixi", "Approve")}
                                   className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   {isProcessing ? (
@@ -808,7 +871,7 @@ export default function AdminDashboard() {
                                   onClick={() =>
                                     updateStatus(property._id, "rejected")
                                   }
-                                  title="Diid"
+                                  title={tr("Diid", "Reject")}
                                   className="p-2 bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <XCircle className="w-4 h-4" />
@@ -818,7 +881,7 @@ export default function AdminDashboard() {
                                   type="button"
                                   disabled={isProcessing}
                                   onClick={() => deleteProperty(property._id)}
-                                  title="Tirtir"
+                                  title={tr("Tirtir", "Delete")}
                                   className="p-2 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -835,7 +898,10 @@ export default function AdminDashboard() {
                             colSpan={5}
                             className="p-10 text-center text-slate-500"
                           >
-                            Wax hanti ah lagama helin raadintaada.
+                            {tr(
+                              "Wax hanti ah lagama helin raadintaada.",
+                              "No properties found matching your search.",
+                            )}
                           </td>
                         </tr>
                       )}
@@ -850,21 +916,27 @@ export default function AdminDashboard() {
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div className="rounded-xl border border-amber-200 bg-white p-4">
-                    <p className="text-sm text-amber-700">Pending Inquiries</p>
+                    <p className="text-sm text-amber-700">
+                      {tr("Codsiyada Sugaya", "Pending Inquiries")}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-amber-700">
                       {stats.pendingInquiries}
                     </p>
                   </div>
 
                   <div className="rounded-xl border border-sky-200 bg-white p-4">
-                    <p className="text-sm text-sky-700">Contacted Inquiries</p>
+                    <p className="text-sm text-sky-700">
+                      {tr("Codsiyada lala Xiriiray", "Contacted Inquiries")}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-sky-700">
                       {stats.contactedInquiries}
                     </p>
                   </div>
 
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <p className="text-sm text-slate-600">Closed Inquiries</p>
+                    <p className="text-sm text-slate-600">
+                      {tr("Codsiyada Xiran", "Closed Inquiries")}
+                    </p>
                     <p className="mt-1 text-2xl font-bold text-slate-700">
                       {stats.closedInquiries}
                     </p>
@@ -874,10 +946,15 @@ export default function AdminDashboard() {
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
                   <div>
                     <h2 className="font-bold text-slate-900">
-                      Dhammaan Codsiyada ({inquiries.length})
+                      {tr("Dhammaan Codsiyada", "All Inquiries")} (
+                      {inquiries.length})
                     </h2>
+
                     <p className="mt-1 text-sm text-slate-500">
-                      Maamul codsiyada ay macaamiishu u direen dilaallada.
+                      {tr(
+                        "Maamul codsiyada ay macaamiishu u direen dilaallada.",
+                        "Manage inquiries submitted by customers to agents.",
+                      )}
                     </p>
                   </div>
 
@@ -886,10 +963,14 @@ export default function AdminDashboard() {
                     onChange={(event) => setInquiryFilter(event.target.value)}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
                   >
-                    <option value="all">Dhammaan xaaladaha</option>
-                    <option value="pending">Pending</option>
-                    <option value="contacted">Contacted</option>
-                    <option value="closed">Closed</option>
+                    <option value="all">
+                      {tr("Dhammaan xaaladaha", "All Statuses")}
+                    </option>
+                    <option value="pending">{tr("Sugaya", "Pending")}</option>
+                    <option value="contacted">
+                      {tr("Lala Xiriiray", "Contacted")}
+                    </option>
+                    <option value="closed">{tr("La Xiray", "Closed")}</option>
                   </select>
                 </div>
 
@@ -916,7 +997,10 @@ export default function AdminDashboard() {
                     inquiryFilter === "all" || inquiry.status === inquiryFilter,
                 ).length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">
-                    Wax codsi ah lagama helin xaaladdan.
+                    {tr(
+                      "Wax codsi ah lagama helin xaaladdan.",
+                      "No inquiries found for this status.",
+                    )}
                   </div>
                 ) : (
                   inquiries
@@ -937,7 +1021,8 @@ export default function AdminDashboard() {
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h3 className="font-bold text-slate-900">
-                                  {inquiry.user?.name || "Customer"}
+                                  {inquiry.user?.name ||
+                                    tr("Macmiil", "Customer")}
                                 </h3>
 
                                 <span className="text-sm text-slate-500">
@@ -953,13 +1038,22 @@ export default function AdminDashboard() {
                                         : "bg-slate-100 text-slate-700"
                                   }`}
                                 >
-                                  {inquiry.status}
+                                  {inquiry.status === "pending"
+                                    ? tr("Sugaya", "Pending")
+                                    : inquiry.status === "contacted"
+                                      ? tr("Lala Xiriiray", "Contacted")
+                                      : inquiry.status === "closed"
+                                        ? tr("La Xiray", "Closed")
+                                        : tr("Lama yaqaan", "Unknown")}
                                 </span>
                               </div>
 
                               <div className="mt-2 grid grid-cols-1 gap-1 text-sm text-slate-600 sm:grid-cols-2">
                                 <p>
-                                  Customer phone:{" "}
+                                  {tr(
+                                    "Telefoonka Macmiilka:",
+                                    "Customer Phone:",
+                                  )}{" "}
                                   <strong className="text-slate-900">
                                     {inquiry.phone ||
                                       inquiry.user?.phone ||
@@ -967,16 +1061,19 @@ export default function AdminDashboard() {
                                   </strong>
                                 </p>
                                 <p>
-                                  Agent:{" "}
+                                  {tr("Dilaal:", "Agent:")}{" "}
                                   <strong className="text-slate-900">
                                     {inquiry.agent?.name || "—"}
                                   </strong>
                                 </p>
                                 <p className="sm:col-span-2">
-                                  Property:{" "}
+                                  {tr("Hanti:", "Property:")}{" "}
                                   <strong className="text-slate-900">
                                     {inquiry.property?.title ||
-                                      "Property unavailable"}
+                                      tr(
+                                        "Hantida lama heli karo",
+                                        "Property unavailable",
+                                      )}
                                   </strong>
                                 </p>
                               </div>
@@ -1004,8 +1101,11 @@ export default function AdminDashboard() {
                                   className="rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
                                 >
                                   {isProcessing
-                                    ? "Processing..."
-                                    : "Mark Contacted"}
+                                    ? tr("Waa la fulinayaa...", "Processing...")
+                                    : tr(
+                                        "Calaamadee in lala xiriiray",
+                                        "Mark Contacted",
+                                      )}
                                 </button>
                               )}
 
@@ -1019,14 +1119,14 @@ export default function AdminDashboard() {
                                   className="rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
                                 >
                                   {isProcessing
-                                    ? "Processing..."
-                                    : "Close Inquiry"}
+                                    ? tr("Waa la fulinayaa...", "Processing...")
+                                    : tr("Xir Codsiga", "Close Inquiry")}
                                 </button>
                               )}
 
                               {inquiry.status === "closed" && (
                                 <span className="text-xs font-semibold text-slate-500">
-                                  Inquiry closed
+                                  {tr("Codsiga waa la xiray", "Inquiry closed")}
                                 </span>
                               )}
                             </div>
@@ -1044,21 +1144,27 @@ export default function AdminDashboard() {
                 {/* User statistics */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="bg-white rounded-xl border border-slate-200 p-4">
-                    <p className="text-sm text-slate-500">Dhammaan Users</p>
+                    <p className="text-sm text-slate-500">
+                      {tr("Dhammaan Isticmaalayaasha", "Total Users")}
+                    </p>
                     <p className="text-2xl font-bold text-slate-900 mt-1">
                       {users.length}
                     </p>
                   </div>
 
                   <div className="bg-white rounded-xl border border-emerald-200 p-4">
-                    <p className="text-sm text-emerald-700">Active Accounts</p>
+                    <p className="text-sm text-emerald-700">
+                      {tr("Akoonnada Firfircoon", "Active Accounts")}
+                    </p>
                     <p className="text-2xl font-bold text-emerald-700 mt-1">
                       {stats.activeUsers}
                     </p>
                   </div>
 
                   <div className="bg-white rounded-xl border border-red-200 p-4">
-                    <p className="text-sm text-red-700">Inactive Accounts</p>
+                    <p className="text-sm text-red-700">
+                      {tr("Akoonnada Aan Firfircoonayn", "Inactive Accounts")}
+                    </p>
                     <p className="text-2xl font-bold text-red-700 mt-1">
                       {stats.inactiveUsers}
                     </p>
@@ -1069,10 +1175,14 @@ export default function AdminDashboard() {
                   <div className="p-5 border-b border-slate-200 space-y-4">
                     <div>
                       <h3 className="font-bold text-slate-800">
-                        Maamulka Isticmaalayaasha
+                        {tr("Maamulka Isticmaalayaasha", "User Management")}
                       </h3>
+
                       <p className="text-sm text-slate-500 mt-1">
-                        Maamul account-yada iyo xaaladda isticmaalayaasha.
+                        {tr(
+                          "Maamul akoonnada iyo xaaladda isticmaalayaasha.",
+                          "Manage user accounts and their status.",
+                        )}
                       </p>
                     </div>
 
@@ -1082,7 +1192,10 @@ export default function AdminDashboard() {
 
                         <input
                           type="text"
-                          placeholder="Raadi magac, email ama telefoon..."
+                          placeholder={tr(
+                            "Raadi magac, email ama telefoon...",
+                            "Search name, email, or phone...",
+                          )}
                           value={userSearch}
                           onChange={(event) =>
                             setUserSearch(event.target.value)
@@ -1098,10 +1211,12 @@ export default function AdminDashboard() {
                         }
                         className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
-                        <option value="all">Dhammaan Roles</option>
+                        <option value="all">
+                          {tr("Dhammaan Doorarka", "All Roles")}
+                        </option>
                         <option value="admin">Admin</option>
                         <option value="agent">Agent</option>
-                        <option value="user">User</option>
+                        <option value="user">{tr("Isticmaale", "User")}</option>
                       </select>
 
                       <select
@@ -1111,16 +1226,23 @@ export default function AdminDashboard() {
                         }
                         className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
-                        <option value="all">Dhammaan Accounts</option>
-                        <option value="active">Active</option>
-                        <option value="inactive">Inactive</option>
+                        <option value="all">
+                          {tr("Dhammaan Akoonnada", "All Accounts")}
+                        </option>
+                        <option value="active">
+                          {tr("Firfircoon", "Active")}
+                        </option>
+                        <option value="inactive">
+                          {tr("Aan Firfircoonayn", "Inactive")}
+                        </option>
                       </select>
                     </div>
                   </div>
 
                   <div className="px-5 py-3 bg-slate-50 border-b border-slate-200">
                     <p className="text-xs font-medium text-slate-500">
-                      Waxaa la helay {filteredUsers.length} isticmaalayaal.
+                      {tr("Waxaa la helay", "Found")} {filteredUsers.length}{" "}
+                      {tr("isticmaale.", "users.")}
                     </p>
                   </div>
 
@@ -1128,13 +1250,17 @@ export default function AdminDashboard() {
                     <table className="w-full text-left border-collapse text-sm">
                       <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
                         <tr>
-                          <th className="p-4">Magaca</th>
+                          <th className="p-4">{tr("Magaca", "Name")}</th>
                           <th className="p-4">Email</th>
-                          <th className="p-4">Telefoonka</th>
-                          <th className="p-4">Role</th>
-                          <th className="p-4">Account Status</th>
-                          <th className="p-4">Taariikhda</th>
-                          <th className="p-4 text-right">Actions</th>
+                          <th className="p-4">{tr("Telefoonka", "Phone")}</th>
+                          <th className="p-4">{tr("Doorka", "Role")}</th>
+                          <th className="p-4">
+                            {tr("Xaaladda Akoonka", "Account Status")}
+                          </th>
+                          <th className="p-4">{tr("Taariikhda", "Date")}</th>
+                          <th className="p-4 text-right">
+                            {tr("Ficillada", "Actions")}
+                          </th>
                         </tr>
                       </thead>
 
@@ -1149,12 +1275,12 @@ export default function AdminDashboard() {
                             <tr key={item._id} className="hover:bg-slate-50">
                               <td className="p-4">
                                 <p className="font-bold text-slate-900">
-                                  {item.name || "Unknown"}
+                                  {item.name || tr("Lama yaqaan", "Unknown")}
                                 </p>
 
                                 {isCurrentUser && (
                                   <span className="text-xs text-emerald-700 font-medium">
-                                    Your account
+                                    {tr("Akoonkaaga", "Your account")}
                                   </span>
                                 )}
                               </td>
@@ -1177,7 +1303,13 @@ export default function AdminDashboard() {
                                         : "bg-slate-100 text-slate-700"
                                   }`}
                                 >
-                                  {item.role || "unknown"}
+                                  {item.role === "admin"
+                                    ? "Admin"
+                                    : item.role === "agent"
+                                      ? tr("Dilaal", "Agent")
+                                      : item.role === "user"
+                                        ? tr("Isticmaale", "User")
+                                        : tr("Lama yaqaan", "Unknown")}
                                 </span>
                               </td>
 
@@ -1194,7 +1326,9 @@ export default function AdminDashboard() {
                                       isActive ? "bg-emerald-600" : "bg-red-600"
                                     }`}
                                   />
-                                  {isActive ? "Active" : "Inactive"}
+                                  {isActive
+                                    ? tr("Firfircoon", "Active")
+                                    : tr("Aan Firfircoonayn", "Inactive")}
                                 </span>
                               </td>
 
@@ -1209,10 +1343,19 @@ export default function AdminDashboard() {
                                   onClick={() => toggleUserStatus(item)}
                                   title={
                                     isCurrentUser
-                                      ? "Ma beddeli kartid status-ka account-kaaga"
+                                      ? tr(
+                                          "Ma beddeli kartid xaaladda akoonkaaga",
+                                          "You cannot change your own account status",
+                                        )
                                       : isActive
-                                        ? "Deactivate account"
-                                        : "Activate account"
+                                        ? tr(
+                                            "Demi Akoonka",
+                                            "Deactivate account",
+                                          )
+                                        : tr(
+                                            "Dhaqaaji Akoonka",
+                                            "Activate account",
+                                          )
                                   }
                                   className={`inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${
                                     isActive
@@ -1229,10 +1372,10 @@ export default function AdminDashboard() {
                                   )}
 
                                   {isProcessing
-                                    ? "Processing..."
+                                    ? tr("Waa la fulinayaa...", "Processing...")
                                     : isActive
-                                      ? "Deactivate"
-                                      : "Activate"}
+                                      ? tr("Demi Akoonka", "Deactivate")
+                                      : tr("Dhaqaaji Akoonka", "Activate")}
                                 </button>
                               </td>
                             </tr>
@@ -1245,7 +1388,10 @@ export default function AdminDashboard() {
                               colSpan={7}
                               className="p-10 text-center text-slate-500"
                             >
-                              Wax user ah lagama helin raadintaada.
+                              {tr(
+                                "Wax isticmaale ah lagama helin raadintaada.",
+                                "No users found matching your search.",
+                              )}
                             </td>
                           </tr>
                         )}
@@ -1268,11 +1414,14 @@ export default function AdminDashboard() {
                 </div>
 
                 <h2 className="text-xl font-bold text-slate-900">
-                  Diidmada Hantida
+                  {tr("Diidmada Hantida", "Reject Property")}
                 </h2>
 
                 <p className="mt-1 text-sm text-slate-500">
-                  Sharax sababta hantidan aan loo ansixin karin.
+                  {tr(
+                    "Sharax sababta hantidan aan loo ansixin karin.",
+                    "Explain why this property cannot be approved.",
+                  )}
                 </p>
               </div>
 
@@ -1285,7 +1434,7 @@ export default function AdminDashboard() {
                   setRejectionError("");
                 }}
                 className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
-                aria-label="Close modal"
+                aria-label={tr("Xir daaqadda", "Close modal")}
               >
                 <XCircle className="h-5 w-5" />
               </button>
@@ -1296,7 +1445,7 @@ export default function AdminDashboard() {
                 htmlFor="rejection-reason"
                 className="mb-2 block text-sm font-semibold text-slate-700"
               >
-                Sababta diidmada
+                {tr("Sababta diidmada", "Rejection reason")}
               </label>
 
               <textarea
@@ -1308,7 +1457,10 @@ export default function AdminDashboard() {
                 }}
                 rows={5}
                 maxLength={1000}
-                placeholder="Tusaale: Sawirrada hantidu ma cadda, fadlan soo geli sawirro tayo leh..."
+                placeholder={tr(
+                  "Tusaale: Sawirrada hantidu ma cadda, fadlan soo geli sawirro tayo leh...",
+                  "Example: The property images are unclear. Please upload high-quality images...",
+                )}
                 disabled={processingPropertyId !== null}
                 className="w-full resize-none rounded-xl border border-slate-300 p-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-red-500 focus:ring-2 focus:ring-red-100 disabled:bg-slate-50"
               />
@@ -1322,8 +1474,11 @@ export default function AdminDashboard() {
                   }`}
                 >
                   {rejectionReason.trim().length < 5
-                    ? "Ugu yaraan 5 xaraf ayaa loo baahan yahay."
-                    : "Sababtu waa diyaar."}
+                    ? tr(
+                        "Ugu yaraan 5 xaraf ayaa loo baahan yahay.",
+                        "At least 5 characters are required.",
+                      )
+                    : tr("Sababtu waa diyaar.", "Reason is ready.")}
                 </span>
 
                 <span className="text-xs text-slate-500">
@@ -1348,7 +1503,7 @@ export default function AdminDashboard() {
                   }}
                   className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >
-                  Ka noqo
+                  {tr("Ka noqo", "Cancel")}
                 </button>
 
                 <button
@@ -1365,8 +1520,8 @@ export default function AdminDashboard() {
                   )}
 
                   {processingPropertyId !== null
-                    ? "Waa la dirayaa..."
-                    : "Xaqiiji Diidmada"}
+                    ? tr("Waa la dirayaa...", "Submitting...")
+                    : tr("Xaqiiji Diidmada", "Confirm Rejection")}
                 </button>
               </div>
             </form>
