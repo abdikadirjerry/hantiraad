@@ -747,10 +747,18 @@ export default function AdminDashboard() {
                     value={statusFilter}
                     onChange={(event) => setStatusFilter(event.target.value)}
                   >
-                    <option value="all">{tr("Dhammaan Xaaladaha", "All Statuses")}</option>
-                    <option value="pending">{tr("Sugaya Ansixin", "Pending Approval")}</option>
-                    <option value="approved">{tr("La Ansixiyay", "Approved")}</option>
-                    <option value="rejected">{tr("La Diiday", "Rejected")}</option>
+                    <option value="all">
+                      {tr("Dhammaan Xaaladaha", "All Statuses")}
+                    </option>
+                    <option value="pending">
+                      {tr("Sugaya Ansixin", "Pending Approval")}
+                    </option>
+                    <option value="approved">
+                      {tr("La Ansixiyay", "Approved")}
+                    </option>
+                    <option value="rejected">
+                      {tr("La Diiday", "Rejected")}
+                    </option>
                   </select>
                 </div>
 
@@ -1214,8 +1222,8 @@ export default function AdminDashboard() {
                         <option value="all">
                           {tr("Dhammaan Doorarka", "All Roles")}
                         </option>
-                        <option value="admin">Admin</option>
-                        <option value="agent">Agent</option>
+                        <option value="admin">{tr("Maamule", "Admin")}</option>
+                        <option value="agent">{tr("Dilaal", "Agent")}</option>
                         <option value="user">{tr("Isticmaale", "User")}</option>
                       </select>
 
@@ -1251,7 +1259,7 @@ export default function AdminDashboard() {
                       <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
                         <tr>
                           <th className="p-4">{tr("Magaca", "Name")}</th>
-                          <th className="p-4">Email</th>
+                          <th className="p-4">{tr("Iimayl", "Email")}</th>
                           <th className="p-4">{tr("Telefoonka", "Phone")}</th>
                           <th className="p-4">{tr("Doorka", "Role")}</th>
                           <th className="p-4">

@@ -2,10 +2,12 @@ import { useState, useCallback, useEffect, useMemo } from "react";
 
 import API from "../api/axios";
 import { useAuth } from "./useAuth";
+import { useLanguage } from "./useLanguage";
 import { FavoritesContext } from "./favorites-context";
 
 export function FavoritesProvider({ children }) {
   const { user } = useAuth();
+  const { language } = useLanguage();
 
   const [favorites, setFavorites] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -13,6 +15,11 @@ export function FavoritesProvider({ children }) {
 
   const isCustomer = user?.role === "user";
   const token = user?.token;
+
+  const errorMessage =
+    language === "en"
+      ? "Unable to load favorites. Please try again."
+      : "Favorites lama soo rari karin. Fadlan mar kale isku day.";
 
   const fetchFavorites = useCallback(async () => {
     if (!isCustomer || !token) {
@@ -34,16 +41,13 @@ export function FavoritesProvider({ children }) {
         requestError.response?.data?.message || requestError.message,
       );
 
-      setError(
-        requestError.response?.data?.message ||
-          "Favorites lama soo rari karin. Fadlan mar kale isku day.",
-      );
+      setError(errorMessage);
 
       return false;
     } finally {
       setLoading(false);
     }
-  }, [isCustomer, token]);
+  }, [isCustomer, token, errorMessage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,10 +76,7 @@ export function FavoritesProvider({ children }) {
         );
 
         if (!cancelled) {
-          setError(
-            requestError.response?.data?.message ||
-              "Favorites lama soo rari karin. Fadlan mar kale isku day.",
-          );
+          setError(errorMessage);
         }
       } finally {
         if (!cancelled) {
@@ -89,7 +90,7 @@ export function FavoritesProvider({ children }) {
     return () => {
       cancelled = true;
     };
-  }, [isCustomer, token]);
+  }, [isCustomer, token, errorMessage]);
 
   const isFavorite = useCallback(
     (propertyId) => favorites.some((property) => property._id === propertyId),

@@ -9,7 +9,7 @@ export default function LanguageSwitcher() {
       <Globe className="h-4 w-4 text-emerald-700" />
 
       <select
-        aria-label="Select language"
+        aria-label={language === "en" ? "Select language" : "Dooro luqadda"}
         value={language}
         onChange={(event) => setLanguage(event.target.value)}
         className="cursor-pointer bg-transparent text-sm font-semibold text-slate-700 outline-none"

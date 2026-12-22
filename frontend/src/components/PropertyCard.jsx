@@ -32,7 +32,7 @@ export default function PropertyCard({ property }) {
       : property.availability === "rented"
         ? t("propertyCard.rented")
         : !isApproved
-          ? t("propertyCard.notApproved")
+          ? t("propertyCard.pending")
           : "";
 
   const handleFavorite = async () => {
@@ -142,7 +142,7 @@ export default function PropertyCard({ property }) {
         <div className="mb-3 flex items-center text-sm text-gray-500">
           <MapPin className="mr-1 h-4 w-4 text-emerald-600" />
           <span>
-            {property.location?.district || t("propertyCard.locationMissing")}
+            {property.location?.district || t("propertyCard.locationUnknown")}
           </span>
         </div>
 
@@ -152,13 +152,13 @@ export default function PropertyCard({ property }) {
               <span className="flex items-center gap-1">
                 <BedDouble className="h-4 w-4" />
                 {property.specifications?.bedrooms || 0}{" "}
-                {t("propertyCard.room")}
+                {t("propertyCard.rooms")}
               </span>
 
               <span className="flex items-center gap-1">
                 <Bath className="h-4 w-4" />
                 {property.specifications?.bathrooms || 0}{" "}
-                {t("propertyCard.bathroom")}
+                {t("propertyCard.bathrooms")}
               </span>
             </>
           ) : (
