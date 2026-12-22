@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../context/useAuth";
+import { useLanguage } from "../context/useLanguage";
 import API from "../api/axios";
 
 export default function DashboardLayout({
@@ -22,8 +23,22 @@ export default function DashboardLayout({
   children,
 }) {
   const { user, logout } = useAuth();
+  const { language } = useLanguage();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const isEnglish = language === "en";
+
+  const labels = {
+    admin: isEnglish ? "Administrator" : "Maamule Guud",
+    agent: isEnglish ? "Agent / Seller" : "Dilaal / Iibiye",
+    user: isEnglish ? "Customer" : "Macmiil",
+    profile: isEnglish ? "My Profile" : "Profile-kayga",
+    home: isEnglish ? "Public Homepage" : "Bogga Hore",
+    logout: isEnglish ? "Log Out" : "Ka Bax System-ka",
+    close: isEnglish ? "Close sidebar" : "Xir qaybta dhinaca",
+    open: isEnglish ? "Open sidebar" : "Fur qaybta dhinaca",
+  };
 
   const handleLogout = async () => {
     try {
@@ -38,17 +53,17 @@ export default function DashboardLayout({
 
   const roleBadge = {
     admin: {
-      label: "Maamule Guud (Admin)",
+      label: labels.admin,
       color: "bg-amber-500/20 text-amber-300 border-amber-500/30",
       icon: ShieldCheck,
     },
     agent: {
-      label: "Dilaal / Iibiye",
+      label: labels.agent,
       color: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
       icon: Building2,
     },
     user: {
-      label: "Macmiil (User)",
+      label: labels.user,
       color: "bg-sky-500/20 text-sky-300 border-sky-500/30",
       icon: UserCheck,
     },
@@ -57,26 +72,26 @@ export default function DashboardLayout({
   const RoleIcon = roleBadge.icon;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="flex min-h-screen bg-slate-50">
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 bg-slate-900/60 z-40 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/60 lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-50 w-72 bg-slate-900 text-white flex flex-col transition-transform duration-300 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-slate-900 text-white transition-transform duration-300 lg:static ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
-        <div className="h-16 px-6 flex items-center justify-between border-b border-slate-800">
+        <div className="flex h-16 items-center justify-between border-b border-slate-800 px-6">
           <Link
             to="/"
             className="flex items-center gap-2.5 text-xl font-extrabold tracking-tight text-white"
           >
-            <div className="bg-emerald-600 p-1.5 rounded-lg">
-              <Home className="w-5 h-5 text-white" />
+            <div className="rounded-lg bg-emerald-600 p-1.5">
+              <Home className="h-5 w-5 text-white" />
             </div>
             <span>
               Hanti<span className="text-emerald-400">raad</span>
@@ -86,36 +101,36 @@ export default function DashboardLayout({
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden text-slate-400 hover:text-white"
-            aria-label="Close sidebar"
+            className="text-slate-400 hover:text-white lg:hidden"
+            aria-label={labels.close}
           >
-            <X className="w-6 h-6" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
-        <div className="p-5 border-b border-slate-800">
+        <div className="border-b border-slate-800 p-5">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-full bg-emerald-700 flex items-center justify-center font-bold text-lg text-white">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-lg font-bold text-white">
               {user?.name?.charAt(0).toUpperCase()}
             </div>
 
             <div className="overflow-hidden">
-              <p className="font-semibold text-sm text-white truncate">
+              <p className="truncate text-sm font-semibold text-white">
                 {user?.name}
               </p>
-              <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+              <p className="truncate text-xs text-slate-400">{user?.email}</p>
             </div>
           </div>
 
           <div
-            className={`mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${roleBadge.color}`}
+            className={`mt-3 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${roleBadge.color}`}
           >
-            <RoleIcon className="w-3.5 h-3.5" />
+            <RoleIcon className="h-3.5 w-3.5" />
             <span>{roleBadge.label}</span>
           </div>
         </div>
 
-        <nav className="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto">
+        <nav className="flex-1 space-y-1.5 overflow-y-auto px-4 py-6">
           {menuItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -128,20 +143,20 @@ export default function DashboardLayout({
                   setActiveTab(item.id);
                   setSidebarOpen(false);
                 }}
-                className={`w-full flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition ${
+                className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-sm font-medium transition ${
                   isActive
                     ? "bg-emerald-600 text-white shadow-lg shadow-emerald-900/50"
                     : "text-slate-300 hover:bg-slate-800 hover:text-white"
                 }`}
               >
                 <span className="flex items-center gap-3">
-                  <Icon className="w-5 h-5" />
+                  <Icon className="h-5 w-5" />
                   {item.label}
                 </span>
 
                 {item.badge > 0 && (
                   <span
-                    className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+                    className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                       isActive
                         ? "bg-white text-emerald-700"
                         : "bg-amber-500 text-slate-900"
@@ -155,56 +170,57 @@ export default function DashboardLayout({
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-800 space-y-2">
+        <div className="space-y-2 border-t border-slate-800 p-4">
           <Link
             to="/profile"
             onClick={() => setSidebarOpen(false)}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm text-slate-300 hover:bg-slate-800 hover:text-white transition"
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
           >
-            <UserCircle className="w-4 h-4" />
-            Profile-kayga
+            <UserCircle className="h-4 w-4" />
+            {labels.profile}
           </Link>
 
           <Link
             to="/"
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm text-slate-300 hover:bg-slate-800 hover:text-white transition"
+            onClick={() => setSidebarOpen(false)}
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
           >
-            <Home className="w-4 h-4" />
-            Bogga Hore (Public)
+            <Home className="h-4 w-4" />
+            {labels.home}
           </Link>
 
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm text-red-400 hover:bg-red-500/10 transition"
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-red-400 transition hover:bg-red-500/10"
           >
-            <LogOut className="w-4 h-4" />
-            Ka Bax System-ka
+            <LogOut className="h-4 w-4" />
+            {labels.logout}
           </button>
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-30">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
-              aria-label="Open sidebar"
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              aria-label={labels.open}
             >
-              <Menu className="w-6 h-6" />
+              <Menu className="h-6 w-6" />
             </button>
 
             <h1 className="text-xl font-bold text-slate-800">{title}</h1>
           </div>
 
-          <div className="text-xs sm:text-sm text-slate-500 font-medium">
+          <div className="text-xs font-medium text-slate-500 sm:text-sm">
             Hantiraad Real Estate System
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-6">{children}</main>
       </div>
     </div>
   );
