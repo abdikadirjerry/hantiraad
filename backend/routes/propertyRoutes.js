@@ -301,7 +301,7 @@ router.get("/", async (req, res, next) => {
     }
 
     if (Object.keys(priceFilter).length > 0) {
-      query.price = priceFilter;
+      query.price = mongoose.trusted(priceFilter);
     }
 
     const pageNumber = Number(page);
@@ -444,11 +444,7 @@ router.post(
 
       const price = Number(req.body.price);
 
-      if (
-        !Number.isFinite(price) ||
-        price < 1 ||
-        price > 100000000000
-      ) {
+      if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
         return res.status(400).json({
           message: "Enter a valid property price.",
         });
