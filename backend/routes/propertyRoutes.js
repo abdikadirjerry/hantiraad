@@ -2,10 +2,10 @@ const express = require("express");
 const mongoose = require("mongoose");
 
 const User = require("../models/User");
-
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, upload } = require("../config/cloudinary");
+const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
 const router = express.Router();
 
@@ -172,6 +172,131 @@ const deleteCloudinaryImages = async (publicIds = []) => {
 };
 
 const validateObjectId = (id) => mongoose.isValidObjectId(id);
+
+// Shared property validation for both creation and editing.
+const validatePropertyInput = (body) => {
+  const errors = [];
+
+  const { title, description, listingType, propertyCategory } = body;
+
+  if (
+    typeof title !== "string" ||
+    title.trim().length < 5 ||
+    title.trim().length > 120
+  ) {
+    errors.push("Title must contain between 5 and 120 characters.");
+  }
+
+  if (
+    typeof description !== "string" ||
+    description.trim().length < 15 ||
+    description.trim().length > 5000
+  ) {
+    errors.push("Description must contain between 15 and 5000 characters.");
+  }
+
+  const price = Number(body.price);
+
+  if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
+    errors.push("Enter a valid property price.");
+  }
+
+  if (
+    !ALLOWED_LISTING_TYPES.includes(listingType) ||
+    !ALLOWED_CATEGORIES.includes(propertyCategory)
+  ) {
+    errors.push("Invalid property category or listing type.");
+  }
+
+  if (propertyCategory === "land" && listingType !== "sale") {
+    errors.push("Land properties can only be listed for sale.");
+  }
+
+  let location;
+  let specifications;
+
+  try {
+    location = parseObjectField(body.location, "Location");
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  try {
+    specifications = parseObjectField(
+      body.specifications ?? {},
+      "Specifications",
+    );
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  if (location) {
+    if (
+      typeof location.district !== "string" ||
+      location.district.trim().length < 2 ||
+      location.district.trim().length > 100
+    ) {
+      errors.push("Enter a valid property district.");
+    }
+
+    const landmark = location.landmark ?? "";
+
+    if (typeof landmark !== "string" || landmark.trim().length > 200) {
+      errors.push("Landmark must not exceed 200 characters.");
+    }
+  }
+
+  let bedrooms = 0;
+  let bathrooms = 0;
+  let areaSize = "";
+
+  if (specifications) {
+    bedrooms = Number(specifications.bedrooms ?? 0);
+    bathrooms = Number(specifications.bathrooms ?? 0);
+    areaSize = specifications.areaSize ?? "";
+
+    if (
+      !Number.isInteger(bedrooms) ||
+      bedrooms < 0 ||
+      bedrooms > 100 ||
+      !Number.isInteger(bathrooms) ||
+      bathrooms < 0 ||
+      bathrooms > 100
+    ) {
+      errors.push(
+        "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
+      );
+    }
+
+    if (typeof areaSize !== "string" || areaSize.trim().length > 100) {
+      errors.push("Area size must not exceed 100 characters.");
+    }
+  }
+
+  if (errors.length > 0) {
+    return { errors };
+  }
+
+  return {
+    errors: [],
+    data: {
+      title: title.trim(),
+      description: description.trim(),
+      price,
+      listingType,
+      propertyCategory,
+      location: {
+        district: location.district.trim(),
+        landmark: (location.landmark ?? "").trim(),
+      },
+      specifications: {
+        bedrooms,
+        bathrooms,
+        areaSize: areaSize.trim(),
+      },
+    },
+  };
+};
 
 // --------------------------------------------------
 // PUBLIC ROUTES
@@ -435,71 +560,25 @@ router.post(
         }
       }
 
-      const location = parseObjectField(req.body.location, "Location");
+      // Shared property validation.
+      const validation = validatePropertyInput(req.body);
 
-      const specifications = parseObjectField(
-        req.body.specifications || {},
-        "Specifications",
-      );
-
-      const price = Number(req.body.price);
-
-      if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
+      if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: "Enter a valid property price.",
+          message: validation.errors[0],
+          errors: validation.errors,
         });
       }
 
-      const bedrooms = Number(specifications.bedrooms ?? 0);
-      const bathrooms = Number(specifications.bathrooms ?? 0);
-      const areaSize = specifications.areaSize ?? "";
-
-      if (
-        !Number.isInteger(bedrooms) ||
-        bedrooms < 0 ||
-        bedrooms > 100 ||
-        !Number.isInteger(bathrooms) ||
-        bathrooms < 0 ||
-        bathrooms > 100
-      ) {
-        return res.status(400).json({
-          message:
-            "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
-        });
-      }
-
-      if (typeof areaSize !== "string" || areaSize.length > 100) {
-        return res.status(400).json({
-          message: "Area size must not exceed 100 characters.",
-        });
-      }
-
-      if (
-        typeof req.body.title !== "string" ||
-        typeof req.body.description !== "string"
-      ) {
-        return res.status(400).json({
-          message: "Title and description are required.",
-        });
-      }
-
-      if (
-        !ALLOWED_LISTING_TYPES.includes(req.body.listingType) ||
-        !ALLOWED_CATEGORIES.includes(req.body.propertyCategory)
-      ) {
-        return res.status(400).json({
-          message: "Invalid property category or listing type.",
-        });
-      }
-
-      if (
-        req.body.propertyCategory === "land" &&
-        req.body.listingType !== "sale"
-      ) {
-        return res.status(400).json({
-          message: "Land properties can only be listed for sale.",
-        });
-      }
+      const {
+        title,
+        description,
+        price,
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
+      } = validation.data;
 
       // allSettled waits for every upload, so successful uploads
       // are collected even if another upload fails.
@@ -536,20 +615,13 @@ router.post(
       }
 
       const property = await Property.create({
-        title: req.body.title,
-        description: req.body.description,
+        title,
+        description,
         price,
-        listingType: req.body.listingType,
-        propertyCategory: req.body.propertyCategory,
-        location: {
-          district: location.district,
-          landmark: location.landmark || "",
-        },
-        specifications: {
-          bedrooms,
-          bathrooms,
-          areaSize: areaSize.trim(),
-        },
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
         images: uploadedImages.map((image) => image.url),
         imagePublicIds: uploadedImages.map((image) => image.publicId),
         agent: req.user._id,
@@ -733,102 +805,25 @@ router.put(
         });
       }
 
-      // Validate property details.
-      const { title, description } = req.body;
-      const price = Number(req.body.price);
+      // Shared property validation.
+      const validation = validatePropertyInput(req.body);
 
-      if (
-        typeof title !== "string" ||
-        title.trim().length < 5 ||
-        title.trim().length > 120
-      ) {
+      if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: "Title must contain between 5 and 120 characters.",
+          message: validation.errors[0],
+          errors: validation.errors,
         });
       }
 
-      if (
-        typeof description !== "string" ||
-        description.trim().length < 15 ||
-        description.trim().length > 5000
-      ) {
-        return res.status(400).json({
-          message: "Description must contain between 15 and 5000 characters.",
-        });
-      }
-
-      if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
-        return res.status(400).json({
-          message: "Enter a valid property price.",
-        });
-      }
-
-      if (
-        !ALLOWED_LISTING_TYPES.includes(req.body.listingType) ||
-        !ALLOWED_CATEGORIES.includes(req.body.propertyCategory)
-      ) {
-        return res.status(400).json({
-          message: "Invalid property category or listing type.",
-        });
-      }
-
-      if (
-        req.body.propertyCategory === "land" &&
-        req.body.listingType !== "sale"
-      ) {
-        return res.status(400).json({
-          message: "Land properties can only be listed for sale.",
-        });
-      }
-
-      const location = parseObjectField(req.body.location, "Location");
-
-      const specifications = parseObjectField(
-        req.body.specifications,
-        "Specifications",
-      );
-
-      if (
-        typeof location.district !== "string" ||
-        location.district.trim().length < 2 ||
-        location.district.trim().length > 100
-      ) {
-        return res.status(400).json({
-          message: "Enter a valid property district.",
-        });
-      }
-
-      const landmark = location.landmark ?? "";
-
-      if (typeof landmark !== "string" || landmark.length > 200) {
-        return res.status(400).json({
-          message: "Landmark must not exceed 200 characters.",
-        });
-      }
-
-      const bedrooms = Number(specifications.bedrooms ?? 0);
-      const bathrooms = Number(specifications.bathrooms ?? 0);
-      const areaSize = specifications.areaSize ?? "";
-
-      if (
-        !Number.isInteger(bedrooms) ||
-        bedrooms < 0 ||
-        bedrooms > 100 ||
-        !Number.isInteger(bathrooms) ||
-        bathrooms < 0 ||
-        bathrooms > 100
-      ) {
-        return res.status(400).json({
-          message:
-            "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
-        });
-      }
-
-      if (typeof areaSize !== "string" || areaSize.length > 100) {
-        return res.status(400).json({
-          message: "Area size must not exceed 100 characters.",
-        });
-      }
+      const {
+        title,
+        description,
+        price,
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
+      } = validation.data;
 
       // Upload new images only after all input validation succeeds.
       const uploadResults = await Promise.allSettled(
@@ -865,22 +860,14 @@ router.put(
       ];
 
       // Update only explicitly permitted fields.
-      property.title = title.trim();
-      property.description = description.trim();
+      property.title = title;
+      property.description = description;
       property.price = price;
-      property.listingType = req.body.listingType;
-      property.propertyCategory = req.body.propertyCategory;
+      property.listingType = listingType;
+      property.propertyCategory = propertyCategory;
 
-      property.location = {
-        district: location.district.trim(),
-        landmark: landmark.trim(),
-      };
-
-      property.specifications = {
-        bedrooms,
-        bathrooms,
-        areaSize: areaSize.trim(),
-      };
+      property.location = location;
+      property.specifications = specifications;
 
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
@@ -948,12 +935,15 @@ router.put(
 );
 
 // DELETE /api/properties/:id
-// Only the property owner or an admin can delete it.
+// Property deletion is recorded before Cloudinary cleanup.
+// Failed Cloudinary deletions remain queued for automatic retry.
 router.delete(
   "/:id",
   protect,
   authorize("agent", "admin"),
   async (req, res, next) => {
+    let cleanupJob = null;
+
     try {
       if (!validateObjectId(req.params.id)) {
         return res.status(400).json({
@@ -977,22 +967,48 @@ router.delete(
         });
       }
 
-      const publicIds = Array.isArray(property.imagePublicIds)
-        ? property.imagePublicIds
-        : [];
+      const publicIds = [
+        ...new Set(
+          (Array.isArray(property.imagePublicIds)
+            ? property.imagePublicIds
+            : []
+          ).filter(
+            (publicId) =>
+              typeof publicId === "string" && publicId.trim().length > 0,
+          ),
+        ),
+      ];
 
-      // Clean Cloudinary first. If cleanup fails, preserve the property
-      // and its favorites references.
+      // Persist the cleanup task before deleting the property.
+      // If the application stops unexpectedly, the job survives.
       if (publicIds.length > 0) {
-        await deleteCloudinaryImages(publicIds);
+        cleanupJob = await CloudinaryCleanup.create({
+          propertyId: property._id,
+          publicIds,
+        });
       }
 
-      // Delete the property from MongoDB.
-      await property.deleteOne();
+      try {
+        await property.deleteOne();
+      } catch (deletionError) {
+        // The property still exists, so its images must not be deleted.
+        if (cleanupJob) {
+          try {
+            await CloudinaryCleanup.deleteOne({
+              _id: cleanupJob._id,
+            });
+          } catch (cleanupRecordError) {
+            console.error(
+              "Could not remove unused Cloudinary cleanup job:",
+              cleanupRecordError,
+            );
+          }
+        }
 
-      // Remove the deleted property from every customer's favorites.
-      // This cleanup must not turn a successful deletion into a failed
-      // response because the property has already been deleted.
+        throw deletionError;
+      }
+
+      // Remove the deleted property from customers' favorites.
       let favoritesCleanup = "completed";
 
       try {
@@ -1016,9 +1032,8 @@ router.delete(
       return res.json({
         message: "Property deleted successfully.",
         cloudinaryCleanup:
-          publicIds.length > 0
-            ? "completed"
-            : "not_available_for_legacy_images",
+          publicIds.length > 0 ? "queued" : "not_available_for_legacy_images",
+        cleanupJobId: cleanupJob?._id || null,
         favoritesCleanup,
       });
     } catch (error) {

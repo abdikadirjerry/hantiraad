@@ -9,6 +9,11 @@ const mongoose = require("mongoose");
 
 const connectDB = require("./config/db");
 
+const {
+  startCloudinaryCleanupWorker,
+  stopCloudinaryCleanupWorker,
+} = require("./services/cloudinaryCleanupWorker");
+
 const authRoutes = require("./routes/authRoutes");
 const propertyRoutes = require("./routes/propertyRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes");
@@ -144,6 +149,8 @@ const startServer = async () => {
 
     await connectDB();
 
+    startCloudinaryCleanupWorker();
+
     const PORT = Number(process.env.PORT) || 5000;
 
     const server = app.listen(PORT, () => {
@@ -154,10 +161,17 @@ const startServer = async () => {
     const shutdown = (signal) => {
       console.log(`${signal} received. Closing server...`);
 
+      stopCloudinaryCleanupWorker();
+
       server.close(async () => {
-        await mongoose.connection.close();
-        console.log("Server and database connection closed.");
-        process.exit(0);
+        try {
+          await mongoose.connection.close();
+          console.log("Server and database connection closed.");
+          process.exit(0);
+        } catch (error) {
+          console.error("Error during graceful shutdown:", error);
+          process.exit(1);
+        }
       });
     };
 

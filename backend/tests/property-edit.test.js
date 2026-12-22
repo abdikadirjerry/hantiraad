@@ -5,6 +5,11 @@ const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
 const { MongoMemoryServer } = require("mongodb-memory-server");
+const CloudinaryCleanup = require("../models/CloudinaryCleanup");
+const {
+  claimCleanupJob,
+  processCleanupJob,
+} = require("../services/cloudinaryCleanupWorker");
 
 // Use an isolated test secret before loading the Express application.
 process.env.NODE_ENV = "test";
@@ -25,6 +30,8 @@ let uploadCount = 0;
 let deletedPublicIds = [];
 let failUploadNumber = null;
 let deleteShouldFail = false;
+
+let failedPublicIds = new Set();
 
 const createToken = (user) =>
   jwt.sign({ id: user._id.toString() }, process.env.JWT_SECRET, {
@@ -134,7 +141,7 @@ cloudinary.uploader.upload_stream = (options, callback) => {
 cloudinary.uploader.destroy = async (publicId) => {
   deletedPublicIds.push(publicId);
 
-  if (deleteShouldFail) {
+  if (deleteShouldFail || failedPublicIds.has(publicId)) {
     return { result: "error" };
   }
 
@@ -150,12 +157,17 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  await Promise.all([User.deleteMany({}), Property.deleteMany({})]);
+  await Promise.all([
+    User.deleteMany({}),
+    Property.deleteMany({}),
+    CloudinaryCleanup.deleteMany({}),
+  ]);
 
   uploadCount = 0;
   deletedPublicIds = [];
   failUploadNumber = null;
   deleteShouldFail = false;
+  failedPublicIds = new Set();
 
   agent = await createUser();
 
@@ -551,7 +563,52 @@ test("removes a deleted property from all customers' favorites", async () => {
   assert.equal(updatedCustomerTwo.favorites.length, 0);
 });
 
-test("does not delete property or favorites when Cloudinary cleanup fails", async () => {
+test("claims a cleanup job, locks it, and completes Cloudinary cleanup", async () => {
+  const propertyId = new mongoose.Types.ObjectId();
+
+  const cleanupJob = await CloudinaryCleanup.create({
+    propertyId,
+    publicIds: [
+      "hantiraad_properties/worker-first",
+      "hantiraad_properties/worker-second",
+    ],
+    nextAttemptAt: new Date(Date.now() - 1000),
+  });
+
+  // 1. Worker must claim the available job.
+  const claimedJob = await claimCleanupJob();
+
+  assert.ok(claimedJob);
+  assert.equal(claimedJob._id.toString(), cleanupJob._id.toString());
+
+  // 2. The claimed job must have an active lock.
+  assert.ok(claimedJob.lockedUntil);
+  assert.ok(claimedJob.lockedUntil.getTime() > Date.now());
+
+  // 3. A second claim must not return the same locked job.
+  const secondClaim = await claimCleanupJob();
+
+  assert.equal(secondClaim, null);
+
+  // 4. The property does not exist, so image cleanup can proceed.
+  const result = await processCleanupJob(claimedJob);
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.remaining, 0);
+
+  // 5. Both Cloudinary images must have been deleted.
+  assert.deepEqual(deletedPublicIds, [
+    "hantiraad_properties/worker-first",
+    "hantiraad_properties/worker-second",
+  ]);
+
+  // 6. Completed cleanup job must be removed from MongoDB.
+  const completedJob = await CloudinaryCleanup.findById(cleanupJob._id);
+
+  assert.equal(completedJob, null);
+});
+
+test("queues Cloudinary cleanup after deleting a property", async () => {
   const customer = await createUser({
     name: "Favorites Customer",
     role: "user",
@@ -562,24 +619,131 @@ test("does not delete property or favorites when Cloudinary cleanup fails", asyn
     { $addToSet: { favorites: property._id } },
   );
 
-  deleteShouldFail = true;
+  const propertyId = property._id.toString();
+
+  const response = await request(app)
+    .delete(`/api/properties/${propertyId}`)
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.message, "Property deleted successfully.");
+  assert.equal(response.body.cloudinaryCleanup, "queued");
+  assert.ok(response.body.cleanupJobId);
+
+  const [deletedProperty, updatedCustomer, cleanupJob] = await Promise.all([
+    Property.findById(propertyId),
+    User.findById(customer._id),
+    CloudinaryCleanup.findById(response.body.cleanupJobId),
+  ]);
+
+  assert.equal(deletedProperty, null);
+  assert.equal(updatedCustomer.favorites.length, 0);
+
+  assert.ok(cleanupJob);
+  assert.deepEqual(cleanupJob.publicIds, [
+    "hantiraad_properties/first",
+    "hantiraad_properties/second",
+  ]);
+
+  // The DELETE request only queues the assets.
+  assert.deepEqual(deletedPublicIds, []);
+});
+
+test("retains only failed Cloudinary IDs and retries them successfully", async () => {
+  failedPublicIds.add("hantiraad_properties/second");
 
   const response = await request(app)
     .delete(`/api/properties/${property._id}`)
     .set("Authorization", `Bearer ${createToken(agent)}`);
 
-  assert.notEqual(response.status, 200);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.cloudinaryCleanup, "queued");
 
-  const [existingProperty, updatedCustomer] = await Promise.all([
+  let cleanupJob = await CloudinaryCleanup.findById(response.body.cleanupJobId);
+
+  assert.ok(cleanupJob);
+
+  const firstAttempt = await processCleanupJob(cleanupJob);
+
+  assert.equal(firstAttempt.status, "partial");
+  assert.equal(firstAttempt.remaining, 1);
+
+  cleanupJob = await CloudinaryCleanup.findById(response.body.cleanupJobId);
+
+  assert.ok(cleanupJob);
+  assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
+
+  // The first image succeeded and must not be retried.
+  assert.equal(
+    deletedPublicIds.filter((id) => id === "hantiraad_properties/first").length,
+    1,
+  );
+
+  failedPublicIds.clear();
+
+  const secondAttempt = await processCleanupJob(cleanupJob);
+
+  assert.equal(secondAttempt.status, "completed");
+
+  const completedJob = await CloudinaryCleanup.findById(
+    response.body.cleanupJobId,
+  );
+
+  assert.equal(completedJob, null);
+
+  // The failed image was retried.
+  assert.equal(
+    deletedPublicIds.filter((id) => id === "hantiraad_properties/second")
+      .length,
+    2,
+  );
+});
+
+test("does not delete Cloudinary images while the property still exists", async () => {
+  const cleanupJob = await CloudinaryCleanup.create({
+    propertyId: property._id,
+    publicIds: ["hantiraad_properties/first", "hantiraad_properties/second"],
+  });
+
+  const result = await processCleanupJob(cleanupJob);
+
+  assert.equal(result.status, "postponed");
+  assert.equal(result.remaining, 2);
+
+  const unchangedProperty = await Property.findById(property._id);
+  const postponedJob = await CloudinaryCleanup.findById(cleanupJob._id);
+
+  assert.ok(unchangedProperty);
+  assert.ok(postponedJob);
+
+  assert.deepEqual(deletedPublicIds, []);
+});
+
+test("does not leave a cleanup job when MongoDB property deletion fails", async () => {
+  const originalDeleteOne = Property.prototype.deleteOne;
+
+  Property.prototype.deleteOne = async function () {
+    throw new Error("Simulated MongoDB deletion failure");
+  };
+
+  let response;
+
+  try {
+    response = await request(app)
+      .delete(`/api/properties/${property._id}`)
+      .set("Authorization", `Bearer ${createToken(agent)}`);
+  } finally {
+    Property.prototype.deleteOne = originalDeleteOne;
+  }
+
+  assert.equal(response.status, 500);
+
+  const [existingProperty, cleanupJobs] = await Promise.all([
     Property.findById(property._id),
-    User.findById(customer._id),
+    CloudinaryCleanup.find({ propertyId: property._id }),
   ]);
 
   assert.ok(existingProperty);
-
-  assert.equal(updatedCustomer.favorites.length, 1);
-  assert.equal(
-    updatedCustomer.favorites[0].toString(),
-    property._id.toString(),
-  );
+  assert.equal(cleanupJobs.length, 0);
+  assert.deepEqual(deletedPublicIds, []);
 });
