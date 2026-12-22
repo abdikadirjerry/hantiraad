@@ -15,10 +15,17 @@ import {
 
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
+import { useLanguage } from "../context/useLanguage";
+
+const translate = (language, somali, english) =>
+  language === "en" ? english : somali;
 
 export default function Profile() {
   const { updateUser, logout } = useAuth();
+  const { language } = useLanguage();
   const navigate = useNavigate();
+
+  const tr = (somali, english) => translate(language, somali, english);
 
   const [profile, setProfile] = useState({
     name: "",
@@ -60,11 +67,14 @@ export default function Profile() {
         }
       } catch (error) {
         if (isMounted) {
-          const message =
+          setProfileError(
             error.response?.data?.message ||
-            "Profile-ka lama soo akhrin karin.";
-
-          setProfileError(message);
+              translate(
+                language,
+                "Profile-ka lama soo akhrin karin.",
+                "Unable to load your profile.",
+              ),
+          );
         }
       } finally {
         if (isMounted) {
@@ -78,7 +88,7 @@ export default function Profile() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [language]);
 
   const handleProfileChange = (event) => {
     const { name, value } = event.target;
@@ -102,12 +112,22 @@ export default function Profile() {
     const phone = profile.phone.trim();
 
     if (name.length < 3 || name.length > 80) {
-      setProfileError("Magacu waa inuu u dhexeeyaa 3 ilaa 80 xaraf.");
+      setProfileError(
+        tr(
+          "Magacu waa inuu u dhexeeyaa 3 ilaa 80 xaraf.",
+          "Name must be between 3 and 80 characters.",
+        ),
+      );
       return;
     }
 
     if (!phone || phone.replace(/\D/g, "").length < 7 || phone.length > 20) {
-      setProfileError("Fadlan geli telefoon sax ah.");
+      setProfileError(
+        tr(
+          "Fadlan geli telefoon sax ah.",
+          "Please enter a valid phone number.",
+        ),
+      );
       return;
     }
 
@@ -127,10 +147,20 @@ export default function Profile() {
         phone: data.user.phone,
       }));
 
-      setProfileSuccess(data.message || "Profile-ka waa la cusboonaysiiyey.");
+      setProfileSuccess(
+        data.message ||
+          tr(
+            "Profile-ka waa la cusboonaysiiyey.",
+            "Your profile has been updated.",
+          ),
+      );
     } catch (error) {
       setProfileError(
-        error.response?.data?.message || "Profile-ka lama cusboonaysiin karin.",
+        error.response?.data?.message ||
+          tr(
+            "Profile-ka lama cusboonaysiin karin.",
+            "Unable to update your profile.",
+          ),
       );
     } finally {
       setProfileSaving(false);
@@ -156,7 +186,9 @@ export default function Profile() {
     setPasswordSuccess("");
 
     if (!passwordData.currentPassword) {
-      setPasswordError("Geli password-kaaga hadda.");
+      setPasswordError(
+        tr("Geli password-kaaga hadda.", "Enter your current password."),
+      );
       return;
     }
 
@@ -164,17 +196,29 @@ export default function Profile() {
       passwordData.newPassword.length < 8 ||
       passwordData.newPassword.length > 128
     ) {
-      setPasswordError("Password-ka cusub waa inuu ahaadaa 8 ilaa 128 xaraf.");
+      setPasswordError(
+        tr(
+          "Password-ka cusub waa inuu ahaadaa 8 ilaa 128 xaraf.",
+          "The new password must be between 8 and 128 characters.",
+        ),
+      );
       return;
     }
 
     if (passwordData.newPassword !== passwordData.confirmPassword) {
-      setPasswordError("Password-yada cusub isma laha.");
+      setPasswordError(
+        tr("Password-yada cusub isma laha.", "The new passwords do not match."),
+      );
       return;
     }
 
     if (passwordData.currentPassword === passwordData.newPassword) {
-      setPasswordError("Password-ka cusub waa inuu ka duwanaadaa kii hore.");
+      setPasswordError(
+        tr(
+          "Password-ka cusub waa inuu ka duwanaadaa kii hore.",
+          "The new password must be different from the current password.",
+        ),
+      );
       return;
     }
 
@@ -187,7 +231,11 @@ export default function Profile() {
       });
 
       setPasswordSuccess(
-        data.message || "Password-ka waa la beddelay. Fadlan dib u soo gal.",
+        data.message ||
+          tr(
+            "Password-ka waa la beddelay. Fadlan dib u soo gal.",
+            "Password changed successfully. Please log in again.",
+          ),
       );
 
       setPasswordData({
@@ -198,16 +246,23 @@ export default function Profile() {
 
       // Backend-ku wuxuu invalid-gareeyey token-kii hore.
       logout();
+
       navigate("/login", {
         replace: true,
         state: {
-          message:
+          message: tr(
             "Password-ka waa la beddelay. Fadlan ku soo gal password-ka cusub.",
+            "Your password has been changed. Please log in with your new password.",
+          ),
         },
       });
     } catch (error) {
       setPasswordError(
-        error.response?.data?.message || "Password-ka lama beddeli karin.",
+        error.response?.data?.message ||
+          tr(
+            "Password-ka lama beddeli karin.",
+            "Unable to change your password.",
+          ),
       );
     } finally {
       setPasswordSaving(false);
@@ -215,9 +270,9 @@ export default function Profile() {
   };
 
   const roleLabels = {
-    user: "Macmiil",
-    agent: "Dilaal / Iibiye",
-    admin: "Maamule",
+    user: tr("Macmiil", "Customer"),
+    agent: tr("Dilaal / Iibiye", "Agent / Seller"),
+    admin: tr("Maamule", "Administrator"),
   };
 
   if (profileLoading) {
@@ -226,7 +281,10 @@ export default function Profile() {
         <div className="flex items-center gap-3 text-emerald-700">
           <Loader2 className="w-6 h-6 animate-spin" />
           <span className="font-medium">
-            Profile-ka waa la soo akhrinayaa...
+            {tr(
+              "Profile-ka waa la soo akhrinayaa...",
+              "Loading your profile...",
+            )}
           </span>
         </div>
       </div>
@@ -237,13 +295,18 @@ export default function Profile() {
     <div className="max-w-5xl mx-auto px-4 py-10">
       <div className="mb-8">
         <p className="text-sm font-semibold text-emerald-700 mb-2">
-          ACCOUNT SETTINGS
+          {tr("DEJINTA AKOONKA", "ACCOUNT SETTINGS")}
         </p>
+
         <h1 className="text-3xl font-extrabold text-slate-900">
-          Profile-kayga
+          {tr("Profile-kayga", "My Profile")}
         </h1>
+
         <p className="text-slate-500 mt-2">
-          Maamul xogtaada gaarka ah iyo amniga akoonkaaga.
+          {tr(
+            "Maamul xogtaada gaarka ah iyo amniga akoonkaaga.",
+            "Manage your personal information and account security.",
+          )}
         </p>
       </div>
 
@@ -267,7 +330,10 @@ export default function Profile() {
           </div>
 
           <p className="text-xs text-slate-400 mt-5">
-            Akoonkaaga iyo doorkaaga waxaa maamula Hantiraad.
+            {tr(
+              "Akoonkaaga iyo doorkaaga waxaa maamula Hantiraad.",
+              "Your account and role are managed by Hantiraad.",
+            )}
           </p>
         </aside>
 
@@ -280,10 +346,14 @@ export default function Profile() {
 
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Xogta Profile-ka
+                  {tr("Xogta Profile-ka", "Profile Information")}
                 </h2>
+
                 <p className="text-sm text-slate-500">
-                  Cusboonaysii magacaaga iyo telefoonkaaga.
+                  {tr(
+                    "Cusboonaysii magacaaga iyo telefoonkaaga.",
+                    "Update your name and phone number.",
+                  )}
                 </p>
               </div>
             </div>
@@ -305,11 +375,12 @@ export default function Profile() {
             <form onSubmit={handleProfileSubmit} className="space-y-5">
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Magaca oo buuxa
+                  {tr("Magaca oo buuxa", "Full Name")}
                 </label>
 
                 <div className="relative">
                   <User className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="text"
                     name="name"
@@ -317,7 +388,7 @@ export default function Profile() {
                     onChange={handleProfileChange}
                     maxLength={80}
                     autoComplete="name"
-                    required
+                    // required
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
@@ -325,11 +396,12 @@ export default function Profile() {
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Email-ka
+                  {tr("Email-ka", "Email Address")}
                 </label>
 
                 <div className="relative">
                   <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="email"
                     value={profile.email}
@@ -339,17 +411,21 @@ export default function Profile() {
                 </div>
 
                 <p className="text-xs text-slate-400 mt-2">
-                  Email-ka lagama beddeli karo qaybtaan.
+                  {tr(
+                    "Email-ka lagama beddeli karo qaybtaan.",
+                    "Your email address cannot be changed here.",
+                  )}
                 </p>
               </div>
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Lambarka telefoonka
+                  {tr("Lambarka telefoonka", "Phone Number")}
                 </label>
 
                 <div className="relative">
                   <Phone className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="tel"
                     name="phone"
@@ -357,7 +433,7 @@ export default function Profile() {
                     onChange={handleProfileChange}
                     maxLength={20}
                     autoComplete="tel"
-                    required
+                    // required
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
@@ -373,7 +449,10 @@ export default function Profile() {
                 ) : (
                   <Save className="w-4 h-4" />
                 )}
-                {profileSaving ? "Waa la kaydinayaa..." : "Kaydi isbeddellada"}
+
+                {profileSaving
+                  ? tr("Waa la kaydinayaa...", "Saving...")
+                  : tr("Kaydi isbeddellada", "Save Changes")}
               </button>
             </form>
           </section>
@@ -386,10 +465,14 @@ export default function Profile() {
 
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Amniga Password-ka
+                  {tr("Amniga Password-ka", "Password Security")}
                 </h2>
+
                 <p className="text-sm text-slate-500">
-                  Beddel password-ka si aad u ilaaliso akoonkaaga.
+                  {tr(
+                    "Beddel password-ka si aad u ilaaliso akoonkaaga.",
+                    "Change your password to keep your account secure.",
+                  )}
                 </p>
               </div>
             </div>
@@ -411,17 +494,19 @@ export default function Profile() {
             <form onSubmit={handlePasswordSubmit} className="space-y-5">
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Password-ka hadda
+                  {tr("Password-ka hadda", "Current Password")}
                 </label>
+
                 <div className="relative">
                   <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="password"
                     name="currentPassword"
                     value={passwordData.currentPassword}
                     onChange={handlePasswordChange}
                     autoComplete="current-password"
-                    required
+                    // required
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
@@ -429,10 +514,12 @@ export default function Profile() {
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Password-ka cusub
+                  {tr("Password-ka cusub", "New Password")}
                 </label>
+
                 <div className="relative">
                   <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="password"
                     name="newPassword"
@@ -441,28 +528,34 @@ export default function Profile() {
                     minLength={8}
                     maxLength={128}
                     autoComplete="new-password"
-                    required
+                    // required
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
+
                 <p className="text-xs text-slate-400 mt-2">
-                  Waa inuu ka koobnaadaa 8 ilaa 128 xaraf.
+                  {tr(
+                    "Waa inuu ka koobnaadaa 8 ilaa 128 xaraf.",
+                    "Must contain between 8 and 128 characters.",
+                  )}
                 </p>
               </div>
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Xaqiiji password-ka cusub
+                  {tr("Xaqiiji password-ka cusub", "Confirm New Password")}
                 </label>
+
                 <div className="relative">
                   <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+
                   <input
                     type="password"
                     name="confirmPassword"
                     value={passwordData.confirmPassword}
                     onChange={handlePasswordChange}
                     autoComplete="new-password"
-                    required
+                    // required
                     className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   />
                 </div>
@@ -478,7 +571,10 @@ export default function Profile() {
                 ) : (
                   <Lock className="w-4 h-4" />
                 )}
-                {passwordSaving ? "Waa la beddelayaa..." : "Beddel password-ka"}
+
+                {passwordSaving
+                  ? tr("Waa la beddelayaa...", "Changing...")
+                  : tr("Beddel password-ka", "Change Password")}
               </button>
             </form>
           </section>
