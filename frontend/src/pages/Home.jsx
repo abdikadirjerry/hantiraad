@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import API from "../api/axios";
 import PropertyCard from "../components/PropertyCard";
 import { useLanguage } from "../context/useLanguage";
@@ -15,62 +15,88 @@ import {
 } from "lucide-react";
 
 export default function Home() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const [properties, setProperties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeQuickTab, setActiveQuickTab] = useState("all");
+  const [searchError, setSearchError] = useState("");
 
   const [filters, setFilters] = useState({
     district: "",
     listingType: "",
     propertyCategory: "",
+    minPrice: "",
     maxPrice: "",
   });
 
-  const fetchProperties = async (customFilters = filters) => {
-    setLoading(true);
+  const isEnglish = language === "en";
 
-    try {
-      const params = new URLSearchParams();
-
-      if (customFilters.district) {
-        params.append("district", customFilters.district);
-      }
-
-      if (customFilters.listingType) {
-        params.append("listingType", customFilters.listingType);
-      }
-
-      if (customFilters.propertyCategory) {
-        params.append("propertyCategory", customFilters.propertyCategory);
-      }
-
-      if (customFilters.maxPrice) {
-        params.append("maxPrice", customFilters.maxPrice);
-      }
-
-      const { data } = await API.get(`/properties?${params.toString()}`);
-      setProperties(data);
-    } catch (error) {
-      console.error("Could not fetch properties:", error);
-    } finally {
-      setLoading(false);
-    }
+  const updateFilter = (name, value) => {
+    setFilters((current) => ({
+      ...current,
+      [name]: value,
+    }));
   };
 
+  const fetchProperties = useCallback(
+    async (customFilters = filters) => {
+      setLoading(true);
+      setSearchError("");
+
+      try {
+        const params = new URLSearchParams();
+
+        Object.entries(customFilters).forEach(([key, value]) => {
+          const normalizedValue = String(value).trim();
+
+          if (normalizedValue !== "") {
+            params.append(key, normalizedValue);
+          }
+        });
+
+        const query = params.toString();
+
+        const { data } = await API.get(
+          query ? `/properties?${query}` : "/properties",
+        );
+
+        setProperties(Array.isArray(data) ? data : []);
+      } catch (error) {
+        console.error("Could not fetch properties:", error);
+
+        setSearchError(
+          isEnglish
+            ? "Unable to load properties. Please try again."
+            : "Hantida lama soo rari karin. Fadlan mar kale isku day.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [filters, isEnglish],
+  );
+
+  // Load properties once when the page first mounts.
+  // Changing the language will not reset active search results.
   useEffect(() => {
     let isActive = true;
 
     const fetchInitialProperties = async () => {
+      setLoading(true);
+
       try {
         const { data } = await API.get("/properties");
 
-        if (!isActive) return;
-
-        setProperties(data);
+        if (isActive) {
+          setProperties(Array.isArray(data) ? data : []);
+        }
       } catch (error) {
         console.error("Could not fetch properties:", error);
+
+        if (isActive) {
+          setSearchError("Unable to load properties. Please try again.");
+        }
       } finally {
         if (isActive) {
           setLoading(false);
@@ -85,8 +111,36 @@ export default function Home() {
     };
   }, []);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
+  const handleSearch = (event) => {
+    event.preventDefault();
+
+    setSearchError("");
+
+    const minimum = filters.minPrice === "" ? null : Number(filters.minPrice);
+
+    const maximum = filters.maxPrice === "" ? null : Number(filters.maxPrice);
+
+    if (
+      (minimum !== null && (!Number.isFinite(minimum) || minimum < 0)) ||
+      (maximum !== null && (!Number.isFinite(maximum) || maximum < 0))
+    ) {
+      setSearchError(
+        isEnglish
+          ? "Please enter valid non-negative prices."
+          : "Fadlan geli qiime sax ah oo aan ka yarayn eber.",
+      );
+      return;
+    }
+
+    if (minimum !== null && maximum !== null && minimum > maximum) {
+      setSearchError(
+        isEnglish
+          ? "Minimum price cannot be greater than maximum price."
+          : "Qiimaha ugu yar kama badnaan karo qiimaha ugu badan.",
+      );
+      return;
+    }
+
     setActiveQuickTab("custom");
     fetchProperties(filters);
   };
@@ -98,6 +152,7 @@ export default function Home() {
       district: "",
       listingType: "",
       propertyCategory: "",
+      minPrice: "",
       maxPrice: "",
     };
 
@@ -119,13 +174,21 @@ export default function Home() {
       district: "",
       listingType: "",
       propertyCategory: "",
+      minPrice: "",
       maxPrice: "",
     };
 
     setFilters(empty);
     setActiveQuickTab("all");
+    setSearchError("");
     fetchProperties(empty);
   };
+
+  const selectClassName =
+    "block min-w-0 max-w-full w-full truncate appearance-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none transition focus:border-emerald-600 focus:bg-white";
+
+  const inputClassName =
+    "block min-w-0 max-w-full w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3 pl-9 text-sm outline-none transition focus:border-emerald-600 focus:bg-white";
 
   return (
     <div className="bg-slate-50">
@@ -147,9 +210,10 @@ export default function Home() {
           </div>
 
           <h1 className="mb-5 text-3xl leading-tight font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-            {t("home.titleStart")}{" "}
-            <span className="text-emerald-400">Hantiraad</span>{" "}
-            {t("home.titleEnd")}
+            {isEnglish
+              ? "Find Your Future Home or Land with"
+              : "Ka Hel Hantiraad Hoygaaga ama Dhulkaaga"}{" "}
+            <span className="text-emerald-400">Hantiraad</span>
           </h1>
 
           <p className="mx-auto mb-10 max-w-2xl text-base text-slate-300 sm:text-lg">
@@ -158,29 +222,29 @@ export default function Home() {
 
           <form
             onSubmit={handleSearch}
-            className="mx-auto grid max-w-5xl grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-slate-800 shadow-2xl sm:grid-cols-2 sm:p-4 lg:grid-cols-5"
+            className="mx-auto grid min-w-0 max-w-5xl grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-3 text-slate-800 shadow-2xl sm:grid-cols-2 sm:p-4 lg:grid-cols-6"
           >
-            <div className="relative">
+            <div className="relative min-w-0">
               <MapPin className="absolute top-3.5 left-3.5 h-4 w-4 text-emerald-600" />
 
               <input
                 type="text"
-                placeholder={t("home.districtPlaceholder")}
-                aria-label={t("home.districtPlaceholder")}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3 pl-10 text-sm outline-none transition focus:border-emerald-600 focus:bg-white"
+                placeholder={t("home.district")}
+                aria-label={t("home.district")}
+                className="block min-w-0 w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3 pl-10 text-sm outline-none transition focus:border-emerald-600 focus:bg-white"
                 value={filters.district}
-                onChange={(e) =>
-                  setFilters({ ...filters, district: e.target.value })
+                onChange={(event) =>
+                  updateFilter("district", event.target.value)
                 }
               />
             </div>
 
             <select
               aria-label={t("home.allTypes")}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none transition focus:border-emerald-600 focus:bg-white"
+              className={selectClassName}
               value={filters.listingType}
-              onChange={(e) =>
-                setFilters({ ...filters, listingType: e.target.value })
+              onChange={(event) =>
+                updateFilter("listingType", event.target.value)
               }
             >
               <option value="">{t("home.allTypes")}</option>
@@ -189,43 +253,72 @@ export default function Home() {
             </select>
 
             <select
-              aria-label={t("home.categoryPlaceholder")}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none transition focus:border-emerald-600 focus:bg-white"
+              aria-label={t("home.category")}
+              className={selectClassName}
               value={filters.propertyCategory}
-              onChange={(e) =>
-                setFilters({ ...filters, propertyCategory: e.target.value })
+              onChange={(event) =>
+                updateFilter("propertyCategory", event.target.value)
               }
             >
-              <option value="">{t("home.categoryPlaceholder")}</option>
+              <option value="">{t("home.category")}</option>
               <option value="house">{t("home.house")}</option>
               <option value="land">{t("home.land")}</option>
               <option value="apartment">{t("home.apartment")}</option>
             </select>
 
-            <div className="relative">
+            <div className="relative min-w-0">
               <DollarSign className="absolute top-3.5 left-3.5 h-4 w-4 text-emerald-600" />
 
               <input
                 type="number"
                 min="0"
+                max="100000000000"
+                step="any"
+                placeholder={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
+                aria-label={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
+                className={inputClassName}
+                value={filters.minPrice}
+                onChange={(event) =>
+                  updateFilter("minPrice", event.target.value)
+                }
+              />
+            </div>
+
+            <div className="relative min-w-0">
+              <DollarSign className="absolute top-3.5 left-3.5 h-4 w-4 text-emerald-600" />
+
+              <input
+                type="number"
+                min="0"
+                max="100000000000"
+                step="any"
                 placeholder={t("home.maxPrice")}
                 aria-label={t("home.maxPrice")}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-3 pl-9 text-sm outline-none transition focus:border-emerald-600 focus:bg-white"
+                className={inputClassName}
                 value={filters.maxPrice}
-                onChange={(e) =>
-                  setFilters({ ...filters, maxPrice: e.target.value })
+                onChange={(event) =>
+                  updateFilter("maxPrice", event.target.value)
                 }
               />
             </div>
 
             <button
               type="submit"
-              className="flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-800"
+              className="flex min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-700 px-3 py-2.5 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-800"
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-4 w-4 shrink-0" />
               <span>{t("home.search")}</span>
             </button>
           </form>
+
+          {searchError && (
+            <p
+              className="mx-auto mt-3 max-w-5xl rounded-lg bg-red-50 px-4 py-3 text-left text-sm font-medium text-red-700"
+              role="alert"
+            >
+              {searchError}
+            </p>
+          )}
         </div>
       </section>
 
@@ -258,7 +351,7 @@ export default function Home() {
             </div>
 
             <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-              {t("home.directContactDescription")}
+              {t("home.contactDescription")}
             </p>
           </div>
         </div>
@@ -268,11 +361,11 @@ export default function Home() {
         <div className="mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
             <h2 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
-              {t("home.latestListings")}
+              {t("home.latest")}
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              {t("home.listingsDescription")}
+              {t("home.chooseCategory")}
             </p>
           </div>
 
@@ -299,7 +392,7 @@ export default function Home() {
               }`}
             >
               <HomeIcon className="h-4 w-4" />
-              {t("home.rentTab")}
+              {t("home.rentProperties")}
             </button>
 
             <button
@@ -312,7 +405,7 @@ export default function Home() {
               }`}
             >
               <Building2 className="h-4 w-4" />
-              {t("home.saleHouseTab")}
+              {t("home.saleProperties")}
             </button>
 
             <button
@@ -324,7 +417,7 @@ export default function Home() {
                   : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
               }`}
             >
-              {t("home.landTab")}
+              {t("home.landProperties")}
             </button>
 
             {activeQuickTab !== "all" && (
@@ -343,9 +436,9 @@ export default function Home() {
 
         {loading ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
+            {[1, 2, 3, 4, 5, 6].map((number) => (
               <div
-                key={n}
+                key={number}
                 className="animate-pulse overflow-hidden rounded-2xl border border-slate-200 bg-white"
               >
                 <div className="h-52 bg-slate-200" />
@@ -362,11 +455,11 @@ export default function Home() {
         ) : properties.length === 0 ? (
           <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-12 text-center">
             <p className="mb-1 text-lg font-bold text-slate-700">
-              {t("home.noProperties")}
+              {t("home.notFound")}
             </p>
 
             <p className="mb-5 text-sm text-slate-500">
-              {t("home.noPropertiesDescription")}
+              {t("home.notFoundDescription")}
             </p>
 
             <button
@@ -380,8 +473,8 @@ export default function Home() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {properties.map((item) => (
-              <PropertyCard key={item._id} property={item} />
+            {properties.map((property) => (
+              <PropertyCard key={property._id} property={property} />
             ))}
           </div>
         )}
