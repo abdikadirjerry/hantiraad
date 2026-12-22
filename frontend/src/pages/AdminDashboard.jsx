@@ -747,10 +747,10 @@ export default function AdminDashboard() {
                     value={statusFilter}
                     onChange={(event) => setStatusFilter(event.target.value)}
                   >
-                    <option value="all">Dhammaan Xaaladaha</option>
-                    <option value="pending">Sugaya Ansixin (Pending)</option>
-                    <option value="approved">La Ansixiyay (Approved)</option>
-                    <option value="rejected">La Diiday (Rejected)</option>
+                    <option value="all">{tr("Dhammaan Xaaladaha", "All Statuses")}</option>
+                    <option value="pending">{tr("Sugaya Ansixin", "Pending Approval")}</option>
+                    <option value="approved">{tr("La Ansixiyay", "Approved")}</option>
+                    <option value="rejected">{tr("La Diiday", "Rejected")}</option>
                   </select>
                 </div>
 
