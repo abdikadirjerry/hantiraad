@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
+import { useLanguage } from "../context/useLanguage";
 import {
   MapPin,
   Clock,
@@ -15,29 +16,47 @@ import {
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=400&q=80";
 
-const STATUS_DETAILS = {
-  pending: {
-    label: "Sugaya Jawaab",
-    icon: Clock,
-    className: "bg-amber-100 text-amber-700",
-  },
-  contacted: {
-    label: "Dilaalku wuu kula soo xiriiray",
-    icon: CheckCircle,
-    className: "bg-sky-100 text-sky-700",
-  },
-  closed: {
-    label: "Codsiga waa la xiray",
-    icon: CheckCircle,
-    className: "bg-slate-100 text-slate-700",
-  },
-};
+const translate = (language, somali, english) =>
+  language === "en" ? english : somali;
+
+const getErrorMessage = (requestError, language) =>
+  requestError.response?.data?.message ||
+  requestError.message ||
+  translate(
+    language,
+    "Codsiyadaada lama soo heli karin. Fadlan mar kale isku day.",
+    "Your inquiries could not be loaded. Please try again.",
+  );
 
 export default function MyInquiries() {
+  const { language } = useLanguage();
+
   const [inquiries, setInquiries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState("inquiries");
+
+  const STATUS_DETAILS = {
+    pending: {
+      label: translate(language, "Sugaya Jawaab", "Awaiting Response"),
+      icon: Clock,
+      className: "bg-amber-100 text-amber-700",
+    },
+    contacted: {
+      label: translate(
+        language,
+        "Dilaalku wuu kula soo xiriiray",
+        "Agent Has Contacted You",
+      ),
+      icon: CheckCircle,
+      className: "bg-sky-100 text-sky-700",
+    },
+    closed: {
+      label: translate(language, "Codsiga waa la xiray", "Inquiry Closed"),
+      icon: CheckCircle,
+      className: "bg-slate-100 text-slate-700",
+    },
+  };
 
   const loadInquiries = useCallback(async () => {
     setLoading(true);
@@ -47,23 +66,23 @@ export default function MyInquiries() {
       const { data } = await API.get("/inquiries/my-inquiries");
 
       if (!Array.isArray(data)) {
-        throw new Error("Xogta codsiyada ma laha qaab sax ah.");
+        throw new Error(
+          translate(
+            language,
+            "Xogta codsiyada ma laha qaab sax ah.",
+            "The inquiry data has an invalid format.",
+          ),
+        );
       }
 
       setInquiries(data);
     } catch (requestError) {
-      setError(
-        requestError.response?.data?.message ||
-          requestError.message ||
-          "Codsiyadaada lama soo heli karin. Fadlan mar kale isku day.",
-      );
+      setError(getErrorMessage(requestError, language));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [language]);
 
-  // Initial fetch: no synchronous state update is triggered by calling
-  // loadInquiries directly from the effect.
   useEffect(() => {
     let isActive = true;
 
@@ -72,7 +91,13 @@ export default function MyInquiries() {
         const { data } = await API.get("/inquiries/my-inquiries");
 
         if (!Array.isArray(data)) {
-          throw new Error("Xogta codsiyada ma laha qaab sax ah.");
+          throw new Error(
+            translate(
+              language,
+              "Xogta codsiyada ma laha qaab sax ah.",
+              "The inquiry data has an invalid format.",
+            ),
+          );
         }
 
         if (isActive) {
@@ -81,11 +106,7 @@ export default function MyInquiries() {
         }
       } catch (requestError) {
         if (isActive) {
-          setError(
-            requestError.response?.data?.message ||
-              requestError.message ||
-              "Codsiyadaada lama soo heli karin. Fadlan mar kale isku day.",
-          );
+          setError(getErrorMessage(requestError, language));
         }
       } finally {
         if (isActive) {
@@ -99,12 +120,12 @@ export default function MyInquiries() {
     return () => {
       isActive = false;
     };
-  }, []);
+  }, [language]);
 
   const menuItems = [
     {
       id: "inquiries",
-      label: "Codsiyadayda",
+      label: translate(language, "Codsiyadayda", "My Inquiries"),
       icon: MessageSquare,
       badge: inquiries.length,
     },
@@ -117,12 +138,16 @@ export default function MyInquiries() {
 
     if (Number.isNaN(parsedDate.getTime())) return "—";
 
-    return parsedDate.toLocaleDateString();
+    return parsedDate.toLocaleDateString(language === "en" ? "en-US" : "so-SO");
   };
 
   return (
     <DashboardLayout
-      title="Xarunta Macmiilka (My Inquiries)"
+      title={translate(
+        language,
+        "Xarunta Macmiilka (My Inquiries)",
+        "Customer Center (My Inquiries)",
+      )}
       menuItems={menuItems}
       activeTab={activeTab}
       setActiveTab={setActiveTab}
@@ -130,8 +155,13 @@ export default function MyInquiries() {
       {loading ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-10 text-center">
           <RefreshCw className="h-8 w-8 animate-spin text-emerald-600" />
+
           <p className="mt-4 text-sm text-slate-500">
-            Waa la soo raraya codsiyadaada...
+            {translate(
+              language,
+              "Waa la soo raraya codsiyadaada...",
+              "Loading your inquiries...",
+            )}
           </p>
         </div>
       ) : error ? (
@@ -140,9 +170,15 @@ export default function MyInquiries() {
           className="rounded-2xl border border-red-200 bg-white p-8 text-center shadow-sm"
         >
           <AlertCircle className="mx-auto h-9 w-9 text-red-500" />
+
           <h2 className="mt-3 font-bold text-slate-900">
-            Xogta codsiyada lama soo heli karin
+            {translate(
+              language,
+              "Xogta codsiyada lama soo heli karin",
+              "Unable to Load Inquiries",
+            )}
           </h2>
+
           <p className="mt-2 text-sm text-red-600">{error}</p>
 
           <button
@@ -151,24 +187,38 @@ export default function MyInquiries() {
             className="mt-5 inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 font-semibold text-white transition hover:bg-emerald-800"
           >
             <RefreshCw className="h-4 w-4" />
-            Mar kale isku day
+            {translate(language, "Mar kale isku day", "Try Again")}
           </button>
         </div>
       ) : inquiries.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
           <MessageSquare className="mx-auto h-10 w-10 text-slate-300" />
+
           <h2 className="mt-3 font-bold text-slate-900">
-            Weli wax codsi ah ma aadan dirin
+            {translate(
+              language,
+              "Weli wax codsi ah ma aadan dirin",
+              "You Haven't Sent Any Inquiries Yet",
+            )}
           </h2>
+
           <p className="mb-4 mt-2 text-sm text-slate-500">
-            Marka aad xiiseyso guri ama dhul, waxaad halkan ka arki doontaa
-            codsiyada aad dirtay.
+            {translate(
+              language,
+              "Marka aad xiiseyso guri ama dhul, waxaad halkan ka arki doontaa codsiyada aad dirtay.",
+              "When you are interested in a house or land, you will see the inquiries you have sent here.",
+            )}
           </p>
+
           <Link
             to="/"
             className="inline-block rounded-xl bg-emerald-700 px-5 py-2.5 font-medium text-white transition hover:bg-emerald-800"
           >
-            Baar Guryaha & Dhulalka
+            {translate(
+              language,
+              "Baadh Guryaha & Dhulalka",
+              "Browse Properties",
+            )}
           </Link>
         </div>
       ) : (
@@ -176,10 +226,16 @@ export default function MyInquiries() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-bold text-slate-900">
-                Codsiyadaada ({inquiries.length})
+                {translate(language, "Codsiyadaada", "Your Inquiries")} (
+                {inquiries.length})
               </h2>
+
               <p className="mt-1 text-sm text-slate-500">
-                La soco xaaladda fariimaha aad dirtay.
+                {translate(
+                  language,
+                  "La soco xaaladda fariimaha aad dirtay.",
+                  "Track the status of the messages you have sent.",
+                )}
               </p>
             </div>
 
@@ -190,13 +246,14 @@ export default function MyInquiries() {
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw className="h-4 w-4" />
-              Cusboonaysii
+              {translate(language, "Cusboonaysii", "Refresh")}
             </button>
           </div>
 
           {inquiries.map((inquiry) => {
             const status =
               STATUS_DETAILS[inquiry.status] || STATUS_DETAILS.pending;
+
             const StatusIcon = status.icon;
 
             return (
@@ -207,7 +264,10 @@ export default function MyInquiries() {
                 <div className="flex min-w-0 items-start gap-4">
                   <img
                     src={inquiry.property?.images?.[0] || DEFAULT_IMAGE}
-                    alt={inquiry.property?.title || "Property"}
+                    alt={
+                      inquiry.property?.title ||
+                      translate(language, "Hanti", "Property")
+                    }
                     className="h-20 w-24 flex-shrink-0 rounded-xl bg-slate-100 object-cover"
                   />
 
@@ -232,20 +292,29 @@ export default function MyInquiries() {
                       </>
                     ) : (
                       <p className="text-sm font-bold text-red-600">
-                        Hantidan waa la tirtiray ama lama heli karo.
+                        {translate(
+                          language,
+                          "Hantidan waa la tirtiray ama lama heli karo.",
+                          "This property has been deleted or is no longer available.",
+                        )}
                       </p>
                     )}
 
                     <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
                       <span className="font-semibold text-slate-900">
-                        Fariintaada:
+                        {translate(language, "Fariintaada:", "Your Message:")}
                       </span>{" "}
                       {inquiry.message}
                     </div>
 
                     {inquiry.phone && (
                       <p className="mt-2 text-xs text-slate-500">
-                        Telefoonka aad bixisay: {inquiry.phone}
+                        {translate(
+                          language,
+                          "Telefoonka aad bixisay:",
+                          "Phone Number Provided:",
+                        )}{" "}
+                        {inquiry.phone}
                       </p>
                     )}
                   </div>
@@ -268,7 +337,7 @@ export default function MyInquiries() {
                       to={`/property/${inquiry.property._id}`}
                       className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-700 hover:underline"
                     >
-                      Arag Hantida
+                      {translate(language, "Arag Hantida", "View Property")}
                       <ExternalLink className="h-3.5 w-3.5" />
                     </Link>
                   )}
