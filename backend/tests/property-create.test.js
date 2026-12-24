@@ -288,6 +288,28 @@ test("creates an agent property as pending and available", async () => {
   assert.equal(property.imagePublicIds.length, 1);
 });
 
+test("stores zero bedrooms and bathrooms for land properties", async () => {
+  const response = await createRequest(createToken(agent), {
+    propertyCategory: "land",
+    listingType: "sale",
+    specifications: JSON.stringify({
+      bedrooms: 5,
+      bathrooms: 3,
+      areaSize: "20m x 20m",
+    }),
+  });
+
+  assert.equal(response.status, 201);
+
+  const property = await Property.findById(response.body.property._id);
+
+  assert.ok(property);
+  assert.equal(property.propertyCategory, "land");
+  assert.equal(property.specifications.bedrooms, 0);
+  assert.equal(property.specifications.bathrooms, 0);
+  assert.equal(property.specifications.areaSize, "20m x 20m");
+});
+
 test("creates an administrator property as approved", async () => {
   const response = await createRequest(createToken(admin));
 

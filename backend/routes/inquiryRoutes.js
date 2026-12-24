@@ -1,9 +1,10 @@
 const express = require("express");
-const mongoose = require("mongoose");
+const { rateLimit } = require("express-rate-limit");
 
 const Inquiry = require("../models/Inquiry");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { isValidPhone, isValidObjectId } = require("../utils/validators");
 
 const router = express.Router();
 
@@ -11,31 +12,27 @@ const asyncHandler = (handler) => (req, res, next) => {
   Promise.resolve(handler(req, res, next)).catch(next);
 };
 
-const isValidPhone = (phone) => {
-  if (typeof phone !== "string") return false;
-
-  const trimmedPhone = phone.trim();
-  const digits = trimmedPhone.replace(/\D/g, "");
-
-  return (
-    /^[+0-9()\s-]+$/.test(trimmedPhone) &&
-    digits.length >= 7 &&
-    digits.length <= 15
-  );
-};
+const inquiryCreationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user._id),
+  message: {
+    message: "Too many inquiries submitted. Please try again later.",
+  },
+});
 
 // Customer: create an inquiry for an approved and available property.
 router.post(
   "/",
   protect,
   authorize("user"),
+  inquiryCreationLimiter,
   asyncHandler(async (req, res) => {
     const { propertyId, message, phone } = req.body || {};
 
-    if (
-      typeof propertyId !== "string" ||
-      !mongoose.isValidObjectId(propertyId)
-    ) {
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
         message: "Please provide a valid property ID.",
       });
@@ -138,7 +135,7 @@ router.patch(
     const { id } = req.params;
     const { status } = req.body || {};
 
-    if (!mongoose.isValidObjectId(id)) {
+    if (!isValidObjectId(id)) {
       return res.status(400).json({
         message: "Invalid inquiry ID.",
       });

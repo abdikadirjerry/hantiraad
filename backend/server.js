@@ -137,7 +137,9 @@ app.use(
         return callback(null, true);
       }
 
-      return callback(new Error("Origin not allowed by CORS."));
+      const error = new Error("Origin not allowed by CORS.");
+      error.status = 403;
+      return callback(error);
     },
     credentials: true,
     exposedHeaders: ["X-Total-Count", "X-Current-Page", "X-Total-Pages"],
@@ -190,8 +192,6 @@ app.use("/api", (req, res) => {
 
 // Central error handler
 app.use((error, req, res, next) => {
-  console.error("SERVER ERROR:", error);
-
   if (res.headersSent) {
     return next(error);
   }
@@ -236,6 +236,12 @@ app.use((error, req, res, next) => {
     });
   }
 
+  const status = Number(error.status || error.statusCode) || 500;
+
+  if (status >= 500) {
+    console.error("SERVER ERROR:", error);
+  }
+
   const response = {
     message:
       process.env.NODE_ENV === "production"
@@ -247,7 +253,7 @@ app.use((error, req, res, next) => {
     response.cleanupWarning = error.cleanupWarning;
   }
 
-  return res.status(error.status || 500).json(response);
+  return res.status(status).json(response);
 });
 
 const startServer = async () => {

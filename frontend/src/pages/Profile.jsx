@@ -19,6 +19,10 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import {
+  isValidPhone,
+  isWithinBcryptByteLimit,
+} from "../utils/validation";
 
 const translate = (language, somali, english) =>
   language === "en" ? english : somali;
@@ -140,7 +144,7 @@ export default function Profile() {
       return;
     }
 
-    if (!phone || phone.replace(/\D/g, "").length < 7 || phone.length > 20) {
+    if (!isValidPhone(phone)) {
       setProfileError(
         tr(
           "Fadlan geli telefoon sax ah.",
@@ -223,6 +227,16 @@ export default function Profile() {
         tr(
           "Password-ka cusub waa inuu ahaadaa 8 ilaa 128 xaraf.",
           "The new password must be between 8 and 128 characters.",
+        ),
+      );
+      return;
+    }
+
+    if (!isWithinBcryptByteLimit(passwordData.newPassword)) {
+      setPasswordError(
+        tr(
+          "Password-ka cusub kama badnaan karo 72 byte.",
+          "The new password cannot exceed 72 bytes.",
         ),
       );
       return;

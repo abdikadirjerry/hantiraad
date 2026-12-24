@@ -285,6 +285,7 @@ test("allows the owner to retain one image and queues the removed image", async 
 
   assert.equal(response.body.cloudinaryCleanup, "queued");
   assert.ok(response.body.cleanupJobId);
+  assert.equal(response.body.cleanupFailures, undefined);
 
   // The route must queue cleanup instead of deleting immediately.
   assert.deepEqual(deletedPublicIds, []);

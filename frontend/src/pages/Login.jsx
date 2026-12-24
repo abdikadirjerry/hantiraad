@@ -42,7 +42,7 @@ export default function Login() {
 
     if (!formData.password) {
       errors.password = t("login.passwordRequired");
-    } else if (formData.password.length < 6) {
+    } else if (formData.password.length < 8) {
       errors.password = t("login.passwordMin");
     }
 

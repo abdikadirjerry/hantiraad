@@ -3,6 +3,7 @@ import { useParams, Link } from "react-router-dom";
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { isValidPhone } from "../utils/validation";
 import {
   MapPin,
   Phone,
@@ -16,20 +17,6 @@ import {
 
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=1000&q=80";
-
-const isValidPhone = (value) => {
-  if (typeof value !== "string") return false;
-
-  const trimmed = value.trim();
-  const digits = trimmed.replace(/\D/g, "");
-
-  return (
-    /^[+0-9()\s-]+$/.test(trimmed) &&
-    trimmed.length <= 20 &&
-    digits.length >= 7 &&
-    digits.length <= 15
-  );
-};
 
 export default function PropertyDetails() {
   const { id } = useParams();

@@ -3,6 +3,10 @@
 **Audit Date:** 2026-12-24  
 **Scope:** Confirmed functional bugs, UX defects, business-logic mismatches, localization defects, and runtime/code-quality issues. (Security-specific findings are cross-referenced to [SECURITY_REPORT.md](file:///home/abdikadir_jerry/repos/hantiraad/docs/audit/SECURITY_REPORT.md).)
 
+> **Phase 1 Remediation Update (2026-12-24):** Functional items resolved in Phase 1 are marked `FIXED — Phase 1` below (`BUG-05`, `BUG-16`, `BUG-18`). Remaining items are unresolved and scheduled for later roadmap phases; see [PHASE_1_IMPLEMENTATION_REPORT.md](PHASE_1_IMPLEMENTATION_REPORT.md).
+>
+> **Phase 1 Review Polish Update (2026-12-24):** Independent review findings `P1-F01`–`P1-F04` were corrected and regression-tested; see [PHASE_1_POLISH_REPORT.md](PHASE_1_POLISH_REPORT.md) and the Phase 1 Review Polish section below. Existing functional items and the original counts remain unchanged.
+
 ---
 
 ## Summary by Severity
@@ -61,8 +65,9 @@
 - **Impact:** In `MyInquiries`, `AgentDashboard`, and `AdminDashboard`, deleted properties show `"Property unavailable"` / `"deleted"` with no snapshot of the property title or price.
 - **Fix:** Decide on policy: either soft-delete properties (`isDeleted: true`), block deletion if active inquiries exist, or store a small property snapshot (`propertyTitle`, `propertyDistrict`) on `Inquiry` at creation time.
 
-### BUG-05 — Land Properties Can Store Non-Zero `bedrooms` / `bathrooms`
+### BUG-05 — Land Properties Can Store Non-Zero `bedrooms` / `bathrooms` *(FIXED — Phase 1)*
 - **Severity:** MEDIUM
+- **Status:** **FIXED (2026-12-24, Phase 1)** — `Property` `pre("validate")` and `validatePropertyInput` coerce land `bedrooms`/`bathrooms` to `0`; `AgentDashboard.jsx` clears the fields on category change and submits `0` for land. Covered by `backend/tests/property-create.test.js` and `backend/tests/phase1-security.test.js`.
 - **Area:** Business Logic / Database / Frontend
 - **Locations:** `backend/models/Property.js:154-173`, `backend/routes/propertyRoutes.js:318-355`, `frontend/src/pages/AgentDashboard.jsx:400-410`
 - **Description:** If a user enters bedrooms/bathrooms while `house` is selected, then switches category to `land`, `AgentDashboard` hides those inputs without clearing them and sends them to the backend. Neither `validatePropertyInput` nor `Property` schema zeroes or rejects non-zero bedrooms/bathrooms for `land`.
@@ -138,7 +143,8 @@
 - **Location:** `frontend/index.html:2, 7`, `frontend/src/context/LanguageContext.jsx`
 - **Description:** Browser tab displays `frontend`, and `<html lang="en">` never updates to `so` even though Somali is the default language.
 
-### BUG-16 — `Login.jsx` Client Password Min Length (6) Mismatches Registration (8)
+### BUG-16 — `Login.jsx` Client Password Min Length (6) Mismatches Registration (8) *(FIXED — Phase 1)*
+- **Status:** **FIXED (2026-12-24, Phase 1)** — `Login.jsx` and both Somali/English `login.passwordMin` translations now require 8 characters, matching registration and backend validation; frontend also enforces the 72-byte bcrypt limit on registration/password change.
 - **Location:** `frontend/src/pages/Login.jsx:44` vs `Register.jsx:60`, `authRoutes.js:103`
 - **Description:** Minor inconsistency (keeping `6` only makes sense if pre-existing legacy accounts have 6-char passwords).
 
@@ -146,7 +152,8 @@
 - **Location:** `backend/services/cloudinaryCleanupWorker.js:15-19, 99-105`
 - **Description:** There is no `maxAttempts` / dead-letter status; a permanently broken job retries every 60 minutes indefinitely.
 
-### BUG-18 — Silent Calendar Date Rollover in Financial Routes
+### BUG-18 — Silent Calendar Date Rollover in Financial Routes *(FIXED — Phase 1)*
+- **Status:** **FIXED (2026-12-24, Phase 1)** — Replaced permissive `new Date(...)` parsing with shared `parseStrictIsoDate` for list/summary/export filters and `POST` payment dates; invalid calendar dates now return `400`. Covered by `backend/tests/phase1-security.test.js`.
 - **Location:** `backend/routes/financialRoutes.js:33-47, 253`
 - **Description:** `new Date("2026-02-31")` silently becomes `2026-03-03` instead of returning `400 Invalid payment date`.
 
@@ -157,6 +164,30 @@
 ### BUG-20 — Native `window.confirm()` Used in `AdminDashboard` & `FinancialDashboard`
 - **Location:** `AdminDashboard.jsx:297, 333, 502`, `FinancialDashboard.jsx:340`
 - **Description:** Native browser dialogs break visual consistency and localization styling compared to the accessible confirmation modal already built in `AgentDashboard.jsx:2150-2211`.
+
+---
+
+## Phase 1 Review Polish — 2026-12-24
+
+### P1-F01 — Startup `/auth/me` Sync Could Overwrite Newer Login/Logout *(FIXED — Phase 1 review polish)*
+- **Severity:** MEDIUM (review WARNING)
+- **Status:** **FIXED (2026-12-24, review polish)** — `AuthContext` now tracks a session generation plus captured token/generation; `runStartupSessionSync` in `frontend/src/utils/authSession.js` ignores stale startup responses/errors and cannot overwrite a newer login or reverse a newer logout. Public `/login` and `/register` use `AuthFormRoute` loading guard while stored-session verification is pending (fresh users with no stored token are not blocked). Normal network-error/`5xx` behavior preserved.
+- **Evidence:** `frontend/src/context/AuthContext.jsx:39-133`, `frontend/src/utils/authSession.js:25-57`, `frontend/src/App.jsx:40-49, 153-175`; 6 tests in `frontend/tests/auth-session.test.js`.
+
+### P1-F02 — Stale `401` / Deactivated-`403` Axios Responses Cleared Newer Sessions *(FIXED — Phase 1 review polish)*
+- **Severity:** MEDIUM (review WARNING)
+- **Status:** **FIXED (2026-12-24, review polish)** — Request interceptor associates each request with its sent token; response interceptor only clears stored auth/dispatches unauthorized when the failed request token matches the current stored token. Auth-flow exclusions, ordinary `403`, network-error, and `5xx` behavior preserved; duplicate events prevented.
+- **Evidence:** `frontend/src/api/axios.js:28-87`, `frontend/src/utils/authSession.js:1-23`; 6 tests in `frontend/tests/axios-auth.test.js`.
+
+### P1-F03 — Legacy Inactive Account Reactivation Could Revive Old Tokens *(FIXED — Phase 1 review polish)*
+- **Severity:** LOW (review WARNING)
+- **Status:** **FIXED (2026-12-24, review polish)** — `tokenVersion` increments on every actual `isActive` status transition (active→inactive and legacy inactive→active); repeated activation of an already-active account does not increment. Self-deactivation/last-admin protections unchanged.
+- **Evidence:** `backend/routes/authRoutes.js:481-486`, `backend/middleware/authMiddleware.js:40-48`; regression tests in `backend/tests/phase1-security.test.js` for legacy inactive reactivation, fresh login, and idempotent active re-activation.
+
+### P1-F04 — Legacy Invalid Phone Data Blocked Unrelated User Saves *(FIXED — Phase 1 review polish; pre-production migration recommended)*
+- **Severity:** LOW (review WARNING)
+- **Status:** **FIXED (2026-12-24, review polish)** — `User.phone` schema validator validates all new documents and explicitly modified phone values strictly, but skips revalidation for existing documents whose phone was not modified, allowing unrelated profile/password/admin saves for legacy invalid-phone records. Route validation still rejects invalid new/modified input. No production data was modified; safe pre-production audit/migration recommendation documented in `docs/audit/PHASE_1_POLISH_REPORT.md` Section 6.
+- **Evidence:** `backend/models/User.js:22-45`; regression test in `backend/tests/phase1-security.test.js` covering legacy record unrelated saves and strict rejection of invalid new/changed phones.
 
 ---
 

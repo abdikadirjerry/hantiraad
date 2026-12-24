@@ -37,8 +37,24 @@ const LoadingScreen = () => (
   </div>
 );
 
+const AuthFormRoute = ({ children }) => {
+  const { loading } = useAuth();
+
+  // Wait for an existing stored session to finish validating before allowing a
+  // login or registration that would compete with the startup sync.
+  if (loading) {
+    return <LoadingScreen />;
+  }
+
+  return children;
+};
+
 const ProtectedRoute = ({ children, allowedRoles }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -52,7 +68,11 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 };
 
 const AgentDashboardRoute = ({ children }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -77,7 +97,11 @@ const AgentDashboardRoute = ({ children }) => {
 };
 
 const AgentApprovalRoute = ({ children }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -130,18 +154,22 @@ export default function App() {
                 <Route
                   path="/login"
                   element={
-                    <PublicLayout>
-                      <Login />
-                    </PublicLayout>
+                    <AuthFormRoute>
+                      <PublicLayout>
+                        <Login />
+                      </PublicLayout>
+                    </AuthFormRoute>
                   }
                 />
 
                 <Route
                   path="/register"
                   element={
-                    <PublicLayout>
-                      <Register />
-                    </PublicLayout>
+                    <AuthFormRoute>
+                      <PublicLayout>
+                        <Register />
+                      </PublicLayout>
+                    </AuthFormRoute>
                   }
                 />
 

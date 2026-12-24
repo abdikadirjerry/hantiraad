@@ -16,6 +16,10 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import {
+  isValidPhone,
+  isWithinBcryptByteLimit,
+} from "../utils/validation";
 
 export default function Register() {
   const [formData, setFormData] = useState({
@@ -51,11 +55,7 @@ export default function Register() {
       errors.email = t("register.emailInvalid");
     }
 
-    if (
-      !formData.phone.trim() ||
-      formData.phone.replace(/\D/g, "").length < 7 ||
-      formData.phone.length > 20
-    ) {
+    if (!isValidPhone(formData.phone)) {
       errors.phone = t("register.phoneInvalid");
     }
 
@@ -63,6 +63,8 @@ export default function Register() {
       errors.password = t("register.passwordMin");
     } else if (formData.password.length > 128) {
       errors.password = t("register.passwordMax");
+    } else if (!isWithinBcryptByteLimit(formData.password)) {
+      errors.password = t("register.passwordBytesMax");
     }
 
     setFieldErrors(errors);

@@ -6,6 +6,7 @@ const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, upload } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
+const { isValidObjectId } = require("../utils/validators");
 
 const router = express.Router();
 
@@ -239,7 +240,7 @@ const reportCleanupFailure = (error, cleanupResult, context) => {
     "Some uploaded images could not be cleaned up. Please contact support if the problem continues.";
 };
 
-const validateObjectId = (id) => mongoose.isValidObjectId(id);
+const validateObjectId = (id) => isValidObjectId(id);
 
 const validatePropertyInput = (body) => {
   const errors = [];
@@ -338,6 +339,11 @@ const validatePropertyInput = (body) => {
     if (typeof areaSize !== "string" || areaSize.trim().length > 100) {
       errors.push("Area size must not exceed 100 characters.");
     }
+  }
+
+  if (propertyCategory === "land") {
+    bedrooms = 0;
+    bathrooms = 0;
   }
 
   if (errors.length > 0) return { errors };
@@ -929,7 +935,6 @@ router.put(
             ? "completed"
             : cleanupResult.status,
         cleanupJobId: cleanupResult.cleanupJobId,
-        cleanupFailures: cleanupResult.cleanupFailures,
       });
     } catch (error) {
       if (!databaseUpdated && uploadedImages.length > 0) {

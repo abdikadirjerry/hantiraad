@@ -34,23 +34,26 @@ See [PHASE_0_IMPLEMENTATION_REPORT.md](file:////wsl.localhost/Ubuntu/home/abdika
 
 ---
 
-## Phase 1 — Security Hardening & Session Resilience (2–4 days)
+## Phase 1 — Security Hardening & Session Resilience (COMPLETED — 2026-12-24; items 11 deferred)
 
-7. **Frontend Session Validation & 401 Interceptor (`SEC-09`):**
-   - Add an Axios response interceptor in `frontend/src/api/axios.js` to clear auth and redirect to `/login` on `401` (ignoring failed login attempts).
-   - Call `GET /api/auth/me` once on app startup in `AuthContext.jsx` to sync `role`, `agentApprovalStatus`, and `isActive`.
-8. **Add Missing Rate Limiters (`SEC-04`):**
-   - Rate-limit `POST /api/inquiries` (e.g., 10 req / 15 min per user/IP) and `PATCH /api/auth/me/password` (5 failed / 15 min).
-9. **Centralize Validation Helpers (`SEC-10`, `SEC-11`, `SEC-12`, `SEC-15`, `BUG-05`, `BUG-18`):**
-   - Create `backend/utils/validators.js` with strict `isValidPhone`, `isValidObjectId`, `parseStrictInt`, `parseStrictIsoDate`, and `isValidImageUrl`.
-   - Enforce `bedrooms: 0, bathrooms: 0` for `land` in `Property.js` `pre("validate")`, `propertyRoutes.js`, and `AgentDashboard.jsx`.
-   - Enforce 72-byte password check (or SHA-256 pre-hash) and constant-time login dummy compare (`SEC-16`).
-10. **Stop Leaking Internal Errors & Noise (`SEC-13`, `SEC-14`):**
-    - Remove raw `cleanupFailures` from `PUT /api/properties/:id` HTTP response body.
-    - Stop logging full stack traces for rejected CORS origins.
-11. **Plan Cookie-Based Auth Migration (`SEC-03`) & Account Recovery (`SEC-07`, `SEC-08`):**
-    - Design `HttpOnly; Secure; SameSite=Lax` cookie auth with short-lived access tokens (or refresh tokens).
-    - Implement email verification (consuming `User.isVerified`) and token-based password reset when an email provider (Resend/SendGrid/SMTP) is configured.
+See [PHASE_1_IMPLEMENTATION_REPORT.md](PHASE_1_IMPLEMENTATION_REPORT.md) for full details and verification results.
+
+7. **Frontend Session Validation & 401 Interceptor (`SEC-09`) — ✅ DONE:**
+   - Added Axios response interceptor in `frontend/src/api/axios.js` to clear stored auth and dispatch an unauthorized event on `401` (excluding login/register requests) and deactivated-account `403`; network/`5xx` failures preserve the session.
+   - Added startup `GET /api/auth/me` sync in `AuthContext.jsx` with `loading` state; route guards render `LoadingScreen` until sync completes, and stale sessions are cleared on `401`/`403`.
+8. **Add Missing Rate Limiters (`SEC-04`) — ✅ DONE:**
+   - Added per-customer `POST /api/inquiries` limiter (10 req / 15 min) after authentication, and per-user failed password-change limiter (5 failed / 15 min, `skipSuccessfulRequests`).
+9. **Centralize Validation Helpers (`SEC-10`, `SEC-11`, `SEC-12`, `SEC-15`, `BUG-05`, `BUG-18`) — ✅ DONE:**
+   - Created `backend/utils/validators.js` with strict `isValidPhone`, `isValidObjectId`, `parseStrictInt`, `parseStrictIsoDate`, `isValidImageUrl`, and bcrypt 72-byte helper; reused across auth, inquiry, favorite, financial, property routes/models and frontend validation.
+   - Enforced `bedrooms: 0, bathrooms: 0` for `land` in `Property.js` `pre("validate")`, `propertyRoutes.js`, and `AgentDashboard.jsx`.
+   - Enforced 72-byte UTF-8 password limit on register/password change plus frontend; added dummy bcrypt compare for unknown-email login (`SEC-16`); admin JWT expiry reduced to `1d` as interim `SEC-03` mitigation.
+   - Added `payer`/`payee` existence checks in financial transaction creation (`SEC-18`).
+10. **Stop Leaking Internal Errors & Noise (`SEC-13`, `SEC-14`) — ✅ DONE:**
+    - Removed raw `cleanupFailures` from `PUT /api/properties/:id` HTTP response body.
+    - CORS rejection now responds `403` without stack-trace logging; central error handler logs only `5xx`.
+11. **Plan Cookie-Based Auth Migration (`SEC-03`) & Account Recovery (`SEC-07`, `SEC-08`) — ⏳ EVALUATED / DEFERRED:**
+    - Evaluated `HttpOnly; Secure; SameSite=Lax` cookie auth with short-lived access/refresh tokens and CSRF protection; intentionally deferred rather than performing an incomplete migration. Interim mitigation: admin JWT expiry reduced to `1d`, `localStorage` risk documented in Phase 1 report.
+    - Account recovery / email verification remain deferred: no email provider (Resend/SendGrid/SMTP) exists in the repository, so no incomplete password-reset/verification endpoints were invented. Registration keeps `409` duplicate-email response as a documented enumeration trade-off (`SEC-08`). Revisit when email infrastructure is configured (consume `User.isVerified`).
 
 ---
 

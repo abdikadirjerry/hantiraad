@@ -4,10 +4,9 @@ const mongoose = require("mongoose");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { isValidObjectId } = require("../utils/validators");
 
 const router = express.Router();
-
-const isValidObjectId = (id) => /^[a-f\d]{24}$/i.test(id);
 
 const favoritePropertyFields = [
   "title",

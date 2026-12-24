@@ -1,6 +1,8 @@
 
 const mongoose = require("mongoose");
 
+const { isValidImageUrl } = require("../utils/validators");
+
 const propertySchema = new mongoose.Schema(
   {
     title: {
@@ -92,10 +94,17 @@ const propertySchema = new mongoose.Schema(
           trim: true,
         },
       ],
-      validate: {
-        validator: (images) => images.length <= 5,
-        message: "A property cannot have more than 5 images.",
-      },
+      validate: [
+        {
+          validator: (images) => Array.isArray(images) && images.length <= 5,
+          message: "A property cannot have more than 5 images.",
+        },
+        {
+          validator: (images) =>
+            Array.isArray(images) && images.every(isValidImageUrl),
+          message: "Property image URLs must use HTTPS.",
+        },
+      ],
       default: [],
     },
 
@@ -150,7 +159,7 @@ const propertySchema = new mongoose.Schema(
   },
 );
 
-// Land can only be listed for sale.
+// Land can only be listed for sale and has no bedrooms or bathrooms.
 propertySchema.pre("validate", function () {
   if (this.propertyCategory === "land" && this.listingType === "rent") {
     this.invalidate(
@@ -164,6 +173,15 @@ propertySchema.pre("validate", function () {
       "availability",
       "Land properties cannot have rented availability.",
     );
+  }
+
+  if (this.propertyCategory === "land") {
+    if (!this.specifications) {
+      this.specifications = {};
+    }
+
+    this.specifications.bedrooms = 0;
+    this.specifications.bathrooms = 0;
   }
 
   if (this.status !== "rejected") {

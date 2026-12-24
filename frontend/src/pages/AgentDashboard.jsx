@@ -392,12 +392,16 @@ export default function AgentDashboard() {
       ...current,
       propertyCategory: category,
       listingType: category === "land" ? "sale" : current.listingType,
+      bedrooms: category === "land" ? "" : current.bedrooms,
+      bathrooms: category === "land" ? "" : current.bathrooms,
     }));
 
     setErrors((current) => ({
       ...current,
       propertyCategory: null,
       listingType: null,
+      bedrooms: null,
+      bathrooms: null,
     }));
   };
 
@@ -516,6 +520,8 @@ export default function AgentDashboard() {
     setExistingImages(mappedImages);
     setNewImages([]);
 
+    const isLand = property.propertyCategory === "land";
+
     setForm({
       title: property.title || "",
       description: property.description || "",
@@ -524,8 +530,10 @@ export default function AgentDashboard() {
       propertyCategory: property.propertyCategory || "house",
       district: property.location?.district || "",
       landmark: property.location?.landmark || "",
-      bedrooms: String(property.specifications?.bedrooms ?? ""),
-      bathrooms: String(property.specifications?.bathrooms ?? ""),
+      bedrooms: isLand ? "" : String(property.specifications?.bedrooms ?? ""),
+      bathrooms: isLand
+        ? ""
+        : String(property.specifications?.bathrooms ?? ""),
       areaSize: property.specifications?.areaSize || "",
     });
 
@@ -563,11 +571,13 @@ export default function AgentDashboard() {
         }),
       );
 
+      const isLand = form.propertyCategory === "land";
+
       formData.append(
         "specifications",
         JSON.stringify({
-          bedrooms: Number(form.bedrooms) || 0,
-          bathrooms: Number(form.bathrooms) || 0,
+          bedrooms: isLand ? 0 : Number(form.bedrooms) || 0,
+          bathrooms: isLand ? 0 : Number(form.bathrooms) || 0,
           areaSize: form.areaSize.trim(),
         }),
       );

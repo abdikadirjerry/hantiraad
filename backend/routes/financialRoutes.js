@@ -3,7 +3,13 @@ const mongoose = require("mongoose");
 
 const FinancialTransaction = require("../models/FinancialTransaction");
 const Property = require("../models/Property");
+const User = require("../models/User");
 const { protect, authorize } = require("../middleware/authMiddleware");
+const {
+  isValidObjectId,
+  parseStrictInt,
+  parseStrictIsoDate,
+} = require("../utils/validators");
 
 const router = express.Router();
 
@@ -22,34 +28,15 @@ const TRANSACTION_TYPES = [
   "refund",
 ];
 
-const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(value);
-
 const createRouteError = (message, statusCode) => {
   const error = new Error(message);
   error.statusCode = statusCode;
   return error;
 };
 
-const parseDate = (value, endOfDay = false) => {
-  if (!value) return null;
-
-  // Handle date-picker values as complete UTC calendar days.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const date = new Date(
-      `${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`,
-    );
-
-    return Number.isNaN(date.getTime()) ? null : date;
-  }
-
-  const date = new Date(value);
-
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
 const getDateFilter = (query) => {
-  const from = parseDate(query.from);
-  const to = parseDate(query.to, true);
+  const from = parseStrictIsoDate(query.from);
+  const to = parseStrictIsoDate(query.to, true);
 
   if (query.from && !from) {
     return { error: "Invalid start date." };
@@ -153,10 +140,10 @@ router.post("/transactions", async (req, res, next) => {
       });
     }
 
-    if (
-      paymentDate !== undefined &&
-      (typeof paymentDate !== "string" || !parseDate(paymentDate))
-    ) {
+    const parsedPaymentDate =
+      paymentDate !== undefined ? parseStrictIsoDate(paymentDate) : null;
+
+    if (paymentDate !== undefined && !parsedPaymentDate) {
       return res.status(400).json({
         message: "Invalid payment date.",
       });
@@ -245,6 +232,18 @@ router.post("/transactions", async (req, res, next) => {
       }
     }
 
+    for (const [field, value] of Object.entries({ payer, payee })) {
+      if (!value) continue;
+
+      const userExists = await User.exists({ _id: value });
+
+      if (!userExists) {
+        return res.status(404).json({
+          message: `${field === "payer" ? "Payer" : "Payee"} not found.`,
+        });
+      }
+    }
+
     const transaction = await FinancialTransaction.create({
       type,
       amount: numericAmount,
@@ -252,7 +251,7 @@ router.post("/transactions", async (req, res, next) => {
       payee: payee || null,
       property: property || null,
       originalTransaction: originalTransaction || null,
-      paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
+      paymentDate: parsedPaymentDate || new Date(),
       reference: reference?.trim() || "",
       description: description.trim(),
       recordedBy: req.user._id,
@@ -277,8 +276,8 @@ router.get("/transactions", async (req, res, next) => {
       return res.status(400).json({ message: error });
     }
 
-    const page = Number.parseInt(req.query.page || "1", 10);
-    const limit = Number.parseInt(req.query.limit || "20", 10);
+    const page = parseStrictInt(req.query.page, 1);
+    const limit = parseStrictInt(req.query.limit, 20);
 
     if (
       !Number.isInteger(page) ||
@@ -294,9 +293,6 @@ router.get("/transactions", async (req, res, next) => {
 
     const [transactions, total] = await Promise.all([
       FinancialTransaction.find(filter)
-        .setOptions({
-          sanitizeFilter: false,
-        })
         .populate("payer", "name email")
         .populate("payee", "name email")
         .populate("property", "title")
@@ -307,9 +303,7 @@ router.get("/transactions", async (req, res, next) => {
         .limit(limit)
         .lean(),
 
-      FinancialTransaction.countDocuments(filter).setOptions({
-        sanitizeFilter: false,
-      }),
+      FinancialTransaction.countDocuments(filter),
     ]);
 
     return res.json({
@@ -792,9 +786,6 @@ router.get("/export", async (req, res, next) => {
     }
 
     const transactions = await FinancialTransaction.find(filter)
-      .setOptions({
-        sanitizeFilter: false,
-      })
       .populate("payer", "name")
       .populate("payee", "name")
       .populate("recordedBy", "name")
