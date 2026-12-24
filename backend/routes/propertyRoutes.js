@@ -16,10 +16,8 @@ const ALLOWED_STATUSES = ["pending", "approved", "rejected"];
 
 const MAX_IMAGES = 5;
 
-// Escape user-provided text before using it in a regular expression.
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Parse JSON fields sent through multipart/form-data.
 const parseObjectField = (value, fieldName) => {
   if (typeof value === "string") {
     try {
@@ -45,11 +43,9 @@ const parseObjectField = (value, fieldName) => {
   return value;
 };
 
-// Check actual image bytes instead of trusting MIME metadata.
 const isValidImageSignature = (buffer, mimeType) => {
   if (!Buffer.isBuffer(buffer)) return false;
 
-  // JPEG
   if (mimeType === "image/jpeg") {
     return (
       buffer.length >= 3 &&
@@ -59,7 +55,6 @@ const isValidImageSignature = (buffer, mimeType) => {
     );
   }
 
-  // PNG
   if (mimeType === "image/png") {
     const signature = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -68,7 +63,6 @@ const isValidImageSignature = (buffer, mimeType) => {
     return buffer.length >= 8 && buffer.subarray(0, 8).equals(signature);
   }
 
-  // WebP
   if (mimeType === "image/webp") {
     return (
       buffer.length >= 12 &&
@@ -80,7 +74,6 @@ const isValidImageSignature = (buffer, mimeType) => {
   return false;
 };
 
-// Upload an image and retain its Cloudinary public ID.
 const uploadToCloudinary = (buffer) =>
   new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
@@ -90,9 +83,7 @@ const uploadToCloudinary = (buffer) =>
         allowed_formats: ["jpg", "jpeg", "png", "webp"],
       },
       (error, result) => {
-        if (error) {
-          return reject(error);
-        }
+        if (error) return reject(error);
 
         if (!result?.secure_url || !result?.public_id) {
           return reject(
@@ -111,22 +102,18 @@ const uploadToCloudinary = (buffer) =>
     stream.end(buffer);
   });
 
-// Delete Cloudinary assets and detect failures.
-// Cloudinary's "not found" response is accepted because it means
-// the asset is already absent.
-const deleteCloudinaryImages = async (publicIds = []) => {
-  const uniquePublicIds = [
-    ...new Set(
-      publicIds.filter(
-        (publicId) =>
-          typeof publicId === "string" && publicId.trim().length > 0,
-      ),
+const normalizePublicIds = (publicIds = []) => [
+  ...new Set(
+    publicIds.filter(
+      (publicId) => typeof publicId === "string" && publicId.trim().length > 0,
     ),
-  ];
+  ),
+];
 
-  if (uniquePublicIds.length === 0) {
-    return;
-  }
+const deleteCloudinaryImages = async (publicIds = []) => {
+  const uniquePublicIds = normalizePublicIds(publicIds);
+
+  if (uniquePublicIds.length === 0) return;
 
   const results = await Promise.allSettled(
     uniquePublicIds.map((publicId) =>
@@ -145,7 +132,6 @@ const deleteCloudinaryImages = async (publicIds = []) => {
         publicId: uniquePublicIds[index],
         reason: result.reason?.message || "Cloudinary deletion failed.",
       });
-
       return;
     }
 
@@ -166,14 +152,95 @@ const deleteCloudinaryImages = async (publicIds = []) => {
 
     error.status = 502;
     error.cleanupFailures = failures;
-
     throw error;
   }
 };
 
+/*
+ * Save a cleanup job before deleting Cloudinary assets.
+ *
+ * deleteOnlyIfPropertyMissing:
+ * - true: used when a property is being deleted.
+ * - false: used for orphaned uploads and images removed during editing.
+ *
+ * If MongoDB cannot save the job, attempt direct cleanup as a fallback.
+ */
+const queueCloudinaryCleanup = async (
+  publicIds,
+  { propertyId = null, deleteOnlyIfPropertyMissing = false } = {},
+) => {
+  const uniquePublicIds = normalizePublicIds(publicIds);
+
+  if (uniquePublicIds.length === 0) {
+    return {
+      status: "not_required",
+      cleanupJobId: null,
+      cleanupFailures: [],
+    };
+  }
+
+  try {
+    const cleanupJob = await CloudinaryCleanup.create({
+      propertyId,
+      publicIds: uniquePublicIds,
+      deleteOnlyIfPropertyMissing,
+    });
+
+    return {
+      status: "queued",
+      cleanupJobId: cleanupJob._id,
+      cleanupFailures: [],
+    };
+  } catch (queueError) {
+    console.error(
+      "Could not save Cloudinary cleanup job. Attempting direct cleanup:",
+      queueError.message,
+    );
+
+    try {
+      await deleteCloudinaryImages(uniquePublicIds);
+
+      return {
+        status: "completed",
+        cleanupJobId: null,
+        cleanupFailures: [],
+      };
+    } catch (cleanupError) {
+      const cleanupFailures = cleanupError.cleanupFailures || [
+        {
+          publicId: uniquePublicIds.join(", "),
+          reason: cleanupError.message,
+        },
+      ];
+
+      console.error(
+        "Cloudinary fallback cleanup also failed:",
+        cleanupFailures,
+      );
+
+      return {
+        status: "failed",
+        cleanupJobId: null,
+        cleanupFailures,
+      };
+    }
+  }
+};
+
+const reportCleanupFailure = (error, cleanupResult, context) => {
+  if (cleanupResult?.status !== "failed") return;
+
+  console.error(
+    `${context}: Cloudinary cleanup could not be completed:`,
+    cleanupResult.cleanupFailures,
+  );
+
+  error.cleanupWarning =
+    "Some uploaded images could not be cleaned up. Please contact support if the problem continues.";
+};
+
 const validateObjectId = (id) => mongoose.isValidObjectId(id);
 
-// Shared property validation for both creation and editing.
 const validatePropertyInput = (body) => {
   const errors = [];
 
@@ -273,9 +340,7 @@ const validatePropertyInput = (body) => {
     }
   }
 
-  if (errors.length > 0) {
-    return { errors };
-  }
+  if (errors.length > 0) return { errors };
 
   return {
     errors: [],
@@ -302,8 +367,6 @@ const validatePropertyInput = (body) => {
 // PUBLIC ROUTES
 // --------------------------------------------------
 
-// GET /api/properties
-// Public property search and filtering.
 router.get("/", async (req, res, next) => {
   try {
     const {
@@ -325,9 +388,7 @@ router.get("/", async (req, res, next) => {
 
     if (listingType) {
       if (!ALLOWED_LISTING_TYPES.includes(listingType)) {
-        return res.status(400).json({
-          message: "Invalid listing type.",
-        });
+        return res.status(400).json({ message: "Invalid listing type." });
       }
 
       query.listingType = listingType;
@@ -335,9 +396,7 @@ router.get("/", async (req, res, next) => {
 
     if (propertyCategory) {
       if (!ALLOWED_CATEGORIES.includes(propertyCategory)) {
-        return res.status(400).json({
-          message: "Invalid property category.",
-        });
+        return res.status(400).json({ message: "Invalid property category." });
       }
 
       query.propertyCategory = propertyCategory;
@@ -349,9 +408,7 @@ router.get("/", async (req, res, next) => {
         district.trim().length === 0 ||
         district.length > 100
       ) {
-        return res.status(400).json({
-          message: "Invalid district filter.",
-        });
+        return res.status(400).json({ message: "Invalid district filter." });
       }
 
       query["location.district"] = new RegExp(
@@ -362,9 +419,7 @@ router.get("/", async (req, res, next) => {
 
     if (keyword) {
       if (typeof keyword !== "string" || keyword.length > 100) {
-        return res.status(400).json({
-          message: "Invalid search keyword.",
-        });
+        return res.status(400).json({ message: "Invalid search keyword." });
       }
 
       const safeKeyword = escapeRegex(keyword.trim());
@@ -439,9 +494,7 @@ router.get("/", async (req, res, next) => {
       pageSize < 1 ||
       pageSize > 50
     ) {
-      return res.status(400).json({
-        message: "Invalid pagination values.",
-      });
+      return res.status(400).json({ message: "Invalid pagination values." });
     }
 
     const sortOptions = {
@@ -452,9 +505,7 @@ router.get("/", async (req, res, next) => {
     };
 
     if (!sortOptions[sort]) {
-      return res.status(400).json({
-        message: "Invalid sorting option.",
-      });
+      return res.status(400).json({ message: "Invalid sorting option." });
     }
 
     const skip = (pageNumber - 1) * pageSize;
@@ -467,11 +518,9 @@ router.get("/", async (req, res, next) => {
         .skip(skip)
         .limit(pageSize)
         .lean(),
-
       Property.countDocuments(query),
     ]);
 
-    // Keep the existing frontend-compatible array response.
     res.set("X-Total-Count", String(total));
     res.set("X-Current-Page", String(pageNumber));
     res.set("X-Total-Pages", String(Math.ceil(total / pageSize)));
@@ -482,14 +531,10 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-// GET /api/properties/:id
-// Only approved and available properties are public.
 router.get("/:id", async (req, res, next) => {
   try {
     if (!validateObjectId(req.params.id)) {
-      return res.status(400).json({
-        message: "Invalid property ID.",
-      });
+      return res.status(400).json({ message: "Invalid property ID." });
     }
 
     const property = await Property.findOne({
@@ -501,9 +546,7 @@ router.get("/:id", async (req, res, next) => {
       .populate("agent", "name phone email");
 
     if (!property) {
-      return res.status(404).json({
-        message: "Property not found.",
-      });
+      return res.status(404).json({ message: "Property not found." });
     }
 
     return res.json(property);
@@ -516,7 +559,6 @@ router.get("/:id", async (req, res, next) => {
 // AGENT AND ADMIN ROUTES
 // --------------------------------------------------
 
-// GET /api/properties/agent/my-properties
 router.get(
   "/agent/my-properties",
   protect,
@@ -534,8 +576,10 @@ router.get(
   },
 );
 
-// POST /api/properties
-// Create a property with secure image validation and cleanup.
+// --------------------------------------------------
+// CREATE PROPERTY
+// --------------------------------------------------
+
 router.post(
   "/",
   protect,
@@ -560,7 +604,6 @@ router.post(
         }
       }
 
-      // Shared property validation.
       const validation = validatePropertyInput(req.body);
 
       if (validation.errors.length > 0) {
@@ -580,8 +623,6 @@ router.post(
         specifications,
       } = validation.data;
 
-      // allSettled waits for every upload, so successful uploads
-      // are collected even if another upload fails.
       const uploadResults = await Promise.allSettled(
         files.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -595,22 +636,22 @@ router.post(
       );
 
       if (uploadFailures.length > 0) {
-        const cleanupIds = uploadedImages.map((image) => image.publicId);
-
-        try {
-          await deleteCloudinaryImages(cleanupIds);
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after an incomplete upload:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+        );
 
         const error = new Error(
           "One or more images could not be uploaded. Please try again.",
         );
 
         error.status = 502;
+
+        reportCleanupFailure(
+          error,
+          cleanupResult,
+          "Partial property image upload",
+        );
+
         return next(error);
       }
 
@@ -634,18 +675,12 @@ router.post(
         property,
       });
     } catch (error) {
-      // If database creation fails, remove uploaded Cloudinary assets.
       if (uploadedImages.length > 0) {
-        try {
-          await deleteCloudinaryImages(
-            uploadedImages.map((image) => image.publicId),
-          );
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after property creation error:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+        );
+
+        reportCleanupFailure(error, cleanupResult, "Property creation failure");
       }
 
       return next(error);
@@ -655,8 +690,6 @@ router.post(
 
 // --------------------------------------------------
 // EDIT PROPERTY
-// PUT /api/properties/:id
-// Only the property owner or an admin can edit it.
 // --------------------------------------------------
 
 router.put(
@@ -670,17 +703,13 @@ router.put(
 
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -691,7 +720,6 @@ router.put(
         });
       }
 
-      // Parse and validate the image IDs that the user wants to keep.
       let keepImagePublicIds;
 
       try {
@@ -727,8 +755,6 @@ router.put(
         ? property.imagePublicIds
         : [];
 
-      // Prevent unsafe image mapping when stored arrays are inconsistent.
-      // An empty public ID array is allowed for legacy properties.
       if (
         existingPublicIds.length > 0 &&
         existingPublicIds.length !== existingImages.length
@@ -741,7 +767,6 @@ router.put(
 
       const existingPublicIdSet = new Set(existingPublicIds);
 
-      // Never allow a client to retain an image belonging to another property.
       const unknownPublicIds = keepImagePublicIds.filter(
         (id) => !existingPublicIdSet.has(id),
       );
@@ -761,14 +786,12 @@ router.put(
       existingImages.forEach((url, index) => {
         const publicId = existingPublicIds[index];
 
-        // Keep legacy images in their original positions.
         if (!publicId) {
           retainedImages.push(url);
           retainedPublicIds.push(null);
           return;
         }
 
-        // Keep Cloudinary images only when requested.
         if (keepSet.has(publicId)) {
           retainedImages.push(url);
           retainedPublicIds.push(publicId);
@@ -805,7 +828,6 @@ router.put(
         });
       }
 
-      // Shared property validation.
       const validation = validatePropertyInput(req.body);
 
       if (validation.errors.length > 0) {
@@ -825,7 +847,6 @@ router.put(
         specifications,
       } = validation.data;
 
-      // Upload new images only after all input validation succeeds.
       const uploadResults = await Promise.allSettled(
         files.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -847,8 +868,6 @@ router.put(
         throw error;
       }
 
-      // Build the final image arrays from trusted database records
-      // and successful Cloudinary upload results.
       const finalImages = [
         ...retainedImages,
         ...uploadedImages.map((image) => image.url),
@@ -859,21 +878,16 @@ router.put(
         ...uploadedImages.map((image) => image.publicId),
       ];
 
-      // Update only explicitly permitted fields.
       property.title = title;
       property.description = description;
       property.price = price;
       property.listingType = listingType;
       property.propertyCategory = propertyCategory;
-
       property.location = location;
       property.specifications = specifications;
-
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
 
-      // Availability remains unchanged.
-      // Agent edits require fresh admin moderation.
       if (req.user.role === "agent") {
         property.status = "pending";
         property.rejectionReason = "";
@@ -882,27 +896,14 @@ router.put(
       await property.save();
       databaseUpdated = true;
 
-      // Delete removed Cloudinary assets only after the database save.
       const removedPublicIds = existingPublicIds.filter(
         (id) => id && !keepSet.has(id),
       );
 
-      let cleanupStatus = "completed";
-      let cleanupFailures = [];
-
-      if (removedPublicIds.length > 0) {
-        try {
-          await deleteCloudinaryImages(removedPublicIds);
-        } catch (cleanupError) {
-          cleanupStatus = "partial";
-          cleanupFailures = cleanupError.cleanupFailures || [];
-
-          console.error(
-            "Cloudinary cleanup failed after property edit:",
-            cleanupFailures,
-          );
-        }
-      }
+      const cleanupResult = await queueCloudinaryCleanup(removedPublicIds, {
+        propertyId: property._id,
+        deleteOnlyIfPropertyMissing: false,
+      });
 
       return res.json({
         message:
@@ -910,23 +911,24 @@ router.put(
             ? "Property updated successfully and submitted for admin approval."
             : "Property updated successfully.",
         property,
-        cloudinaryCleanup: cleanupStatus,
-        cleanupFailures,
+        cloudinaryCleanup:
+          cleanupResult.status === "not_required"
+            ? "completed"
+            : cleanupResult.status,
+        cleanupJobId: cleanupResult.cleanupJobId,
+        cleanupFailures: cleanupResult.cleanupFailures,
       });
     } catch (error) {
-      // Remove newly uploaded images if the database update failed.
-      // Do not delete them after a successful database save.
       if (!databaseUpdated && uploadedImages.length > 0) {
-        try {
-          await deleteCloudinaryImages(
-            uploadedImages.map((image) => image.publicId),
-          );
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after property edit error:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+          {
+            propertyId: req.params.id,
+            deleteOnlyIfPropertyMissing: false,
+          },
+        );
+
+        reportCleanupFailure(error, cleanupResult, "Property editing failure");
       }
 
       return next(error);
@@ -934,9 +936,10 @@ router.put(
   },
 );
 
-// DELETE /api/properties/:id
-// Property deletion is recorded before Cloudinary cleanup.
-// Failed Cloudinary deletions remain queued for automatic retry.
+// --------------------------------------------------
+// DELETE PROPERTY
+// --------------------------------------------------
+
 router.delete(
   "/:id",
   protect,
@@ -946,17 +949,13 @@ router.delete(
 
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -967,20 +966,10 @@ router.delete(
         });
       }
 
-      const publicIds = [
-        ...new Set(
-          (Array.isArray(property.imagePublicIds)
-            ? property.imagePublicIds
-            : []
-          ).filter(
-            (publicId) =>
-              typeof publicId === "string" && publicId.trim().length > 0,
-          ),
-        ),
-      ];
+      const publicIds = normalizePublicIds(
+        Array.isArray(property.imagePublicIds) ? property.imagePublicIds : [],
+      );
 
-      // Persist the cleanup task before deleting the property.
-      // If the application stops unexpectedly, the job survives.
       if (publicIds.length > 0) {
         cleanupJob = await CloudinaryCleanup.create({
           propertyId: property._id,
@@ -991,12 +980,9 @@ router.delete(
       try {
         await property.deleteOne();
       } catch (deletionError) {
-        // The property still exists, so its images must not be deleted.
         if (cleanupJob) {
           try {
-            await CloudinaryCleanup.deleteOne({
-              _id: cleanupJob._id,
-            });
+            await CloudinaryCleanup.deleteOne({ _id: cleanupJob._id });
           } catch (cleanupRecordError) {
             console.error(
               "Could not remove unused Cloudinary cleanup job:",
@@ -1008,17 +994,12 @@ router.delete(
         throw deletionError;
       }
 
-      // Remove the deleted property from customers' favorites.
       let favoritesCleanup = "completed";
 
       try {
         await User.updateMany(
           { favorites: property._id },
-          {
-            $pull: {
-              favorites: property._id,
-            },
-          },
+          { $pull: { favorites: property._id } },
         );
       } catch (cleanupError) {
         favoritesCleanup = "failed";
@@ -1042,8 +1023,10 @@ router.delete(
   },
 );
 
-// PATCH /api/properties/:id/availability
-// Availability is separate from admin moderation.
+// --------------------------------------------------
+// PROPERTY AVAILABILITY
+// --------------------------------------------------
+
 router.patch(
   "/:id/availability",
   protect,
@@ -1051,25 +1034,19 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const { availability } = req.body;
 
       if (!ALLOWED_AVAILABILITY.includes(availability)) {
-        return res.status(400).json({
-          message: "Invalid availability value.",
-        });
+        return res.status(400).json({ message: "Invalid availability value." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -1077,6 +1054,12 @@ router.patch(
       if (!isOwner && req.user.role !== "admin") {
         return res.status(403).json({
           message: "You cannot update another user's property.",
+        });
+      }
+
+      if (property.propertyCategory === "land" && availability === "rented") {
+        return res.status(400).json({
+          message: "Land properties cannot have rented availability.",
         });
       }
 
@@ -1097,7 +1080,6 @@ router.patch(
 // ADMIN ROUTES
 // --------------------------------------------------
 
-// GET /api/properties/admin/all
 router.get(
   "/admin/all",
   protect,
@@ -1115,8 +1097,6 @@ router.get(
   },
 );
 
-// PATCH /api/properties/:id/status
-// Admin moderation with a required reason for rejection.
 router.patch(
   "/:id/status",
   protect,
@@ -1124,17 +1104,13 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const { status, rejectionReason } = req.body;
 
       if (!ALLOWED_STATUSES.includes(status)) {
-        return res.status(400).json({
-          message: "Invalid moderation status.",
-        });
+        return res.status(400).json({ message: "Invalid moderation status." });
       }
 
       if (status === "rejected") {
@@ -1153,9 +1129,7 @@ router.patch(
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       property.status = status;

@@ -13,12 +13,18 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const { cloudinary } = require("../config/cloudinary");
+const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
 let mongoServer;
 let agent;
 let admin;
 let customer;
 let uploadCount = 0;
+let failUploadNumber = null;
+let failCleanupQueue = false;
+let failCloudinaryDelete = false;
+
+const originalCleanupCreate = CloudinaryCleanup.create;
 
 const createToken = (user) =>
   jwt.sign({ id: user._id.toString() }, process.env.JWT_SECRET, {
@@ -55,7 +61,7 @@ const validFields = (overrides = {}) => ({
   ...overrides,
 });
 
-const createRequest = (token, fields = {}, image = true) => {
+const createRequest = (token, fields = {}, image = true, imageCount = 1) => {
   let req = request(app).post("/api/properties");
 
   if (token) {
@@ -67,14 +73,12 @@ const createRequest = (token, fields = {}, image = true) => {
   }
 
   if (image) {
-    req = req.attach(
-      "images",
-      Buffer.from([0xff, 0xd8, 0xff, 0x00]),
-      {
-        filename: "property.jpg",
+    for (let index = 0; index < imageCount; index += 1) {
+      req = req.attach("images", Buffer.from([0xff, 0xd8, 0xff, 0x00]), {
+        filename: `property-${index + 1}.jpg`,
         contentType: "image/jpeg",
-      },
-    );
+      });
+    }
   }
 
   return req;
@@ -89,12 +93,34 @@ cloudinary.uploader.upload_stream = (options, callback) => {
     },
     final(done) {
       done();
+
+      if (currentUpload === failUploadNumber) {
+        callback(new Error("Simulated Cloudinary upload failure."));
+        return;
+      }
+
       callback(null, {
         secure_url: `https://example.com/property-${currentUpload}.jpg`,
         public_id: `hantiraad_properties/property-${currentUpload}`,
       });
     },
   });
+};
+
+cloudinary.uploader.destroy = async () => {
+  if (failCloudinaryDelete) {
+    throw new Error("Simulated Cloudinary deletion failure.");
+  }
+
+  return { result: "ok" };
+};
+
+CloudinaryCleanup.create = async function (...args) {
+  if (failCleanupQueue) {
+    throw new Error("Simulated cleanup queue database failure.");
+  }
+
+  return originalCleanupCreate.apply(this, args);
 };
 
 cloudinary.uploader.destroy = async () => ({ result: "ok" });
@@ -107,9 +133,16 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  await Promise.all([User.deleteMany({}), Property.deleteMany({})]);
+  await Promise.all([
+    User.deleteMany({}),
+    Property.deleteMany({}),
+    CloudinaryCleanup.deleteMany({}),
+  ]);
 
   uploadCount = 0;
+  failUploadNumber = null;
+  failCleanupQueue = false;
+  failCloudinaryDelete = false;
 
   agent = await createUser({
     name: "Test Agent",
@@ -266,4 +299,42 @@ test("creates an administrator property as approved", async () => {
   assert.equal(property.status, "approved");
   assert.equal(property.availability, "available");
   assert.equal(property.agent.toString(), admin._id.toString());
+});
+
+test("reports a cleanup warning when partial upload, cleanup queue, and Cloudinary deletion all fail", async () => {
+  const originalDestroy = cloudinary.uploader.destroy;
+  const originalCreate = CloudinaryCleanup.create;
+
+  try {
+    failUploadNumber = 2;
+
+    CloudinaryCleanup.create = async () => {
+      throw new Error("Simulated cleanup queue database failure.");
+    };
+
+    cloudinary.uploader.destroy = async () => {
+      throw new Error("Simulated Cloudinary deletion failure.");
+    };
+
+    const response = await createRequest(createToken(agent), {}, true, 2);
+
+    assert.equal(response.status, 502);
+
+    assert.match(response.body.message, /images could not be uploaded/i);
+
+    assert.equal(typeof response.body.cleanupWarning, "string");
+
+    assert.match(response.body.cleanupWarning, /could not be cleaned up/i);
+
+    assert.equal(
+      JSON.stringify(response.body).includes("hantiraad_properties/"),
+      false,
+    );
+
+    assert.equal(await Property.countDocuments(), 0);
+    assert.equal(await CloudinaryCleanup.countDocuments(), 0);
+  } finally {
+    CloudinaryCleanup.create = originalCreate;
+    cloudinary.uploader.destroy = originalDestroy;
+  }
 });

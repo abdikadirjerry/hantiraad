@@ -220,7 +220,7 @@ test("prevents another agent from editing the property", async () => {
   assert.equal(unchanged.status, "approved");
 });
 
-test("allows the owner to retain one image and remove another", async () => {
+test("allows the owner to retain one image and queues the removed image", async () => {
   const response = await editRequest(
     property._id.toString(),
     createToken(agent),
@@ -231,19 +231,36 @@ test("allows the owner to retain one image and remove another", async () => {
 
   assert.equal(response.status, 200);
   assert.equal(response.body.property.title, "Updated Modern Family House");
+
   assert.deepEqual(response.body.property.images, [
     "https://example.com/first.jpg",
   ]);
+
   assert.deepEqual(response.body.property.imagePublicIds, [
     "hantiraad_properties/first",
   ]);
+
   assert.equal(response.body.property.status, "pending");
   assert.equal(response.body.property.availability, "available");
-  assert.deepEqual(deletedPublicIds, ["hantiraad_properties/second"]);
-  assert.equal(response.body.cloudinaryCleanup, "completed");
+
+  assert.equal(response.body.cloudinaryCleanup, "queued");
+  assert.ok(response.body.cleanupJobId);
+
+  // The route must queue cleanup instead of deleting immediately.
+  assert.deepEqual(deletedPublicIds, []);
+
+  const cleanupJob = await CloudinaryCleanup.findById(
+    response.body.cleanupJobId,
+  );
+
+  assert.ok(cleanupJob);
+  assert.equal(cleanupJob.propertyId.toString(), property._id.toString());
+  assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
+
+  assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
 });
 
-test("uploads a new image and retains the selected existing image", async () => {
+test("uploads a new image, retains the selected image, and queues the removed image", async () => {
   const response = await editRequest(
     property._id.toString(),
     createToken(agent),
@@ -275,7 +292,19 @@ test("uploads a new image and retains the selected existing image", async () => 
   );
 
   assert.equal(uploadCount, 1);
-  assert.deepEqual(deletedPublicIds, ["hantiraad_properties/second"]);
+  assert.equal(response.body.cloudinaryCleanup, "queued");
+  assert.ok(response.body.cleanupJobId);
+
+  assert.deepEqual(deletedPublicIds, []);
+
+  const cleanupJob = await CloudinaryCleanup.findById(
+    response.body.cleanupJobId,
+  );
+
+  assert.ok(cleanupJob);
+  assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
+
+  assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
 });
 
 test("preserves legacy images without Cloudinary public IDs", async () => {
@@ -412,7 +441,7 @@ test("rejects malformed retained image JSON", async () => {
   assert.match(response.body.message, /valid JSON array/i);
 });
 
-test("cleans up successfully uploaded files if another upload fails", async () => {
+test("queues successfully uploaded files if another upload fails", async () => {
   // First upload succeeds; second upload fails.
   failUploadNumber = 2;
 
@@ -440,17 +469,27 @@ test("cleans up successfully uploaded files if another upload fails", async () =
   assert.equal(unchanged.title, "Modern Family House");
   assert.equal(unchanged.status, "approved");
 
-  // The first successful upload must be deleted.
-  assert.deepEqual(deletedPublicIds, ["hantiraad_properties/upload-1"]);
+  // No direct Cloudinary deletion should happen.
+  assert.deepEqual(deletedPublicIds, []);
 
-  // The existing removed image must not be deleted,
-  // because the database update did not succeed.
-  assert.equal(deletedPublicIds.includes("hantiraad_properties/second"), false);
+  // The successfully uploaded image must be stored in the cleanup queue.
+  const cleanupJob = await CloudinaryCleanup.findOne({
+    publicIds: "hantiraad_properties/upload-1",
+  });
+
+  assert.ok(cleanupJob);
+  assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
+
+  assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/upload-1"]);
+
+  // The original property images must remain untouched.
+  assert.deepEqual(unchanged.imagePublicIds, [
+    "hantiraad_properties/first",
+    "hantiraad_properties/second",
+  ]);
 });
 
-test("keeps the database update when Cloudinary image cleanup fails", async () => {
-  deleteShouldFail = true;
-
+test("keeps the database update and queues removed images for cleanup", async () => {
   const response = await editRequest(
     property._id.toString(),
     createToken(agent),
@@ -459,23 +498,33 @@ test("keeps the database update when Cloudinary image cleanup fails", async () =
     },
   );
 
-  // The property update succeeds even though image cleanup fails.
+  // The database update succeeds.
   assert.equal(response.status, 200);
-  assert.equal(response.body.cloudinaryCleanup, "partial");
+  assert.equal(response.body.cloudinaryCleanup, "queued");
+  assert.ok(response.body.cleanupJobId);
 
-  // The removed image was sent for deletion.
-  assert.deepEqual(deletedPublicIds, ["hantiraad_properties/second"]);
+  // No direct Cloudinary deletion should happen.
+  assert.deepEqual(deletedPublicIds, []);
 
-  // Database must retain the successful property edit.
   const updatedProperty = await Property.findById(property._id);
 
   assert.equal(updatedProperty.images.length, 1);
   assert.equal(updatedProperty.imagePublicIds.length, 1);
+
   assert.deepEqual(updatedProperty.imagePublicIds, [
     "hantiraad_properties/first",
   ]);
 
   assert.equal(updatedProperty.status, "pending");
+
+  const cleanupJob = await CloudinaryCleanup.findById(
+    response.body.cleanupJobId,
+  );
+
+  assert.ok(cleanupJob);
+  assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
+
+  assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
 });
 
 test("admin can edit a property without resetting its approval status", async () => {
@@ -717,6 +766,32 @@ test("does not delete Cloudinary images while the property still exists", async 
   assert.ok(postponedJob);
 
   assert.deepEqual(deletedPublicIds, []);
+});
+
+test("processes edit cleanup jobs while the property still exists", async () => {
+  const cleanupJob = await CloudinaryCleanup.create({
+    propertyId: property._id,
+    publicIds: ["hantiraad_properties/second"],
+    deleteOnlyIfPropertyMissing: false,
+  });
+
+  const result = await processCleanupJob(cleanupJob);
+
+  assert.equal(result.status, "completed");
+  assert.equal(result.remaining, 0);
+
+  // The property must still exist.
+  const existingProperty = await Property.findById(property._id);
+
+  assert.ok(existingProperty);
+
+  // The removed image must be deleted.
+  assert.deepEqual(deletedPublicIds, ["hantiraad_properties/second"]);
+
+  // The completed cleanup job must be removed.
+  const completedJob = await CloudinaryCleanup.findById(cleanupJob._id);
+
+  assert.equal(completedJob, null);
 });
 
 test("does not leave a cleanup job when MongoDB property deletion fails", async () => {
