@@ -34,13 +34,13 @@ router.post(
 
     if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
-        message: "Please provide a valid property ID.",
+        code: "INVALID_PROPERTY_ID", message: "Please provide a valid property ID.",
       });
     }
 
     if (typeof message !== "string") {
       return res.status(400).json({
-        message: "Please provide a valid message.",
+        code: "VALIDATION_ERROR", message: "Please provide a valid message.",
       });
     }
 
@@ -48,7 +48,7 @@ router.post(
 
     if (trimmedMessage.length < 10 || trimmedMessage.length > 1000) {
       return res.status(400).json({
-        message: "Message must contain between 10 and 1000 characters.",
+        code: "VALIDATION_ERROR", message: "Message must contain between 10 and 1000 characters.",
       });
     }
 
@@ -57,7 +57,7 @@ router.post(
 
     if (!isValidPhone(submittedPhone)) {
       return res.status(400).json({
-        message: "Please provide a valid phone number.",
+        code: "INVALID_PHONE", message: "Please provide a valid phone number.",
       });
     }
 
@@ -65,7 +65,7 @@ router.post(
 
     if (!property) {
       return res.status(404).json({
-        message: "Property not found.",
+        code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });
     }
 
@@ -74,7 +74,7 @@ router.post(
       property.availability !== "available"
     ) {
       return res.status(400).json({
-        message: "This property is not currently available for inquiries.",
+        code: "PROPERTY_UNAVAILABLE", message: "This property is not currently available for inquiries.",
       });
     }
 
@@ -137,13 +137,13 @@ router.patch(
 
     if (!isValidObjectId(id)) {
       return res.status(400).json({
-        message: "Invalid inquiry ID.",
+        code: "INVALID_INQUIRY_ID", message: "Invalid inquiry ID.",
       });
     }
 
     if (!["contacted", "closed"].includes(status)) {
       return res.status(400).json({
-        message: "Invalid inquiry status.",
+        code: "VALIDATION_ERROR", message: "Invalid inquiry status.",
       });
     }
 
@@ -151,7 +151,7 @@ router.patch(
 
     if (!inquiry) {
       return res.status(404).json({
-        message: "Inquiry not found.",
+        code: "NOT_FOUND", message: "Inquiry not found.",
       });
     }
 
@@ -160,13 +160,13 @@ router.patch(
       inquiry.agent.toString() !== req.user._id.toString()
     ) {
       return res.status(403).json({
-        message: "You cannot update an inquiry that does not belong to you.",
+        code: "FORBIDDEN", message: "You cannot update an inquiry that does not belong to you.",
       });
     }
 
     if (inquiry.status === "closed" && status !== "closed") {
       return res.status(400).json({
-        message: "A closed inquiry cannot be reopened.",
+        code: "CONFLICT", message: "A closed inquiry cannot be reopened.",
       });
     }
 

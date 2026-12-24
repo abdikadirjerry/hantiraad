@@ -1,0 +1,86 @@
+// Maps API error codes (preferred) and legacy English backend messages
+// to localized dictionary keys so users never see raw backend text in
+// the wrong language. Unknown errors fall back to a localized generic
+// message supplied by the caller."""
+
+const CODE_TO_KEY = {
+  VALIDATION_ERROR: "errors.validation",
+  INVALID_ID: "errors.invalidId",
+  INVALID_PROPERTY_ID: "errors.invalidPropertyId",
+  INVALID_INQUIRY_ID: "errors.invalidInquiryId",
+  INVALID_TRANSACTION_ID: "errors.invalidTransactionId",
+  PROPERTY_NOT_FOUND: "errors.propertyNotFound",
+  NOT_FOUND: "errors.notFound",
+  INVALID_PHONE: "errors.invalidPhone",
+  RATE_LIMITED: "errors.rateLimited",
+  AUTH_REQUIRED: "errors.authRequired",
+  TOKEN_INVALID: "errors.tokenInvalid",
+  FORBIDDEN: "errors.forbidden",
+  CONFLICT: "errors.conflict",
+  SERVER_ERROR: "errors.serverError",
+  PROPERTY_NOT_APPROVED: "errors.propertyNotApproved",
+  PROPERTY_UNAVAILABLE: "errors.propertyUnavailable",
+  INQUIRY_UNAVAILABLE: "errors.propertyUnavailable",
+  ACCOUNT_DEACTIVATED: "errors.accountDeactivated",
+  INVALID_CREDENTIALS: "errors.invalidCredentials",
+  FAVORITE_ID_MISSING: "errors.favoriteIdMissing",
+  FAVORITE_AUTH_REQUIRED: "errors.favoriteAuthRequired",
+};
+
+// Order matters: more specific patterns first.
+const MESSAGE_PATTERNS = [
+  [/too many|rate/i, "errors.rateLimited"],
+  [/invalid or expired|token/i, "errors.tokenInvalid"],
+  [/authentication required|customer authentication|log in|login required/i, "errors.authRequired"],
+  [/rejected\. contact/i, "errors.agentApprovalRejected"],
+  [/awaiting administrator approval|approval required/i, "errors.agentApprovalPending"],
+  [/deactivat/i, "errors.accountDeactivated"],
+  [/permission|another user|does not belong to you|only .*can/i, "errors.forbidden"],
+  [/invalid credentials|invalid email or password|incorrect/i, "errors.invalidCredentials"],
+  [/valid phone|phone number/i, "errors.invalidPhone"],
+  [/property not found/i, "errors.propertyNotFound"],
+  [/not currently available|no longer available|not available for inquiries/i, "errors.propertyUnavailable"],
+  [/closed inquiry cannot be reopened/i, "errors.inquiryClosed"],
+  [/only approved properties can be saved/i, "errors.propertyNotApproved"],
+  [/property id is missing/i, "errors.favoriteIdMissing"],
+  [/must contain between|must be a|enter a valid|invalid .*date|invalid .*status|invalid .*type|invalid .*category|invalid .*filter|invalid .*value|invalid .*sort|invalid .*pagination|invalid .*keyword|cannot exceed|at least/i, "errors.validation"],
+  [/not found/i, "errors.notFound"],
+  [/invalid .*id/i, "errors.invalidId"],
+];
+
+function keyForError(error) {
+  const data = error?.response?.data;
+  const code = data?.code || data?.errorCode || error?.code;
+
+  if (code === "AGENT_APPROVAL_REQUIRED") {
+    const status = data?.agentApprovalStatus;
+    if (status === "rejected") return "errors.agentApprovalRejected";
+    return "errors.agentApprovalPending";
+  }
+
+  if (code && CODE_TO_KEY[code]) return CODE_TO_KEY[code];
+
+  const message = String(data?.message || error?.message || "");
+  for (const [pattern, key] of MESSAGE_PATTERNS) {
+    if (pattern.test(message)) return key;
+  }
+  return null;
+}
+
+/** Return the dictionary key for an error, or null. Lets components store
+ * the key and translate at render time (so messages relocalize on switch). */
+export function getApiErrorKey(error) {
+  return keyForError(error);
+}
+
+/** Resolve a user-facing, localized message for an API/thrown error. */
+export function getApiErrorMessage(error, t, fallbackMessage) {
+  const fallback =
+    fallbackMessage || (typeof t === "function" ? t("errors.generic") : "Something went wrong.");
+  if (!error) return fallback;
+  const key = keyForError(error);
+  if (!key || typeof t !== "function") return fallback;
+  const localized = t(key);
+  // t() returns the raw key when a translation is missing; never show that.
+  return localized === key ? fallback : localized;
+}

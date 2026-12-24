@@ -38,7 +38,7 @@ router.get("/", async (req, res, next) => {
 
     if (!user) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 
@@ -63,7 +63,7 @@ router.post("/:propertyId", async (req, res, next) => {
 
     if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
-        message: "Invalid property ID.",
+        code: "INVALID_PROPERTY_ID", message: "Invalid property ID.",
       });
     }
 
@@ -73,19 +73,19 @@ router.post("/:propertyId", async (req, res, next) => {
 
     if (!property) {
       return res.status(404).json({
-        message: "Property not found.",
+        code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });
     }
 
     if (property.status !== "approved") {
       return res.status(400).json({
-        message: "Only approved properties can be saved.",
+        code: "PROPERTY_NOT_APPROVED", message: "Only approved properties can be saved.",
       });
     }
 
     if (property.availability !== "available") {
       return res.status(400).json({
-        message: "This property is no longer available.",
+        code: "PROPERTY_UNAVAILABLE", message: "This property is no longer available.",
       });
     }
 
@@ -108,7 +108,7 @@ router.post("/:propertyId", async (req, res, next) => {
 
     if (!updatedUser) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 
@@ -133,7 +133,7 @@ router.delete("/:propertyId", async (req, res, next) => {
 
     if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
-        message: "Invalid property ID.",
+        code: "INVALID_PROPERTY_ID", message: "Invalid property ID.",
       });
     }
 
@@ -151,7 +151,7 @@ router.delete("/:propertyId", async (req, res, next) => {
 
     if (!updatedUser) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 

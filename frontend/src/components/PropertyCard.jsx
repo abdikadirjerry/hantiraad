@@ -5,6 +5,7 @@ import { MapPin, BedDouble, Bath, Maximize, Heart } from "lucide-react";
 import { useAuth } from "../context/useAuth";
 import { useFavorites } from "../context/useFavorites";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorMessage } from "../utils/localizedError";
 
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
@@ -32,7 +33,7 @@ export default function PropertyCard({ property }) {
       : property.availability === "rented"
         ? t("propertyCard.rented")
         : property.status === "rejected"
-          ? t("agentApproval.rejectedBadge")
+          ? t("propertyCard.rejected")
           : !isApproved
             ? t("propertyCard.pending")
             : "";
@@ -61,7 +62,7 @@ export default function PropertyCard({ property }) {
       await toggleFavorite(property);
     } catch (error) {
       setErrorMessage(
-        error.response?.data?.message || t("propertyCard.favoriteError"),
+        getApiErrorMessage(error, t, t("propertyCard.favoriteError")),
       );
     } finally {
       setSaving(false);
@@ -73,7 +74,7 @@ export default function PropertyCard({ property }) {
       <div className="relative h-52 overflow-hidden bg-brand-silver">
         <img
           src={property.images?.[0] || DEFAULT_IMAGE}
-          alt={property.title || "Property"}
+          alt={property.title || t("propertyCard.propertyAlt")}
           onError={handleImageError}
           loading="lazy"
           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Mail,
   Lock,
@@ -14,6 +14,7 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorMessage } from "../utils/localizedError";
 
 export default function Login() {
   const [formData, setFormData] = useState({
@@ -29,6 +30,21 @@ export default function Login() {
   const { login } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const [successMessage, setSuccessMessage] = useState(
+    () => location.state?.messageKey || "",
+  );
+  const successClearedRef = useRef(false);
+
+  // Consume the one-time post-password-change message so a refresh or
+  // revisit does not display it again indefinitely.
+  useEffect(() => {
+    if (successMessage && !successClearedRef.current) {
+      successClearedRef.current = true;
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [successMessage, location.pathname, navigate]);
 
   const validate = () => {
     const errors = {};
@@ -57,6 +73,7 @@ export default function Login() {
     if (loading) return;
 
     setServerError("");
+    setSuccessMessage("");
 
     if (!validate()) return;
 
@@ -85,7 +102,7 @@ export default function Login() {
       }
     } catch (error) {
       setServerError(
-        error.response?.data?.message || t("login.invalidCredentials"),
+        getApiErrorMessage(error, t, t("login.invalidCredentials")),
       );
     } finally {
       setLoading(false);
@@ -109,6 +126,7 @@ export default function Login() {
 
     if (serverError) {
       setServerError("");
+    setSuccessMessage("");
     }
   };
 
@@ -149,10 +167,20 @@ export default function Login() {
                   {t("login.title")}
                 </p>
                 <p className="text-xs text-slate-500">
-                  HantiRaad secure account access
+                  {t("login.secureAccess")}
                 </p>
               </div>
             </div>
+
+            {successMessage && (
+              <div
+                role="status"
+                className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-700"
+              >
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="leading-5">{t(successMessage)}</span>
+              </div>
+            )}
 
             {/* Server error */}
             {serverError && (
@@ -256,7 +284,7 @@ export default function Login() {
                     type="button"
                     onClick={() => setShowPassword((current) => !current)}
                     aria-label={
-                      showPassword ? "Hide password" : "Show password"
+                      showPassword ? t("login.hidePassword") : t("login.showPassword")
                     }
                     aria-pressed={showPassword}
                     className="absolute right-4 top-1/2 -translate-y-1/2 rounded-md text-slate-400 transition hover:text-brand-navy focus-visible:outline-2 focus-visible:outline-brand-gold"
@@ -317,7 +345,7 @@ export default function Login() {
 
         <p className="mt-6 text-center text-xs text-slate-400">
           <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />
-          Secure access to your HantiRaad account.
+          {t("login.secureFooter")}
         </p>
       </div>
     </main>

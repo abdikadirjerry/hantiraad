@@ -31,6 +31,8 @@ import {
   YAxis,
 } from "recharts";
 import API from "../api/axios";
+import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
 
 const TRANSACTION_TYPES = [
   "platform_commission",
@@ -71,20 +73,37 @@ const money = (value) =>
     maximumFractionDigits: 2,
   }).format(Number(value) || 0);
 
-const dateLabel = (value) => {
+const dateLabel = (value, language) => {
   if (!value) return "—";
 
   const date = new Date(value);
 
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleDateString(language === "en" ? "en-US" : "so-SO");
 };
 
-const getErrorMessage = (error, fallback) =>
-  error.response?.data?.message || fallback;
 
 export default function FinancialDashboard({ language = "so" }) {
   const isEnglish = language === "en";
   const tr = useCallback((so, en) => (isEnglish ? en : so), [isEnglish]);
+  const { t } = useLanguage();
+
+  const toMessageState = useCallback(
+    (error, so, en) => ({ key: getApiErrorKey(error), so, en }),
+    [],
+  );
+
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (typeof message === "string") return message;
+    if (message.key) return t(message.key);
+    return isEnglish ? message.en : message.so;
+  };
+
+  const showNotice = (type, so, en) => setNotice({ type, so, en });
+  const showNoticeError = (error, so, en) =>
+    setNotice({ type: "error", key: getApiErrorKey(error), so, en });
 
   const [summary, setSummary] = useState(null);
   const [transactions, setTransactions] = useState([]);
@@ -172,18 +191,17 @@ export default function FinancialDashboard({ language = "so" }) {
         return true;
       } catch (requestError) {
         setError(
-          getErrorMessage(
+          toMessageState(
             requestError,
-            tr(
-              "Transactions lama soo gelin karin.",
-              "Transactions could not be loaded.",
-            ),
+            "Transactions lama soo gelin karin.",
+            "Transactions could not be loaded.",
           ),
         );
         return false;
       }
     },
-    [appliedDates, appliedFilters, pagination.limit, queryString, tr],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tr kept for memoization parity; message state stored as keys/pairs
+    [appliedDates, appliedFilters, pagination.limit, queryString, tr, toMessageState],
   );
 
   const loadDashboard = useCallback(
@@ -212,18 +230,17 @@ export default function FinancialDashboard({ language = "so" }) {
         return true;
       } catch (requestError) {
         setError(
-          getErrorMessage(
+          toMessageState(
             requestError,
-            tr(
-              "Xogta maaliyadeed lama soo gelin karin.",
-              "Financial data could not be loaded.",
-            ),
+            "Xogta maaliyadeed lama soo gelin karin.",
+            "Financial data could not be loaded.",
           ),
         );
         return false;
       }
     },
-    [appliedDates, appliedFilters, pagination.limit, queryString, tr],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tr kept for memoization parity; message state stored as keys/pairs
+    [appliedDates, appliedFilters, pagination.limit, queryString, tr, toMessageState],
   );
 
   useEffect(() => {
@@ -246,12 +263,10 @@ export default function FinancialDashboard({ language = "so" }) {
       } catch (requestError) {
         if (active) {
           setError(
-            getErrorMessage(
+            toMessageState(
               requestError,
-              trRef.current(
-                "Xogta lama soo gelin karin.",
-                "Could not load financial data.",
-              ),
+              "Xogta lama soo gelin karin.",
+              "Could not load financial data.",
             ),
           );
         }
@@ -265,7 +280,7 @@ export default function FinancialDashboard({ language = "so" }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [toMessageState]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -314,22 +329,18 @@ export default function FinancialDashboard({ language = "so" }) {
     setFormError("");
 
     if (!form.description.trim() || form.description.trim().length < 3) {
-      setFormError(
-        tr(
-          "Fadlan geli sharaxaad ugu yaraan 3 xaraf ah.",
-          "Enter a description with at least 3 characters.",
-        ),
-      );
+      setFormError({
+        so: "Fadlan geli sharaxaad ugu yaraan 3 xaraf ah.",
+        en: "Enter a description with at least 3 characters.",
+      });
       return;
     }
 
     if (form.type === "refund" && !form.originalTransaction.trim()) {
-      setFormError(
-        tr(
-          "Refund-ku wuxuu u baahan yahay ID-ga transaction-kii asalka ahaa.",
-          "A refund requires the original transaction ID.",
-        ),
-      );
+      setFormError({
+        so: "Refund-ku wuxuu u baahan yahay ID-ga transaction-kii asalka ahaa.",
+        en: "A refund requires the original transaction ID.",
+      });
       return;
     }
 
@@ -352,23 +363,19 @@ export default function FinancialDashboard({ language = "so" }) {
 
       setForm(initialForm);
       setShowForm(false);
-      setNotice({
-        type: "success",
-        message: tr(
-          "Transaction-ka waa la diiwaangeliyey, wuxuuna sugayaa xaqiijin.",
-          "Transaction recorded and awaiting verification.",
-        ),
-      });
+      showNotice(
+        "success",
+        "Transaction-ka waa la diiwaangeliyey, wuxuuna sugayaa xaqiijin.",
+        "Transaction recorded and awaiting verification.",
+      );
 
       await loadDashboard(1);
     } catch (requestError) {
       setFormError(
-        getErrorMessage(
+        toMessageState(
           requestError,
-          tr(
-            "Transaction-ka lama diiwaangelin.",
-            "Could not record transaction.",
-          ),
+          "Transaction-ka lama diiwaangelin.",
+          "Could not record transaction.",
         ),
       );
     } finally {
@@ -376,38 +383,32 @@ export default function FinancialDashboard({ language = "so" }) {
     }
   };
 
-  const verifyTransaction = async (transaction) => {
-    const confirmed = window.confirm(
-      tr(
-        "Ma hubtaa inaad xaqiijinayso transaction-kan?",
-        "Are you sure you want to verify this transaction?",
-      ),
-    );
+  const [verifyTarget, setVerifyTarget] = useState(null);
 
-    if (!confirmed) return;
+  const verifyTransaction = (transaction) => {
+    setVerifyTarget(transaction);
+  };
+
+  const performVerifyTransaction = async (transaction) => {
 
     setProcessingId(transaction._id);
 
     try {
       await API.patch(`/financial/transactions/${transaction._id}/verify`);
 
-      setNotice({
-        type: "success",
-        message: tr(
-          "Transaction-ka waa la xaqiijiyey.",
-          "Transaction verified.",
-        ),
-      });
+      showNotice(
+        "success",
+        "Transaction-ka waa la xaqiijiyey.",
+        "Transaction verified.",
+      );
 
       await loadDashboard(pagination.page);
     } catch (requestError) {
-      setNotice({
-        type: "error",
-        message: getErrorMessage(
-          requestError,
-          tr("Xaqiijinta way fashilantay.", "Verification failed."),
-        ),
-      });
+      showNoticeError(
+        requestError,
+        "Xaqiijinta way fashilantay.",
+        "Verification failed.",
+      );
     } finally {
       setProcessingId("");
     }
@@ -417,12 +418,10 @@ export default function FinancialDashboard({ language = "so" }) {
     event.preventDefault();
 
     if (rejectReason.trim().length < 3) {
-      setRejectError(
-        tr(
-          "Sababtu waa inay ugu yaraan 3 xaraf noqotaa.",
-          "The reason must contain at least 3 characters.",
-        ),
-      );
+      setRejectError({
+        so: "Sababtu waa inay ugu yaraan 3 xaraf noqotaa.",
+        en: "The reason must contain at least 3 characters.",
+      });
       return;
     }
 
@@ -433,10 +432,11 @@ export default function FinancialDashboard({ language = "so" }) {
         reason: rejectReason.trim(),
       });
 
-      setNotice({
-        type: "success",
-        message: tr("Transaction-ka waa la diiday.", "Transaction rejected."),
-      });
+      showNotice(
+        "success",
+        "Transaction-ka waa la diiday.",
+        "Transaction rejected.",
+      );
 
       setRejectTarget(null);
       setRejectReason("");
@@ -445,12 +445,10 @@ export default function FinancialDashboard({ language = "so" }) {
       await loadDashboard(pagination.page);
     } catch (requestError) {
       setRejectError(
-        getErrorMessage(
+        toMessageState(
           requestError,
-          tr(
-            "Transaction-ka lama diidi karin.",
-            "Could not reject transaction.",
-          ),
+          "Transaction-ka lama diidi karin.",
+          "Could not reject transaction.",
         ),
       );
     } finally {
@@ -487,18 +485,17 @@ export default function FinancialDashboard({ language = "so" }) {
       anchor.remove();
       window.URL.revokeObjectURL(url);
 
-      setNotice({
-        type: "success",
-        message: tr("CSV-ga waa la soo dejiyey.", "CSV exported successfully."),
-      });
+      showNotice(
+        "success",
+        "CSV-ga waa la soo dejiyey.",
+        "CSV exported successfully.",
+      );
     } catch (requestError) {
-      setNotice({
-        type: "error",
-        message: getErrorMessage(
-          requestError,
-          tr("CSV lama soo dejin karin.", "Could not export CSV."),
-        ),
-      });
+      showNoticeError(
+        requestError,
+        "CSV lama soo dejin karin.",
+        "Could not export CSV.",
+      );
     }
   };
 
@@ -511,12 +508,10 @@ export default function FinancialDashboard({ language = "so" }) {
     };
 
     if (nextDates.from && nextDates.to && nextDates.from > nextDates.to) {
-      setError(
-        tr(
-          "Taariikhda bilowga kama dambayn karto taariikhda dhammaadka.",
-          "Start date cannot be after end date.",
-        ),
-      );
+      setError({
+        so: "Taariikhda bilowga kama dambayn karto taariikhda dhammaadka.",
+        en: "Start date cannot be after end date.",
+      });
       return;
     }
 
@@ -573,9 +568,10 @@ export default function FinancialDashboard({ language = "so" }) {
       setAppliedDates(emptyDates);
     } catch (requestError) {
       setError(
-        getErrorMessage(
+        toMessageState(
           requestError,
-          tr("Xogta lama cusboonaysiin karin.", "Could not refresh data."),
+          "Xogta lama cusboonaysiin karin.",
+          "Could not refresh data.",
         ),
       );
     } finally {
@@ -675,11 +671,11 @@ export default function FinancialDashboard({ language = "so" }) {
           ) : (
             <AlertCircle className="h-5 w-5 shrink-0" />
           )}
-          <p className="flex-1 text-sm font-medium">{notice.message}</p>
+          <p className="flex-1 text-sm font-medium">{renderMessage(notice)}</p>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            aria-label="Close"
+            aria-label={tr("Xir", "Close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -688,7 +684,7 @@ export default function FinancialDashboard({ language = "so" }) {
 
       {error && (
         <div className="flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          <span>{error}</span>
+          <span>{renderMessage(error)}</span>
           <button
             type="button"
             onClick={refresh}
@@ -1072,7 +1068,7 @@ export default function FinancialDashboard({ language = "so" }) {
               {visibleTransactions.map((transaction) => (
                 <tr key={transaction._id} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-5 py-4 text-slate-600">
-                    {dateLabel(transaction.paymentDate)}
+                    {dateLabel(transaction.paymentDate, language)}
                   </td>
                   <td className="px-5 py-4 font-semibold text-slate-700">
                     {TYPE_LABELS[transaction.type]?.[isEnglish ? 1 : 0] ||
@@ -1211,7 +1207,7 @@ export default function FinancialDashboard({ language = "so" }) {
                 type="button"
                 onClick={() => setShowForm(false)}
                 className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"
-                aria-label="Close"
+                aria-label={tr("Xir", "Close")}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1223,7 +1219,7 @@ export default function FinancialDashboard({ language = "so" }) {
                   role="alert"
                   className="rounded-lg bg-red-50 p-3 text-sm text-red-700"
                 >
-                  {formError}
+                  {renderMessage(formError)}
                 </p>
               )}
 
@@ -1282,57 +1278,57 @@ export default function FinancialDashboard({ language = "so" }) {
                     onChange={(event) =>
                       updateForm("reference", event.target.value)
                     }
-                    placeholder="Receipt / reference number"
+                    placeholder={tr("Tixraac / lambarka rasiidhka", "Receipt / reference number")}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-normal"
                   />
                 </label>
 
                 <label className="text-sm font-semibold text-slate-700">
-                  {tr("Payer ID (optional)", "Payer ID (optional)")}
+                  {tr("Aqoonsiga bixiyaha (fadlan)", "Payer ID (optional)")}
                   <input
                     value={form.payer}
                     onChange={(event) =>
                       updateForm("payer", event.target.value)
                     }
-                    placeholder="MongoDB user ID"
+                    placeholder={tr("Aqoonsiga isticmaale", "User ID")}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-normal"
                   />
                 </label>
 
                 <label className="text-sm font-semibold text-slate-700">
-                  {tr("Payee ID (optional)", "Payee ID (optional)")}
+                  {tr("Aqoonsiga qaataha (fadlan)", "Payee ID (optional)")}
                   <input
                     value={form.payee}
                     onChange={(event) =>
                       updateForm("payee", event.target.value)
                     }
-                    placeholder="MongoDB user ID"
+                    placeholder={tr("Aqoonsiga isticmaale", "User ID")}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-normal"
                   />
                 </label>
 
                 <label className="text-sm font-semibold text-slate-700">
-                  {tr("Property ID (optional)", "Property ID (optional)")}
+                  {tr("Aqoonsiga hantida (fadlan)", "Property ID (optional)")}
                   <input
                     value={form.property}
                     onChange={(event) =>
                       updateForm("property", event.target.value)
                     }
-                    placeholder="MongoDB property ID"
+                    placeholder={tr("Aqoonsiga hantida", "Property ID")}
                     className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-normal"
                   />
                 </label>
 
                 {form.type === "refund" && (
                   <label className="text-sm font-semibold text-slate-700">
-                    {tr("Original transaction ID", "Original transaction ID")}
+                    {tr("Aqoonsiga transaction-ka asalka ah", "Original transaction ID")}
                     <input
                       required
                       value={form.originalTransaction}
                       onChange={(event) =>
                         updateForm("originalTransaction", event.target.value)
                       }
-                      placeholder="Verified revenue transaction ID"
+                      placeholder={tr("Aqoonsiga transaction-ka la xaqiijiyey", "Verified revenue transaction ID")}
                       className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 font-normal"
                     />
                   </label>
@@ -1380,6 +1376,53 @@ export default function FinancialDashboard({ language = "so" }) {
         </div>
       )}
 
+      {verifyTarget && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setVerifyTarget(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="verify-transaction-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h3 id="verify-transaction-title" className="text-lg font-bold text-slate-900">
+              {tr("Xaqiiji transaction-kan", "Verify this transaction")}
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {tr(
+                "Ma hubtaa inaad xaqiijinayso transaction-kan?",
+                "Are you sure you want to verify this transaction?",
+              )}
+            </p>
+            <p className="mt-2 text-sm text-slate-500">{verifyTarget.description}</p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setVerifyTarget(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600"
+              >
+                {tr("Ka noqo", "Cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = verifyTarget;
+                  setVerifyTarget(null);
+                  await performVerifyTransaction(target);
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+              >
+                {tr("Xaqiiji", "Confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {rejectTarget && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
           <form
@@ -1399,7 +1442,7 @@ export default function FinancialDashboard({ language = "so" }) {
                 type="button"
                 onClick={() => setRejectTarget(null)}
                 className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"
-                aria-label="Close"
+                aria-label={tr("Xir", "Close")}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1410,7 +1453,7 @@ export default function FinancialDashboard({ language = "so" }) {
                 role="alert"
                 className="rounded-lg bg-red-50 p-3 text-sm text-red-700"
               >
-                {rejectError}
+                {renderMessage(rejectError)}
               </p>
             )}
 

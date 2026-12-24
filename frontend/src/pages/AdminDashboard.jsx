@@ -11,6 +11,7 @@ import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
 
 import {
   LayoutDashboard,
@@ -45,7 +46,7 @@ const createInitialProcessingState = () => ({
 
 export default function AdminDashboard() {
   const { user: currentUser } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
 
   const isEnglish = language === "en";
   const tr = (somali, english) => (isEnglish ? english : somali);
@@ -85,13 +86,33 @@ export default function AdminDashboard() {
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectionError, setRejectionError] = useState("");
 
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
   const rejectionInputRef = useRef(null);
   const rejectionTriggerRef = useRef(null);
   const mountedRef = useRef(false);
 
-  const showMessage = useCallback((type, message) => {
-    setActionMessage({ type, message });
+  const showMessage = useCallback((type, so, en) => {
+    setActionMessage({ type, so, en });
   }, []);
+
+  const toMessageState = useCallback(
+    (error, so, en) => ({ key: getApiErrorKey(error), so, en }),
+    [],
+  );
+
+  const showErrorMessage = useCallback(
+    (type, error, so, en) => {
+      setActionMessage({ type, key: getApiErrorKey(error), so, en });
+    },
+    [],
+  );
+
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (message.key) return t(message.key);
+    return isEnglish ? message.en : message.so;
+  };
 
   const setProcessingItem = useCallback((type, id, isProcessing) => {
     const locks = processingLocksRef.current[type];
@@ -140,8 +161,11 @@ export default function AdminDashboard() {
         if (!isActive) return;
 
         setPageError(
-          error.response?.data?.message ||
+          toMessageState(
+            error,
             "Dashboard-ka lama soo gelin karin. Fadlan isku day mar kale.",
+            "The dashboard could not be loaded. Please try again.",
+          ),
         );
       } finally {
         if (isActive) {
@@ -155,7 +179,7 @@ export default function AdminDashboard() {
     return () => {
       isActive = false;
     };
-  }, [loadAdminData]);
+  }, [loadAdminData, toMessageState]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -174,15 +198,17 @@ export default function AdminDashboard() {
       await loadAdminData();
       return true;
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Xogta lama cusboonaysiin karin.",
+        error,
+        "Xogta lama cusboonaysiin karin.",
+        "Data could not be refreshed.",
       );
       return false;
     } finally {
       setRefreshing(false);
     }
-  }, [loadAdminData, showMessage]);
+  }, [loadAdminData, showErrorMessage]);
 
   // Property moderation.
   const updateStatus = async (id, status, triggerElement) => {
@@ -202,13 +228,19 @@ export default function AdminDashboard() {
     try {
       await API.patch(`/properties/${id}/status`, { status });
 
-      showMessage("success", "Hantida si guul leh ayaa loo ansixiyay.");
+      showMessage(
+        "success",
+        "Hantida si guul leh ayaa loo ansixiyay.",
+        "Property approved successfully.",
+      );
 
       await refreshAdminData();
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Xaaladda hantida lama beddeli karin.",
+        error,
+        "Xaaladda hantida lama beddeli karin.",
+        "Property status could not be updated.",
       );
     } finally {
       setProcessingItem("properties", id, false);
@@ -251,9 +283,10 @@ export default function AdminDashboard() {
     const trimmedReason = rejectionReason.trim();
 
     if (trimmedReason.length < 5 || trimmedReason.length > 1000) {
-      setRejectionError(
-        "Sababta diidmada waa inay u dhexeysaa 5 ilaa 1000 xaraf.",
-      );
+      setRejectionError({
+        so: "Sababta diidmada waa inay u dhexeysaa 5 ilaa 1000 xaraf.",
+        en: "The rejection reason must contain between 5 and 1000 characters.",
+      });
       return;
     }
 
@@ -279,27 +312,24 @@ export default function AdminDashboard() {
       showMessage(
         "success",
         "Hantida waa la diiday, sababtana waa la kaydiyay.",
+        "Property rejected and the reason was saved.",
       );
 
       await refreshAdminData();
     } catch (error) {
       setRejectionError(
-        error.response?.data?.message ||
+        toMessageState(
+          error,
           "Hantida lama diidi karin. Fadlan mar kale isku day.",
+          "The property could not be rejected. Please try again.",
+        ),
       );
     } finally {
       setProcessingItem("properties", propertyId, false);
     }
   };
 
-  const deleteProperty = async (id) => {
-    if (isProcessingItem("properties", id)) return;
-
-    const confirmed = window.confirm(
-      "Ma hubtaa inaad si joogto ah u tirtirto hantidan?",
-    );
-
-    if (!confirmed) return;
+  const performDeleteProperty = async (id) => {
 
     setProcessingItem("properties", id, true);
     setActionMessage(null);
@@ -307,17 +337,37 @@ export default function AdminDashboard() {
     try {
       await API.delete(`/properties/${id}`);
 
-      showMessage("success", "Hantida si guul leh ayaa loo tirtiray.");
+      showMessage(
+        "success",
+        "Hantida si guul leh ayaa loo tirtiray.",
+        "Property deleted successfully.",
+      );
 
       await refreshAdminData();
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Hantida lama tirtiri karin.",
+        error,
+        "Hantida lama tirtiri karin.",
+        "The property could not be deleted.",
       );
     } finally {
       setProcessingItem("properties", id, false);
     }
+  };
+
+  const deleteProperty = (id) => {
+    if (isProcessingItem("properties", id)) return;
+
+    setConfirmDialog({
+      soTitle: "Tirtir hantida",
+      enTitle: "Delete property",
+      soMessage:
+        "Ma hubtaa inaad si joogto ah u tirtirto hantidan? Ficilkan dib looma celin karo.",
+      enMessage:
+        "Are you sure you want to permanently delete this property? This cannot be undone.",
+      onConfirm: () => performDeleteProperty(id),
+    });
   };
 
   // User account management.
@@ -331,18 +381,28 @@ export default function AdminDashboard() {
     if (!nextStatus && userId === currentUser?._id) {
       showMessage(
         "error",
-        "Ma deactivate-gareyn kartid account-ka aad hadda isticmaalayso.",
+        "Ma joojin kartid akoonkaaga aad hadda isticmaalayso.",
+        "You cannot deactivate the account you are currently using.",
       );
       return;
     }
 
-    const confirmed = window.confirm(
-      nextStatus
-        ? `Ma hubtaa inaad activate-gareyso account-ka ${targetUser.name}?`
-        : `Ma hubtaa inaad deactivate-gareyso account-ka ${targetUser.name}?`,
-    );
+    setConfirmDialog({
+      soTitle: nextStatus ? "Dhaqaaji akoonka" : "Jooji akoonka",
+      enTitle: nextStatus ? "Activate account" : "Deactivate account",
+      soMessage: nextStatus
+        ? `Ma hubtaa inaad dhaqaajiso akoonka ${targetUser.name}?`
+        : `Ma hubtaa inaad joojiso akoonka ${targetUser.name}?`,
+      enMessage: nextStatus
+        ? `Are you sure you want to activate ${targetUser.name}'s account?`
+        : `Are you sure you want to deactivate ${targetUser.name}'s account?`,
+      onConfirm: () => performToggleUserStatus(targetUser, nextStatus),
+    });
+    return;
+  };
 
-    if (!confirmed) return;
+  const performToggleUserStatus = async (targetUser, nextStatus) => {
+    const userId = targetUser._id;
 
     setProcessingItem("users", userId, true);
     setActionMessage(null);
@@ -362,14 +422,19 @@ export default function AdminDashboard() {
 
       showMessage(
         "success",
-        response.data.message ||
-          "Account status-ka si guul leh ayaa loo beddelay.",
+        nextStatus
+          ? "Akoonka si guul leh ayaa loo dhaqaajiyay."
+          : "Akoonka si guul leh ayaa loo joojiyay.",
+        nextStatus
+          ? "Account activated successfully."
+          : "Account deactivated successfully.",
       );
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message ||
-          "Account status-ka lama beddeli karin.",
+        error,
+        "Xaaladda akoonka lama beddeli karin.",
+        "Account status could not be updated.",
       );
     } finally {
       setProcessingItem("users", userId, false);
@@ -398,11 +463,23 @@ export default function AdminDashboard() {
       );
 
       setInquirySuccess(
-        data.message || "Xaaladda codsiga si guul leh ayaa loo beddelay.",
+        status === "closed"
+          ? {
+              so: "Codsiga si guul leh ayaa loo xiray.",
+              en: "Inquiry closed successfully.",
+            }
+          : {
+              so: "Codsiga waxaa loo calaamadeeyay in lala xiriiray.",
+              en: "Inquiry marked as contacted.",
+            },
       );
     } catch (error) {
       setInquiryError(
-        error.response?.data?.message || "Xaaladda codsiga lama beddeli karin.",
+        toMessageState(
+          error,
+          "Xaaladda codsiga lama beddeli karin.",
+          "Inquiry status could not be updated.",
+        ),
       );
     } finally {
       setProcessingItem("inquiries", id, false);
@@ -425,19 +502,19 @@ export default function AdminDashboard() {
 
     const categoryData = [
       {
-        name: "Guryo (House)",
+        name: isEnglish ? "House" : "Guryo",
         count: properties.filter(
           (property) => property.propertyCategory === "house",
         ).length,
       },
       {
-        name: "Dhulal (Land)",
+        name: isEnglish ? "Land" : "Dhulal",
         count: properties.filter(
           (property) => property.propertyCategory === "land",
         ).length,
       },
       {
-        name: "Apartments",
+        name: isEnglish ? "Apartments" : "Apartment-yada",
         count: properties.filter(
           (property) => property.propertyCategory === "apartment",
         ).length,
@@ -446,12 +523,12 @@ export default function AdminDashboard() {
 
     const typeData = [
       {
-        name: "Kiro (Rent)",
+        name: isEnglish ? "Rent" : "Kiro",
         value: properties.filter((property) => property.listingType === "rent")
           .length,
       },
       {
-        name: "Iib (Sale)",
+        name: isEnglish ? "Sale" : "Iib",
         value: properties.filter((property) => property.listingType === "sale")
           .length,
       },
@@ -480,7 +557,7 @@ export default function AdminDashboard() {
       contactedInquiries,
       closedInquiries,
     };
-  }, [properties, users, inquiries]);
+  }, [properties, users, inquiries, isEnglish]);
 
   const pendingAgents = useMemo(
     () =>
@@ -491,33 +568,32 @@ export default function AdminDashboard() {
     [users],
   );
 
-  const updateAgentApproval = async (agent, status) => {
+  const updateAgentApproval = (agent, status) => {
+    if (isProcessingItem("agents", agent._id)) return;
+
+    setConfirmDialog({
+      soTitle: status === "approved" ? "Ansixi codsiga" : "Diid codsiga",
+      enTitle: status === "approved" ? "Approve application" : "Reject application",
+      soMessage:
+        status === "approved"
+          ? `Ma hubtaa inaad ansixiso codsiga ${agent.name}?`
+          : `Ma hubtaa inaad diiddo codsiga ${agent.name}?`,
+      enMessage:
+        status === "approved"
+          ? `Are you sure you want to approve ${agent.name}'s application?`
+          : `Are you sure you want to reject ${agent.name}'s application?`,
+      onConfirm: () => performAgentApproval(agent, status),
+    });
+  };
+
+  const performAgentApproval = async (agent, status) => {
     const agentId = agent._id;
-
-    if (isProcessingItem("agents", agentId)) return;
-
-    const confirmed = window.confirm(
-      status === "approved"
-        ? tr(
-            `Ma hubtaa inaad ansixinayso codsiga ${agent.name}?`,
-            `Are you sure you want to approve ${agent.name}'s application?`,
-          )
-        : tr(
-            `Ma hubtaa inaad diidayso codsiga ${agent.name}?`,
-            `Are you sure you want to reject ${agent.name}'s application?`,
-          ),
-    );
-
-    if (!confirmed) return;
 
     setProcessingItem("agents", agentId, true);
     setActionMessage(null);
 
     try {
-      const { data } = await API.patch(
-        `/auth/users/${agentId}/agent-approval`,
-        { status },
-      );
+      await API.patch(`/auth/users/${agentId}/agent-approval`, { status });
 
       setUsers((previousUsers) =>
         previousUsers.map((item) =>
@@ -529,25 +605,19 @@ export default function AdminDashboard() {
 
       showMessage(
         "success",
-        data.message ||
-          (status === "approved"
-            ? tr(
-                "Codsiga dilaalka waa la ansixiyey.",
-                "Agent application approved.",
-              )
-            : tr(
-                "Codsiga dilaalka waa la diiday.",
-                "Agent application rejected.",
-              )),
+        status === "approved"
+          ? "Codsiga dilaalka waa la ansixiyey."
+          : "Codsiga dilaalka waa la diiday.",
+        status === "approved"
+          ? "Agent application approved."
+          : "Agent application rejected.",
       );
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message ||
-          tr(
-            "Codsiga lama cusboonaysiin karin.",
-            "The application could not be updated.",
-          ),
+        error,
+        "Codsiga lama cusboonaysiin karin.",
+        "The application could not be updated.",
       );
     } finally {
       setProcessingItem("agents", agentId, false);
@@ -658,12 +728,12 @@ export default function AdminDashboard() {
 
     return Number.isNaN(parsedDate.getTime())
       ? "—"
-      : parsedDate.toLocaleDateString();
+      : parsedDate.toLocaleDateString(isEnglish ? "en-US" : "so-SO");
   };
 
   return (
     <DashboardLayout
-      title="Qaybta Maamulka Guud (Admin)"
+      title={tr("Qaybta Maamulka Guud", "Admin Dashboard")}
       menuItems={menuItems}
       activeTab={activeTab}
       setActiveTab={setActiveTab}
@@ -684,7 +754,7 @@ export default function AdminDashboard() {
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             )}
 
-            <p className="text-sm font-medium">{actionMessage.message}</p>
+            <p className="text-sm font-medium">{renderMessage(actionMessage)}</p>
 
             <button
               type="button"
@@ -702,7 +772,7 @@ export default function AdminDashboard() {
             role="alert"
             className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
           >
-            <p className="font-semibold">{pageError}</p>
+            <p className="font-semibold">{renderMessage(pageError)}</p>
 
             <button
               type="button"
@@ -902,7 +972,7 @@ export default function AdminDashboard() {
                                     property.images?.[0] ||
                                     "https://placehold.co/60x60?text=No+Image"
                                   }
-                                  alt={property.title || "Property"}
+                                  alt={property.title || tr("Hanti", "Property")}
                                   loading="lazy"
                                   onError={(event) => {
                                     event.currentTarget.onerror = null;
@@ -1118,7 +1188,7 @@ export default function AdminDashboard() {
                     role="alert"
                     className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
                   >
-                    {inquiryError}
+                    {renderMessage(inquiryError)}
                   </div>
                 )}
 
@@ -1127,7 +1197,7 @@ export default function AdminDashboard() {
                     role="status"
                     className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
                   >
-                    {inquirySuccess}
+                    {renderMessage(inquirySuccess)}
                   </div>
                 )}
 
@@ -1727,6 +1797,51 @@ export default function AdminDashboard() {
         )}
       </div>
 
+      {/* GENERIC CONFIRMATION MODAL */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmDialog(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-message"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="confirm-dialog-title" className="text-lg font-bold text-slate-900">
+              {isEnglish ? confirmDialog.enTitle : confirmDialog.soTitle}
+            </h2>
+            <p id="confirm-dialog-message" className="mt-2 text-sm leading-6 text-slate-600">
+              {isEnglish ? confirmDialog.enMessage : confirmDialog.soMessage}
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                {tr("Ka noqo", "Cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+                className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+              >
+                {tr("Xaqiiji", "Confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* PROPERTY REJECTION MODAL */}
       {rejectionModal && (
         <div
@@ -1839,7 +1954,7 @@ export default function AdminDashboard() {
                   role="alert"
                   className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"
                 >
-                  {rejectionError}
+                  {renderMessage(rejectionError)}
                 </p>
               )}
 

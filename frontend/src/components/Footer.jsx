@@ -113,7 +113,7 @@ export default function Footer() {
       </div>
 
       <div className="border-t border-white/10 py-4 text-center text-xs text-slate-400">
-        © {new Date().getFullYear()} Hantiraad Real Estate System. {t.copyright}
+        © {new Date().getFullYear()} Hantiraad. {t.copyright}
       </div>
     </footer>
   );

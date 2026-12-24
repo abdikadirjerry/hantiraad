@@ -19,6 +19,7 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
 import {
   isValidPhone,
   isWithinBcryptByteLimit,
@@ -29,7 +30,7 @@ const translate = (language, somali, english) =>
 
 export default function Profile() {
   const { updateUser, logout } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const navigate = useNavigate();
 
   const languageRef = useRef(language);
@@ -41,6 +42,15 @@ export default function Profile() {
   }, [language]);
 
   const tr = (somali, english) => translate(language, somali, english);
+
+  const pair = (so, en) => ({ so, en });
+  const toMessageState = (error, so, en) => ({ key: getApiErrorKey(error), so, en });
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (typeof message === "string") return message;
+    if (message.key) return t(message.key);
+    return language === "en" ? message.en : message.so;
+  };
 
   const [profile, setProfile] = useState({
     name: "",
@@ -90,12 +100,11 @@ export default function Profile() {
         if (!isMounted) return;
 
         setProfileError(
-          error.response?.data?.message ||
-            translate(
-              languageRef.current,
-              "Profile-ka lama soo akhrin karin.",
-              "Unable to load your profile.",
-            ),
+          toMessageState(
+            error,
+            "Profile-ka lama soo akhrin karin.",
+            "Unable to load your profile.",
+          ),
         );
       } finally {
         if (isMounted) {
@@ -136,7 +145,7 @@ export default function Profile() {
 
     if (name.length < 3 || name.length > 80) {
       setProfileError(
-        tr(
+        pair(
           "Magacu waa inuu u dhexeeyaa 3 ilaa 80 xaraf.",
           "Name must be between 3 and 80 characters.",
         ),
@@ -146,10 +155,7 @@ export default function Profile() {
 
     if (!isValidPhone(phone)) {
       setProfileError(
-        tr(
-          "Fadlan geli telefoon sax ah.",
-          "Please enter a valid phone number.",
-        ),
+        pair("Fadlan geli telefoon sax ah.", "Please enter a valid phone number."),
       );
       return;
     }
@@ -172,19 +178,18 @@ export default function Profile() {
       }));
 
       setProfileSuccess(
-        data.message ||
-          tr(
-            "Profile-ka waa la cusboonaysiiyey.",
-            "Your profile has been updated.",
-          ),
+        pair(
+          "Profile-ka waa la cusboonaysiiyey.",
+          "Your profile has been updated.",
+        ),
       );
     } catch (error) {
       setProfileError(
-        error.response?.data?.message ||
-          tr(
-            "Profile-ka lama cusboonaysiin karin.",
-            "Unable to update your profile.",
-          ),
+        toMessageState(
+          error,
+          "Profile-ka lama cusboonaysiin karin.",
+          "Unable to update your profile.",
+        ),
       );
     } finally {
       profileSubmitLock.current = false;
@@ -214,7 +219,7 @@ export default function Profile() {
 
     if (!passwordData.currentPassword) {
       setPasswordError(
-        tr("Geli password-kaaga hadda.", "Enter your current password."),
+        pair("Geli password-kaaga hadda.", "Enter your current password."),
       );
       return;
     }
@@ -224,7 +229,7 @@ export default function Profile() {
       passwordData.newPassword.length > 128
     ) {
       setPasswordError(
-        tr(
+        pair(
           "Password-ka cusub waa inuu ahaadaa 8 ilaa 128 xaraf.",
           "The new password must be between 8 and 128 characters.",
         ),
@@ -234,7 +239,7 @@ export default function Profile() {
 
     if (!isWithinBcryptByteLimit(passwordData.newPassword)) {
       setPasswordError(
-        tr(
+        pair(
           "Password-ka cusub kama badnaan karo 72 byte.",
           "The new password cannot exceed 72 bytes.",
         ),
@@ -244,14 +249,14 @@ export default function Profile() {
 
     if (passwordData.newPassword !== passwordData.confirmPassword) {
       setPasswordError(
-        tr("Password-yada cusub isma laha.", "The new passwords do not match."),
+        pair("Password-yada cusub isma laha.", "The new passwords do not match."),
       );
       return;
     }
 
     if (passwordData.currentPassword === passwordData.newPassword) {
       setPasswordError(
-        tr(
+        pair(
           "Password-ka cusub waa inuu ka duwanaadaa kii hore.",
           "The new password must be different from the current password.",
         ),
@@ -263,17 +268,16 @@ export default function Profile() {
     setPasswordSaving(true);
 
     try {
-      const { data } = await API.patch("/auth/me/password", {
+      await API.patch("/auth/me/password", {
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword,
       });
 
       setPasswordSuccess(
-        data.message ||
-          tr(
-            "Password-ka waa la beddelay. Fadlan dib u soo gal.",
-            "Password changed successfully. Please log in again.",
-          ),
+        pair(
+          "Password-ka waa la beddelay. Fadlan dib u soo gal.",
+          "Password changed successfully. Please log in again.",
+        ),
       );
 
       setPasswordData({
@@ -293,20 +297,15 @@ export default function Profile() {
 
       navigate("/login", {
         replace: true,
-        state: {
-          message: tr(
-            "Password-ka waa la beddelay. Fadlan ku soo gal password-ka cusub.",
-            "Your password has been changed. Please log in with your new password.",
-          ),
-        },
+        state: { messageKey: "login.passwordChanged" },
       });
     } catch (error) {
       setPasswordError(
-        error.response?.data?.message ||
-          tr(
-            "Password-ka lama beddeli karin.",
-            "Unable to change your password.",
-          ),
+        toMessageState(
+          error,
+          "Password-ka lama beddeli karin.",
+          "Unable to change your password.",
+        ),
       );
     } finally {
       passwordSubmitLock.current = false;
@@ -487,7 +486,7 @@ export default function Profile() {
                   className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
                 >
                   <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                  <span>{profileError}</span>
+                  <span>{renderMessage(profileError)}</span>
                 </div>
               )}
 
@@ -498,7 +497,7 @@ export default function Profile() {
                   className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-700"
                 >
                   <CheckCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                  <span>{profileSuccess}</span>
+                  <span>{renderMessage(profileSuccess)}</span>
                 </div>
               )}
 
@@ -630,7 +629,7 @@ export default function Profile() {
                   className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
                 >
                   <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                  <span>{passwordError}</span>
+                  <span>{renderMessage(passwordError)}</span>
                 </div>
               )}
 
@@ -641,7 +640,7 @@ export default function Profile() {
                   className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-700"
                 >
                   <CheckCircle className="mt-0.5 h-5 w-5 shrink-0" />
-                  <span>{passwordSuccess}</span>
+                  <span>{renderMessage(passwordSuccess)}</span>
                 </div>
               )}
 

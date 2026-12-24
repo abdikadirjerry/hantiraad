@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
 import {
   MapPin,
   Clock,
@@ -24,17 +25,14 @@ const DEFAULT_IMAGE =
 const translate = (language, somali, english) =>
   language === "en" ? english : somali;
 
-const getErrorMessage = (requestError, language) =>
-  requestError.response?.data?.message ||
-  requestError.message ||
-  translate(
-    language,
-    "Codsiyadaada lama soo heli karin. Fadlan mar kale isku day.",
-    "Your inquiries could not be loaded. Please try again.",
-  );
+const toErrorState = (requestError) => ({
+  key: getApiErrorKey(requestError),
+  so: "Codsiyadaada lama soo heli karin. Fadlan mar kale isku day.",
+  en: "Your inquiries could not be loaded. Please try again.",
+});
 
 export default function MyInquiries() {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
 
   const [inquiries, setInquiries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -97,7 +95,7 @@ export default function MyInquiries() {
       }
     } catch (requestError) {
       if (currentRequestId === requestIdRef.current) {
-        setError(getErrorMessage(requestError, languageRef.current));
+        setError(toErrorState(requestError));
       }
     } finally {
       if (currentRequestId === requestIdRef.current) {
@@ -301,7 +299,7 @@ export default function MyInquiries() {
             </h2>
 
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-red-600">
-              {error}
+              {error.key ? t(error.key) : language === "en" ? error.en : error.so}
             </p>
 
             <button

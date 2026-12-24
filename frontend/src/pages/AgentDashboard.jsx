@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
 import {
   PlusCircle,
   Building2,
@@ -120,13 +121,30 @@ const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-brand-navy outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-gold focus:ring-2 focus:ring-brand-gold/20 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 export default function AgentDashboard() {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const isEnglish = language === "en";
 
   const tr = useCallback(
     (somali, english) => (isEnglish ? english : somali),
     [isEnglish],
   );
+
+  const trRef = useRef(tr);
+  useEffect(() => {
+    trRef.current = tr;
+  }, [tr]);
+
+  const toMessageState = useCallback(
+    (error, so, en) => ({ key: getApiErrorKey(error), so, en }),
+    [],
+  );
+
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (typeof message === "string") return message;
+    if (message.key) return t(message.key);
+    return isEnglish ? message.en : message.so;
+  };
 
   const [activeTab, setActiveTab] = useState("add");
   const [myProperties, setMyProperties] = useState([]);
@@ -159,7 +177,8 @@ export default function AgentDashboard() {
 
   const [availabilityMessage, setAvailabilityMessage] = useState({
     type: "",
-    text: "",
+    so: "",
+    en: "",
   });
 
   const [notification, setNotification] = useState(null);
@@ -199,9 +218,7 @@ export default function AgentDashboard() {
     };
   }, []);
 
-  const showNotification = useCallback((type, message) => {
-    setNotification({ type, message });
-
+  const scheduleNotificationClear = useCallback(() => {
     if (notificationTimerRef.current) {
       clearTimeout(notificationTimerRef.current);
     }
@@ -210,6 +227,22 @@ export default function AgentDashboard() {
       setNotification(null);
     }, 5000);
   }, []);
+
+  const showNotification = useCallback(
+    (type, so, en) => {
+      setNotification({ type, so, en });
+      scheduleNotificationClear();
+    },
+    [scheduleNotificationClear],
+  );
+
+  const showErrorNotification = useCallback(
+    (type, error, so, en) => {
+      setNotification({ type, key: getApiErrorKey(error), so, en });
+      scheduleNotificationClear();
+    },
+    [scheduleNotificationClear],
+  );
 
   // LOAD DASHBOARD DATA
 
@@ -224,7 +257,7 @@ export default function AgentDashboard() {
 
       if (!Array.isArray(propRes.data) || !Array.isArray(inqRes.data)) {
         throw new Error(
-          tr(
+          trRef.current(
             "Xogta dashboard-ka ma laha qaab sax ah.",
             "Dashboard data has an invalid format.",
           ),
@@ -239,12 +272,11 @@ export default function AgentDashboard() {
 
       if (isMountedRef.current) {
         setPageError(
-          error.response?.data?.message ||
-            error.message ||
-            tr(
-              "Xogta dashboard-ka lama soo heli karin.",
-              "Dashboard data could not be loaded.",
-            ),
+          toMessageState(
+            error,
+            "Xogta dashboard-ka lama soo heli karin.",
+            "Dashboard data could not be loaded.",
+          ),
         );
       }
     } finally {
@@ -252,7 +284,7 @@ export default function AgentDashboard() {
         setDataLoading(false);
       }
     }
-  }, [tr]);
+  }, [toMessageState]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -602,20 +634,16 @@ export default function AgentDashboard() {
 
         showNotification(
           "success",
-          tr(
-            "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
-            "Property updated successfully. It is waiting for admin approval.",
-          ),
+          "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
+          "Property updated successfully. It is waiting for admin approval.",
         );
       } else {
         await API.post("/properties", formData);
 
         showNotification(
           "success",
-          tr(
-            "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
-            "Your property was submitted successfully! It is waiting for admin approval.",
-          ),
+          "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
+          "Your property was submitted successfully! It is waiting for admin approval.",
         );
       }
 
@@ -628,13 +656,11 @@ export default function AgentDashboard() {
     } catch (error) {
       console.error("Property submission failed:", error);
 
-      showNotification(
+      showErrorNotification(
         "error",
-        error.response?.data?.message ||
-          tr(
-            "Khalad ayaa dhacay. Fadlan mar kale isku day.",
-            "Something went wrong. Please try again.",
-          ),
+        error,
+        "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+        "Something went wrong. Please try again.",
       );
     } finally {
       submitLockRef.current = false;
@@ -660,20 +686,16 @@ export default function AgentDashboard() {
       if (isMountedRef.current) {
         showNotification(
           "success",
-          tr(
-            "Hantida si guul leh ayaa loo tirtiray.",
-            "Property deleted successfully.",
-          ),
+          "Hantida si guul leh ayaa loo tirtiray.",
+          "Property deleted successfully.",
         );
       }
     } catch (error) {
-      showNotification(
+      showErrorNotification(
         "error",
-        error.response?.data?.message ||
-          tr(
-            "Hantida lama tirtiri karin.",
-            "The property could not be deleted.",
-          ),
+        error,
+        "Hantida lama tirtiri karin.",
+        "The property could not be deleted.",
       );
     } finally {
       deleteLocksRef.current.delete(id);
@@ -703,7 +725,7 @@ export default function AgentDashboard() {
     availabilityLocksRef.current.add(id);
     setProcessingAvailabilityIds((current) => new Set(current).add(id));
 
-    setAvailabilityMessage({ type: "", text: "" });
+    setAvailabilityMessage({ type: "", so: "", en: "" });
 
     try {
       const response = await API.patch(`/properties/${id}/availability`, {
@@ -721,28 +743,30 @@ export default function AgentDashboard() {
         ),
       );
 
-      const availabilityLabel = {
-        available: tr("La heli karo", "Available"),
-        rented: tr("La kireeyay", "Rented"),
-        sold: tr("La iibiyay", "Sold"),
+      const soLabel = {
+        available: "La heli karo",
+        rented: "La kireeyay",
+        sold: "La iibiyay",
+      };
+      const enLabel = {
+        available: "Available",
+        rented: "Rented",
+        sold: "Sold",
       };
 
       setAvailabilityMessage({
         type: "success",
-        text: tr(
-          `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${availabilityLabel[availability] || availability}".`,
-          `"${property.title}" availability was successfully changed to "${availabilityLabel[availability] || availability}".`,
-        ),
+        so: `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${soLabel[availability] || availability}".`,
+        en: `"${property.title}" availability was successfully changed to "${enLabel[availability] || availability}".`,
       });
     } catch (error) {
       setAvailabilityMessage({
         type: "error",
-        text:
-          error.response?.data?.message ||
-          tr(
-            "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
-            "Property availability could not be updated. Please try again.",
-          ),
+        ...toMessageState(
+          error,
+          "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
+          "Property availability could not be updated. Please try again.",
+        ),
       });
     } finally {
       availabilityLocksRef.current.delete(id);
@@ -779,22 +803,22 @@ export default function AgentDashboard() {
 
       setInquiryActionSuccess(
         status === "contacted"
-          ? tr(
-              "Codsiga waxaa loo beddelay in lala xiriiray macmiilka.",
-              "Inquiry status changed to contacted.",
-            )
-          : tr(
-              "Codsiga si guul leh ayaa loo xiray.",
-              "Inquiry closed successfully.",
-            ),
+          ? {
+              so: "Codsiga waxaa loo beddelay in lala xiriiray macmiilka.",
+              en: "Inquiry status changed to contacted.",
+            }
+          : {
+              so: "Codsiga si guul leh ayaa loo xiray.",
+              en: "Inquiry closed successfully.",
+            },
       );
     } catch (error) {
       setInquiryActionError(
-        error.response?.data?.message ||
-          tr(
-            "Xaaladda codsiga lama beddeli karin.",
-            "Inquiry status could not be updated.",
-          ),
+        toMessageState(
+          error,
+          "Xaaladda codsiga lama beddeli karin.",
+          "Inquiry status could not be updated.",
+        ),
       );
     } finally {
       inquiryLocksRef.current.delete(id);
@@ -911,7 +935,7 @@ export default function AgentDashboard() {
             )}
 
             <p className="flex-1 text-sm font-medium leading-6">
-              {notification.message}
+              {renderMessage(notification)}
             </p>
 
             <button
@@ -939,7 +963,7 @@ export default function AgentDashboard() {
                   "Dashboard data unavailable",
                 )}
               </p>
-              <p className="mt-1 leading-6">{pageError}</p>
+              <p className="mt-1 leading-6">{renderMessage(pageError)}</p>
             </div>
             <button
               type="button"
@@ -964,7 +988,7 @@ export default function AgentDashboard() {
             <div>
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-brand-gold/30 bg-brand-gold/10 px-3 py-1.5 text-xs font-semibold text-brand-gold">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                HantiRaad Agent Portal
+                {tr("Bogga Dilaalka HantiRaad", "HantiRaad Agent Portal")}
               </div>
 
               <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
@@ -1372,7 +1396,7 @@ export default function AgentDashboard() {
                           />
                           {image.legacy ? (
                             <span className="block bg-slate-50 px-2 py-1.5 text-center text-[10px] text-slate-500">
-                              Legacy image
+                              {tr("Sawir hore", "Legacy image")}
                             </span>
                           ) : (
                             <button
@@ -1579,7 +1603,7 @@ export default function AgentDashboard() {
         {/* MY PROPERTIES */}
         {activeTab === "list" && (
           <section className="space-y-4">
-            {availabilityMessage.text && (
+            {availabilityMessage.so && (
               <div
                 role={availabilityMessage.type === "error" ? "alert" : "status"}
                 className={`flex items-start gap-2 rounded-xl border p-4 text-sm leading-6 ${
@@ -1593,7 +1617,7 @@ export default function AgentDashboard() {
                 ) : (
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 )}
-                {availabilityMessage.text}
+                {renderMessage(availabilityMessage)}
               </div>
             )}
 
@@ -1699,7 +1723,7 @@ export default function AgentDashboard() {
                                     property.images?.[0] ||
                                     DEFAULT_PROPERTY_IMAGE
                                   }
-                                  alt={property.title || "Property"}
+                                  alt={property.title || tr("Hanti", "Property")}
                                   onError={(event) => {
                                     event.currentTarget.onerror = null;
                                     event.currentTarget.src =
@@ -1826,7 +1850,7 @@ export default function AgentDashboard() {
                       <div className="flex gap-3 p-4">
                         <img
                           src={property.images?.[0] || DEFAULT_PROPERTY_IMAGE}
-                          alt={property.title || "Property"}
+                          alt={property.title || tr("Hanti", "Property")}
                           onError={(event) => {
                             event.currentTarget.onerror = null;
                             event.currentTarget.src = DEFAULT_PROPERTY_IMAGE;
@@ -1945,7 +1969,7 @@ export default function AgentDashboard() {
                 className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                {inquiryActionError}
+                {renderMessage(inquiryActionError)}
               </div>
             )}
 
@@ -1955,7 +1979,7 @@ export default function AgentDashboard() {
                 className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
               >
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                {inquiryActionSuccess}
+                {renderMessage(inquiryActionSuccess)}
               </div>
             )}
 
@@ -2038,7 +2062,7 @@ export default function AgentDashboard() {
                               </div>
                               <div>
                                 <p className="font-bold text-brand-navy">
-                                  {inquiry.user?.name || "Customer"}
+                                  {inquiry.user?.name || tr("Macmiil", "Customer")}
                                 </p>
                                 <p className="text-xs text-slate-500">
                                   {inquiry.phone ||

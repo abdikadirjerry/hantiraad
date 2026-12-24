@@ -394,7 +394,7 @@ router.get("/", async (req, res, next) => {
 
     if (listingType) {
       if (!ALLOWED_LISTING_TYPES.includes(listingType)) {
-        return res.status(400).json({ message: "Invalid listing type." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid listing type." });
       }
 
       query.listingType = listingType;
@@ -402,7 +402,7 @@ router.get("/", async (req, res, next) => {
 
     if (propertyCategory) {
       if (!ALLOWED_CATEGORIES.includes(propertyCategory)) {
-        return res.status(400).json({ message: "Invalid property category." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid property category." });
       }
 
       query.propertyCategory = propertyCategory;
@@ -414,7 +414,7 @@ router.get("/", async (req, res, next) => {
         district.trim().length === 0 ||
         district.length > 100
       ) {
-        return res.status(400).json({ message: "Invalid district filter." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid district filter." });
       }
 
       query["location.district"] = new RegExp(
@@ -425,7 +425,7 @@ router.get("/", async (req, res, next) => {
 
     if (keyword) {
       if (typeof keyword !== "string" || keyword.length > 100) {
-        return res.status(400).json({ message: "Invalid search keyword." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid search keyword." });
       }
 
       const safeKeyword = escapeRegex(keyword.trim());
@@ -457,7 +457,7 @@ router.get("/", async (req, res, next) => {
 
       if (!Number.isFinite(minimum) || minimum < 0) {
         return res.status(400).json({
-          message: "Minimum price must be a valid non-negative number.",
+          code: "VALIDATION_ERROR", message: "Minimum price must be a valid non-negative number.",
         });
       }
 
@@ -469,7 +469,7 @@ router.get("/", async (req, res, next) => {
 
       if (!Number.isFinite(maximum) || maximum < 0) {
         return res.status(400).json({
-          message: "Maximum price must be a valid non-negative number.",
+          code: "VALIDATION_ERROR", message: "Maximum price must be a valid non-negative number.",
         });
       }
 
@@ -482,7 +482,7 @@ router.get("/", async (req, res, next) => {
       priceFilter.$gte > priceFilter.$lte
     ) {
       return res.status(400).json({
-        message: "Minimum price cannot exceed maximum price.",
+        code: "VALIDATION_ERROR", message: "Minimum price cannot exceed maximum price.",
       });
     }
 
@@ -500,7 +500,7 @@ router.get("/", async (req, res, next) => {
       pageSize < 1 ||
       pageSize > 50
     ) {
-      return res.status(400).json({ message: "Invalid pagination values." });
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid pagination values." });
     }
 
     const sortOptions = {
@@ -511,7 +511,7 @@ router.get("/", async (req, res, next) => {
     };
 
     if (!sortOptions[sort]) {
-      return res.status(400).json({ message: "Invalid sorting option." });
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid sorting option." });
     }
 
     const skip = (pageNumber - 1) * pageSize;
@@ -540,7 +540,7 @@ router.get("/", async (req, res, next) => {
 router.get("/:id", async (req, res, next) => {
   try {
     if (!validateObjectId(req.params.id)) {
-      return res.status(400).json({ message: "Invalid property ID." });
+      return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
     }
 
     const property = await Property.findOne({
@@ -552,7 +552,7 @@ router.get("/:id", async (req, res, next) => {
       .populate("agent", "name phone email");
 
     if (!property) {
-      return res.status(404).json({ message: "Property not found." });
+      return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
     }
 
     return res.json(property);
@@ -598,14 +598,14 @@ router.post(
     try {
       if (files.length === 0) {
         return res.status(400).json({
-          message: "At least one property image is required.",
+          code: "VALIDATION_ERROR", message: "At least one property image is required.",
         });
       }
 
       for (const file of files) {
         if (!isValidImageSignature(file.buffer, file.mimetype)) {
           return res.status(400).json({
-            message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
+            code: "VALIDATION_ERROR", message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
           });
         }
       }
@@ -614,7 +614,7 @@ router.post(
 
       if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: validation.errors[0],
+          code: "VALIDATION_ERROR", message: validation.errors[0],
           errors: validation.errors,
         });
       }
@@ -702,20 +702,20 @@ router.post(
 const authorizePropertyModification = async (req, res, next) => {
   try {
     if (!validateObjectId(req.params.id)) {
-      return res.status(400).json({ message: "Invalid property ID." });
+      return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
     }
 
     const property = await Property.findById(req.params.id);
 
     if (!property) {
-      return res.status(404).json({ message: "Property not found." });
+      return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
     }
 
     const isOwner = property.agent.toString() === req.user._id.toString();
 
     if (!isOwner && req.user.role !== "admin") {
       return res.status(403).json({
-        message: "You cannot edit another user's property.",
+        code: "FORBIDDEN", message: "You cannot edit another user's property.",
       });
     }
 
@@ -745,7 +745,7 @@ router.put(
         keepImagePublicIds = JSON.parse(req.body.keepImagePublicIds);
       } catch {
         return res.status(400).json({
-          message: "keepImagePublicIds must contain a valid JSON array.",
+          code: "VALIDATION_ERROR", message: "keepImagePublicIds must contain a valid JSON array.",
         });
       }
 
@@ -756,13 +756,13 @@ router.put(
         )
       ) {
         return res.status(400).json({
-          message: "Invalid retained image identifiers.",
+          code: "VALIDATION_ERROR", message: "Invalid retained image identifiers.",
         });
       }
 
       if (new Set(keepImagePublicIds).size !== keepImagePublicIds.length) {
         return res.status(400).json({
-          message: "Duplicate image identifiers are not allowed.",
+          code: "VALIDATION_ERROR", message: "Duplicate image identifiers are not allowed.",
         });
       }
 
@@ -779,7 +779,7 @@ router.put(
         existingPublicIds.length !== existingImages.length
       ) {
         return res.status(409).json({
-          message:
+          code: "CONFLICT", message:
             "This property's image records need maintenance before editing. Please contact an administrator.",
         });
       }
@@ -792,7 +792,7 @@ router.put(
 
       if (unknownPublicIds.length > 0) {
         return res.status(400).json({
-          message:
+          code: "VALIDATION_ERROR", message:
             "One or more selected images do not belong to this property.",
         });
       }
@@ -821,14 +821,14 @@ router.put(
 
       if (files.length > MAX_IMAGES) {
         return res.status(400).json({
-          message: `You can upload a maximum of ${MAX_IMAGES} images.`,
+          code: "VALIDATION_ERROR", message: `You can upload a maximum of ${MAX_IMAGES} images.`,
         });
       }
 
       for (const file of files) {
         if (!isValidImageSignature(file.buffer, file.mimetype)) {
           return res.status(400).json({
-            message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
+            code: "VALIDATION_ERROR", message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
           });
         }
       }
@@ -837,13 +837,13 @@ router.put(
 
       if (totalImages < 1) {
         return res.status(400).json({
-          message: "A property must have at least one image.",
+          code: "VALIDATION_ERROR", message: "A property must have at least one image.",
         });
       }
 
       if (totalImages > MAX_IMAGES) {
         return res.status(400).json({
-          message: `A property cannot have more than ${MAX_IMAGES} images.`,
+          code: "VALIDATION_ERROR", message: `A property cannot have more than ${MAX_IMAGES} images.`,
         });
       }
 
@@ -851,7 +851,7 @@ router.put(
 
       if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: validation.errors[0],
+          code: "VALIDATION_ERROR", message: validation.errors[0],
           errors: validation.errors,
         });
       }
@@ -967,20 +967,20 @@ router.delete(
 
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({ message: "Invalid property ID." });
+        return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({ message: "Property not found." });
+        return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
 
       if (!isOwner && req.user.role !== "admin") {
         return res.status(403).json({
-          message: "You cannot delete another user's property.",
+          code: "FORBIDDEN", message: "You cannot delete another user's property.",
         });
       }
 
@@ -1052,32 +1052,32 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({ message: "Invalid property ID." });
+        return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
       const { availability } = req.body;
 
       if (!ALLOWED_AVAILABILITY.includes(availability)) {
-        return res.status(400).json({ message: "Invalid availability value." });
+        return res.status(400).json({ code: "PROPERTY_NOT_FOUND", message: "Invalid availability value." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({ message: "Property not found." });
+        return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
 
       if (!isOwner && req.user.role !== "admin") {
         return res.status(403).json({
-          message: "You cannot update another user's property.",
+          code: "FORBIDDEN", message: "You cannot update another user's property.",
         });
       }
 
       if (property.propertyCategory === "land" && availability === "rented") {
         return res.status(400).json({
-          message: "Land properties cannot have rented availability.",
+          code: "VALIDATION_ERROR", message: "Land properties cannot have rented availability.",
         });
       }
 
@@ -1122,13 +1122,13 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({ message: "Invalid property ID." });
+        return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
       const { status, rejectionReason } = req.body;
 
       if (!ALLOWED_STATUSES.includes(status)) {
-        return res.status(400).json({ message: "Invalid moderation status." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid moderation status." });
       }
 
       if (status === "rejected") {
@@ -1138,7 +1138,7 @@ router.patch(
           rejectionReason.trim().length > 1000
         ) {
           return res.status(400).json({
-            message:
+            code: "VALIDATION_ERROR", message:
               "Rejection reason must contain between 5 and 1000 characters.",
           });
         }
@@ -1147,7 +1147,7 @@ router.patch(
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({ message: "Property not found." });
+        return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
       property.status = status;

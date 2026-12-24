@@ -14,6 +14,7 @@ import {
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
 import API from "../api/axios";
+import LanguageSwitcher from "./LanguageSwitcher";
 
 export default function DashboardLayout({
   title,
@@ -38,6 +39,9 @@ export default function DashboardLayout({
     logout: isEnglish ? "Log Out" : "Ka Bax System-ka",
     close: isEnglish ? "Close sidebar" : "Xir qaybta dhinaca",
     open: isEnglish ? "Open sidebar" : "Fur qaybta dhinaca",
+    systemName: isEnglish
+      ? "Hantiraad Real Estate System"
+      : "Nidaamka Hantiraad",
   };
 
   const handleLogout = async () => {
@@ -215,8 +219,11 @@ export default function DashboardLayout({
             <h1 className="text-xl font-bold text-[#17243A]">{title}</h1>
           </div>
 
-          <div className="text-xs font-medium text-[#64748B] sm:text-sm">
-            Hantiraad Real Estate System
+          <div className="flex items-center gap-3">
+            <span className="hidden text-xs font-medium text-[#64748B] md:inline sm:text-sm">
+              {labels.systemName}
+            </span>
+            <LanguageSwitcher />
           </div>
         </header>
 

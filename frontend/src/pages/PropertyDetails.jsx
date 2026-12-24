@@ -4,6 +4,8 @@ import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
 import { isValidPhone } from "../utils/validation";
+import { formatWhatsAppNumber } from "../utils/whatsapp";
+import { getApiErrorMessage } from "../utils/localizedError";
 import {
   MapPin,
   Phone,
@@ -25,7 +27,7 @@ export default function PropertyDetails() {
 
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [loadErrorKey, setLoadErrorKey] = useState("");
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [message, setMessage] = useState("");
@@ -35,18 +37,30 @@ export default function PropertyDetails() {
   const [inquiryError, setInquiryError] = useState("");
 
   const submissionLock = useRef(false);
+  const tRef = useRef(t);
+  const userPhoneRef = useRef(user?.phone || "");
 
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
+  useEffect(() => {
+    userPhoneRef.current = user?.phone || "";
+  }, [user?.phone]);
+
+  // Fetch only when the property id changes. Language switches must not
+  // refetch or wipe the inquiry draft, gallery position, or sent state.
   useEffect(() => {
     let isActive = true;
 
     const fetchProperty = async () => {
       setLoading(true);
-      setLoadError("");
+      setLoadErrorKey("");
       setProperty(null);
       setSelectedIndex(0);
       setSent(false);
       setMessage("");
-      setPhone(user?.phone || "");
+      setPhone(userPhoneRef.current);
       setInquiryError("");
 
       try {
@@ -57,7 +71,13 @@ export default function PropertyDetails() {
         }
       } catch (error) {
         if (isActive) {
-          setLoadError(error.response?.data?.message || t("details.loadError"));
+          // Public API only returns approved+available properties; a 404
+          // therefore means not-found/unavailable. Never echo raw text.
+          setLoadErrorKey(
+            error.response?.status === 404
+              ? "details.notFoundDescription"
+              : "details.loadError",
+          );
         }
       } finally {
         if (isActive) {
@@ -71,7 +91,7 @@ export default function PropertyDetails() {
     return () => {
       isActive = false;
     };
-  }, [id, t, user?.phone]);
+  }, [id]);
 
   const handleInquiry = async (event) => {
     event.preventDefault();
@@ -107,7 +127,7 @@ export default function PropertyDetails() {
       setMessage("");
     } catch (error) {
       setInquiryError(
-        error.response?.data?.message || t("details.inquiryError"),
+getApiErrorMessage(error, t, t("details.inquiryError")),
       );
     } finally {
       submissionLock.current = false;
@@ -135,19 +155,6 @@ export default function PropertyDetails() {
     event.currentTarget.src = DEFAULT_IMAGE;
   };
 
-  const formatWhatsAppNumber = (rawPhone) => {
-    if (!rawPhone || typeof rawPhone !== "string") return "";
-
-    let cleaned = rawPhone.replace(/\D/g, "");
-
-    if (cleaned.startsWith("0")) {
-      cleaned = `252${cleaned.slice(1)}`;
-    } else if (!cleaned.startsWith("252")) {
-      cleaned = `252${cleaned}`;
-    }
-
-    return cleaned;
-  };
 
   if (loading) {
     return (
@@ -160,7 +167,7 @@ export default function PropertyDetails() {
     );
   }
 
-  if (loadError || !property) {
+  if (loadErrorKey || !property) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center bg-brand-silver px-4 py-12">
         <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-10">
@@ -173,7 +180,7 @@ export default function PropertyDetails() {
           </h2>
 
           <p className="mt-3 text-sm leading-6 text-red-600">
-            {loadError || t("details.notFoundDescription")}
+{loadErrorKey ? t(loadErrorKey) : t("details.notFoundDescription")}
           </p>
 
           <Link
@@ -201,9 +208,6 @@ export default function PropertyDetails() {
     user?.role === "user" &&
     property.status === "approved" &&
     property.availability === "available";
-
-  const isUnavailable =
-    property.status !== "approved" || property.availability !== "available";
 
   const categoryLabels = {
     house: t("propertyCard.house"),
@@ -237,7 +241,7 @@ export default function PropertyDetails() {
               <img
                 src={images[selectedIndex] || DEFAULT_IMAGE}
                 onError={handleImageError}
-                alt={property.title || "Property image"}
+                alt={property.title || t("details.propertyImage")}
                 className="h-64 w-full object-cover sm:h-80 lg:h-[430px]"
               />
 
@@ -315,7 +319,7 @@ export default function PropertyDetails() {
 
               <div className="flex-shrink-0 rounded-xl bg-brand-silver px-4 py-3 sm:text-right">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  {t("details.purpose")}
+                  {t("details.price")}
                 </p>
                 <p className="text-2xl font-extrabold tracking-tight text-brand-navy">
                   ${(Number(property.price) || 0).toLocaleString()}
@@ -324,7 +328,7 @@ export default function PropertyDetails() {
             </div>
 
             {/* Property specifications */}
-            <div className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
                 <p className="mb-2 text-xs font-medium text-slate-500">
                   {t("details.type")}
@@ -344,6 +348,17 @@ export default function PropertyDetails() {
                     : `${property.specifications?.bedrooms ?? 0} ${t("details.room")}`}
                 </p>
               </div>
+
+              {property.propertyCategory !== "land" && (
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                  <p className="mb-2 text-xs font-medium text-slate-500">
+                    {t("details.bathrooms")}
+                  </p>
+                  <p className="font-bold text-brand-navy">
+                    {property.specifications?.bathrooms ?? 0} {t("details.bathroomUnit")}
+                  </p>
+                </div>
+              )}
 
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
                 <p className="mb-2 text-xs font-medium text-slate-500">
@@ -396,7 +411,17 @@ export default function PropertyDetails() {
 
                 <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
                   <Phone className="h-3.5 w-3.5 flex-shrink-0 text-brand-gold" />
-                  <span>{property.agent?.phone || t("details.noPhone")}</span>
+                  {property.agent?.phone ? (
+                    <a
+                      href={`tel:${property.agent.phone.replace(/\s+/g, "")}`}
+                      aria-label={`${t("details.callAgent")}: ${property.agent.phone}`}
+                      className="font-medium transition hover:text-brand-navy hover:underline"
+                    >
+                      {property.agent.phone}
+                    </a>
+                  ) : (
+                    <span>{t("details.noPhone")}</span>
+                  )}
                 </p>
               </div>
             </div>
@@ -530,10 +555,6 @@ export default function PropertyDetails() {
                   {submitting ? t("details.sending") : t("details.sendInquiry")}
                 </button>
               </form>
-            ) : isUnavailable ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
-                {t("details.unavailable")}
-              </div>
             ) : user ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-sm leading-6 text-slate-600">
                 {t("details.customerOnly")}

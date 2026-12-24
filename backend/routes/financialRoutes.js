@@ -110,7 +110,7 @@ router.post("/transactions", async (req, res, next) => {
 
     if (!TRANSACTION_TYPES.includes(type)) {
       return res.status(400).json({
-        message: "Invalid transaction type.",
+        code: "INVALID_TRANSACTION_ID", message: "Invalid transaction type.",
       });
     }
 
@@ -126,7 +126,7 @@ router.post("/transactions", async (req, res, next) => {
       Math.abs(numericAmount * 100 - Math.round(numericAmount * 100)) > 0.000001
     ) {
       return res.status(400).json({
-        message: "Enter a valid amount with a maximum of two decimal places.",
+        code: "VALIDATION_ERROR", message: "Enter a valid amount with a maximum of two decimal places.",
       });
     }
 
@@ -136,7 +136,7 @@ router.post("/transactions", async (req, res, next) => {
       description.trim().length > 1000
     ) {
       return res.status(400).json({
-        message: "Description must contain between 3 and 1000 characters.",
+        code: "VALIDATION_ERROR", message: "Description must contain between 3 and 1000 characters.",
       });
     }
 
@@ -145,7 +145,7 @@ router.post("/transactions", async (req, res, next) => {
 
     if (paymentDate !== undefined && !parsedPaymentDate) {
       return res.status(400).json({
-        message: "Invalid payment date.",
+        code: "VALIDATION_ERROR", message: "Invalid payment date.",
       });
     }
 
@@ -154,7 +154,7 @@ router.post("/transactions", async (req, res, next) => {
       (typeof reference !== "string" || reference.trim().length > 120)
     ) {
       return res.status(400).json({
-        message: "Reference cannot exceed 120 characters.",
+        code: "VALIDATION_ERROR", message: "Reference cannot exceed 120 characters.",
       });
     }
 
@@ -166,20 +166,20 @@ router.post("/transactions", async (req, res, next) => {
     })) {
       if (value && !isValidObjectId(value)) {
         return res.status(400).json({
-          message: `Invalid ${field} identifier.`,
+          code: "INVALID_TRANSACTION_ID", message: `Invalid ${field} identifier.`,
         });
       }
     }
 
     if (type === "refund" && !originalTransaction) {
       return res.status(400).json({
-        message: "A refund must reference its original transaction.",
+        code: "VALIDATION_ERROR", message: "A refund must reference its original transaction.",
       });
     }
 
     if (type !== "refund" && originalTransaction) {
       return res.status(400).json({
-        message: "Only refunds can reference an original transaction.",
+        code: "VALIDATION_ERROR", message: "Only refunds can reference an original transaction.",
       });
     }
 
@@ -192,7 +192,7 @@ router.post("/transactions", async (req, res, next) => {
         !PLATFORM_REVENUE_TYPES.includes(original.type)
       ) {
         return res.status(400).json({
-          message:
+          code: "VALIDATION_ERROR", message:
             "Refunds must reference an existing verified platform revenue transaction.",
         });
       }
@@ -217,7 +217,7 @@ router.post("/transactions", async (req, res, next) => {
 
       if (numericAmount + refundedAmount > original.amount + 0.000001) {
         return res.status(400).json({
-          message: "Total refunds cannot exceed the original transaction.",
+          code: "VALIDATION_ERROR", message: "Total refunds cannot exceed the original transaction.",
         });
       }
     }
@@ -227,7 +227,7 @@ router.post("/transactions", async (req, res, next) => {
 
       if (!propertyExists) {
         return res.status(404).json({
-          message: "Property not found.",
+          code: "PROPERTY_NOT_FOUND", message: "Property not found.",
         });
       }
     }
@@ -239,7 +239,7 @@ router.post("/transactions", async (req, res, next) => {
 
       if (!userExists) {
         return res.status(404).json({
-          message: `${field === "payer" ? "Payer" : "Payee"} not found.`,
+          code: "NOT_FOUND", message: `${field === "payer" ? "Payer" : "Payee"} not found.`,
         });
       }
     }
@@ -273,7 +273,7 @@ router.get("/transactions", async (req, res, next) => {
     const { filter, error } = buildTransactionFilter(req.query);
 
     if (error) {
-      return res.status(400).json({ message: error });
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: error });
     }
 
     const page = parseStrictInt(req.query.page, 1);
@@ -287,7 +287,7 @@ router.get("/transactions", async (req, res, next) => {
       limit > 100
     ) {
       return res.status(400).json({
-        message: "Page must be positive and limit must be between 1 and 100.",
+        code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100.",
       });
     }
 
@@ -329,7 +329,7 @@ router.patch("/transactions/:id/verify", async (req, res, next) => {
 
   if (!isValidObjectId(id)) {
     return res.status(400).json({
-      message: "Invalid transaction identifier.",
+      code: "INVALID_TRANSACTION_ID", message: "Invalid transaction identifier.",
     });
   }
 
@@ -343,7 +343,7 @@ router.patch("/transactions/:id/verify", async (req, res, next) => {
 
     if (!pendingTransaction) {
       return res.status(404).json({
-        message: "Pending transaction not found.",
+        code: "NOT_FOUND", message: "Pending transaction not found.",
       });
     }
 
@@ -370,7 +370,7 @@ router.patch("/transactions/:id/verify", async (req, res, next) => {
 
       if (!transaction) {
         return res.status(404).json({
-          message: "Pending transaction not found.",
+          code: "NOT_FOUND", message: "Pending transaction not found.",
         });
       }
 
@@ -502,7 +502,7 @@ router.patch("/transactions/:id/verify", async (req, res, next) => {
 
     if (!verifiedTransaction) {
       return res.status(409).json({
-        message: "Refund verification could not be completed.",
+        code: "CONFLICT", message: "Refund verification could not be completed.",
       });
     }
 
@@ -533,7 +533,7 @@ router.patch("/transactions/:id/reject", async (req, res, next) => {
 
     if (!isValidObjectId(id)) {
       return res.status(400).json({
-        message: "Invalid transaction identifier.",
+        code: "INVALID_TRANSACTION_ID", message: "Invalid transaction identifier.",
       });
     }
 
@@ -543,7 +543,7 @@ router.patch("/transactions/:id/reject", async (req, res, next) => {
       reason.trim().length > 1000
     ) {
       return res.status(400).json({
-        message:
+        code: "VALIDATION_ERROR", message:
           "A rejection reason between 3 and 1000 characters is required.",
       });
     }
@@ -569,7 +569,7 @@ router.patch("/transactions/:id/reject", async (req, res, next) => {
 
     if (!transaction) {
       return res.status(404).json({
-        message: "Pending transaction not found.",
+        code: "NOT_FOUND", message: "Pending transaction not found.",
       });
     }
 
@@ -589,7 +589,7 @@ router.get("/summary", async (req, res, next) => {
 
     if (dateResult.error) {
       return res.status(400).json({
-        message: dateResult.error,
+        code: "VALIDATION_ERROR", message: dateResult.error,
       });
     }
 
@@ -782,7 +782,7 @@ router.get("/export", async (req, res, next) => {
     const { filter, error } = buildTransactionFilter(req.query);
 
     if (error) {
-      return res.status(400).json({ message: error });
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: error });
     }
 
     const transactions = await FinancialTransaction.find(filter)

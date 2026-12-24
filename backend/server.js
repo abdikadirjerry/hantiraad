@@ -243,6 +243,7 @@ app.use((error, req, res, next) => {
   }
 
   const response = {
+    code: status >= 500 ? "SERVER_ERROR" : "VALIDATION_ERROR",
     message:
       process.env.NODE_ENV === "production"
         ? "An unexpected server error occurred."

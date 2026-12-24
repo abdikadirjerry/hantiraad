@@ -5,6 +5,7 @@ import { AuthProvider } from "./context/AuthContext";
 import { FavoritesProvider } from "./context/FavoritesContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { useAuth } from "./context/useAuth";
+import { useLanguage } from "./context/useLanguage";
 
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
@@ -28,14 +29,17 @@ const PublicLayout = ({ children }) => (
   </div>
 );
 
-const LoadingScreen = () => (
-  <div className="min-h-screen flex items-center justify-center bg-slate-50">
-    <div className="flex flex-col items-center gap-3">
-      <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-      <p className="text-sm font-medium text-slate-600">Loading HantiRaad...</p>
+const LoadingScreen = () => {
+  const { t } = useLanguage();
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+        <p className="text-sm font-medium text-slate-600">{t("common.loading")}</p>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const AuthFormRoute = ({ children }) => {
   const { loading } = useAuth();
