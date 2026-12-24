@@ -18,6 +18,7 @@ const authRoutes = require("./routes/authRoutes");
 const propertyRoutes = require("./routes/propertyRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes");
 const favoriteRoutes = require("./routes/favoriteRoutes");
+const financialRoutes = require("./routes/financialRoutes");
 
 const app = express();
 
@@ -42,6 +43,7 @@ app.use(
       return callback(new Error("Origin not allowed by CORS."));
     },
     credentials: true,
+    exposedHeaders: ["X-Total-Count", "X-Current-Page", "X-Total-Pages"],
   }),
 );
 
@@ -64,11 +66,14 @@ app.use("/api", apiLimiter);
 
 // Health check
 app.get("/api/health", (req, res) => {
-  return res.status(200).json({
-    success: true,
-    message: "HantiRaad API is running.",
-    database:
-      mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+  const databaseConnected = mongoose.connection.readyState === 1;
+
+  return res.status(databaseConnected ? 200 : 503).json({
+    success: databaseConnected,
+    message: databaseConnected
+      ? "HantiRaad API is running."
+      : "Database connection is unavailable.",
+    database: databaseConnected ? "connected" : "disconnected",
   });
 });
 
@@ -77,6 +82,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/properties", propertyRoutes);
 app.use("/api/inquiries", inquiryRoutes);
 app.use("/api/favorites", favoriteRoutes);
+app.use("/api/financial", financialRoutes);
 
 // Unknown API routes
 app.use("/api", (req, res) => {
@@ -133,12 +139,18 @@ app.use((error, req, res, next) => {
     });
   }
 
-  return res.status(error.status || 500).json({
+  const response = {
     message:
       process.env.NODE_ENV === "production"
         ? "An unexpected server error occurred."
         : error.message || "Internal server error.",
-  });
+  };
+
+  if (error.cleanupWarning) {
+    response.cleanupWarning = error.cleanupWarning;
+  }
+
+  return res.status(error.status || 500).json(response);
 });
 
 const startServer = async () => {
