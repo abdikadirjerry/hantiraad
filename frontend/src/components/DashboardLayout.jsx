@@ -54,17 +54,17 @@ export default function DashboardLayout({
   const roleBadge = {
     admin: {
       label: labels.admin,
-      color: "bg-amber-500/20 text-amber-300 border-amber-500/30",
+      color: "bg-[#B99A68]/20 text-[#B99A68] border-[#B99A68]/35",
       icon: ShieldCheck,
     },
     agent: {
       label: labels.agent,
-      color: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+      color: "bg-white/10 text-white border-[#DCE2E9]/25",
       icon: Building2,
     },
     user: {
       label: labels.user,
-      color: "bg-sky-500/20 text-sky-300 border-sky-500/30",
+      color: "bg-[#E9EDF2]/15 text-[#E9EDF2] border-[#DCE2E9]/25",
       icon: UserCheck,
     },
   }[user?.role || "user"];
@@ -72,45 +72,45 @@ export default function DashboardLayout({
   const RoleIcon = roleBadge.icon;
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex min-h-screen bg-[#E9EDF2]">
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-900/60 lg:hidden"
+          className="fixed inset-0 z-40 bg-[#17243A]/60 lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-slate-900 text-white transition-transform duration-300 lg:static ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-72 flex-col bg-[#17243A] text-white transition-transform duration-300 lg:sticky lg:top-0 lg:shrink-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-800 px-6">
+        <div className="flex h-16 items-center justify-between border-b border-white/10 px-6">
           <Link
             to="/"
             className="flex items-center gap-2.5 text-xl font-extrabold tracking-tight text-white"
           >
-            <div className="rounded-lg bg-emerald-600 p-1.5">
-              <Home className="h-5 w-5 text-white" />
+            <div className="rounded-lg bg-[#B99A68] p-1.5">
+              <Home className="h-5 w-5 text-[#17243A]" />
             </div>
             <span>
-              Hanti<span className="text-emerald-400">raad</span>
+              Hanti<span className="text-[#B99A68]">raad</span>
             </span>
           </Link>
 
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="text-slate-400 hover:text-white lg:hidden"
+            className="text-[#64748B] hover:text-white lg:hidden"
             aria-label={labels.close}
           >
             <X className="h-6 w-6" />
           </button>
         </div>
 
-        <div className="border-b border-slate-800 p-5">
+        <div className="border-b border-white/10 p-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-700 text-lg font-bold text-white">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#B99A68] text-lg font-bold text-[#17243A]">
               {user?.name?.charAt(0).toUpperCase()}
             </div>
 
@@ -118,7 +118,7 @@ export default function DashboardLayout({
               <p className="truncate text-sm font-semibold text-white">
                 {user?.name}
               </p>
-              <p className="truncate text-xs text-slate-400">{user?.email}</p>
+              <p className="truncate text-xs text-[#E9EDF2]/70">{user?.email}</p>
             </div>
           </div>
 
@@ -145,8 +145,8 @@ export default function DashboardLayout({
                 }}
                 className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-sm font-medium transition ${
                   isActive
-                    ? "bg-emerald-600 text-white shadow-lg shadow-emerald-900/50"
-                    : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                    ? "bg-[#B99A68] text-[#17243A] shadow-lg shadow-black/20"
+                    : "text-[#E9EDF2]/80 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 <span className="flex items-center gap-3">
@@ -158,8 +158,8 @@ export default function DashboardLayout({
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-bold ${
                       isActive
-                        ? "bg-white text-emerald-700"
-                        : "bg-amber-500 text-slate-900"
+                        ? "bg-[#17243A] text-white"
+                        : "bg-[#B99A68] text-[#17243A]"
                     }`}
                   >
                     {item.badge}
@@ -170,11 +170,11 @@ export default function DashboardLayout({
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-slate-800 p-4">
+        <div className="space-y-2 border-t border-white/10 p-4">
           <Link
             to="/profile"
             onClick={() => setSidebarOpen(false)}
-            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-[#E9EDF2]/80 transition hover:bg-white/10 hover:text-white"
           >
             <UserCircle className="h-4 w-4" />
             {labels.profile}
@@ -183,7 +183,7 @@ export default function DashboardLayout({
           <Link
             to="/"
             onClick={() => setSidebarOpen(false)}
-            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-[#E9EDF2]/80 transition hover:bg-white/10 hover:text-white"
           >
             <Home className="h-4 w-4" />
             {labels.home}
@@ -201,21 +201,21 @@ export default function DashboardLayout({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-[#DCE2E9] bg-white px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="rounded-lg p-2 text-[#64748B] hover:bg-[#E9EDF2] lg:hidden"
               aria-label={labels.open}
             >
               <Menu className="h-6 w-6" />
             </button>
 
-            <h1 className="text-xl font-bold text-slate-800">{title}</h1>
+            <h1 className="text-xl font-bold text-[#17243A]">{title}</h1>
           </div>
 
-          <div className="text-xs font-medium text-slate-500 sm:text-sm">
+          <div className="text-xs font-medium text-[#64748B] sm:text-sm">
             Hantiraad Real Estate System
           </div>
         </header>

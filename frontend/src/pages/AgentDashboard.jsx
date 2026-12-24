@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useLanguage } from "../context/useLanguage";
@@ -13,6 +13,18 @@ import {
   Pencil,
   X,
   ImagePlus,
+  MapPin,
+  Clock,
+  Home,
+  DollarSign,
+  RefreshCw,
+  CalendarDays,
+  ShieldCheck,
+  Send,
+  Check,
+  AlertTriangle,
+  FileImage,
+  Loader2,
 } from "lucide-react";
 
 const INITIAL_FORM = {
@@ -29,36 +41,136 @@ const INITIAL_FORM = {
 };
 
 const MAX_IMAGES = 5;
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+const DEFAULT_PROPERTY_IMAGE =
+  "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=400&q=80";
+
+const STATUS_STYLES = {
+  pending: "border-amber-200 bg-amber-50 text-amber-700",
+  approved: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  rejected: "border-red-200 bg-red-50 text-red-700",
+  contacted: "border-sky-200 bg-sky-50 text-sky-700",
+  closed: "border-slate-200 bg-slate-100 text-slate-600",
+};
+
+function StatusBadge({ status, label }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold ${STATUS_STYLES[status] || STATUS_STYLES.pending}`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          status === "approved"
+            ? "bg-emerald-500"
+            : status === "rejected"
+              ? "bg-red-500"
+              : status === "contacted"
+                ? "bg-sky-500"
+                : status === "closed"
+                  ? "bg-slate-500"
+                  : "bg-amber-500"
+        }`}
+      />
+      {label}
+    </span>
+  );
+}
+
+function SummaryCard({ icon: Icon, label, value, description }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-500">{label}</p>
+          <p className="mt-2 text-2xl font-bold tabular-nums text-brand-navy">
+            {value}
+          </p>
+          {description && (
+            <p className="mt-1 text-xs text-slate-400">{description}</p>
+          )}
+        </div>
+        <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+          <Icon className="h-5 w-5" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, error, required, children }) {
+  return (
+    <div className="min-w-0">
+      <label className="mb-2 block text-sm font-semibold text-brand-navy">
+        {label}
+        {required && <span className="ml-1 text-red-500">*</span>}
+      </label>
+      {children}
+      {error && (
+        <p role="alert" className="mt-1.5 text-xs leading-5 text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const inputClass =
+  "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-brand-navy outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-gold focus:ring-2 focus:ring-brand-gold/20 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 export default function AgentDashboard() {
   const { language } = useLanguage();
   const isEnglish = language === "en";
 
-  const tr = (somali, english) => (isEnglish ? english : somali);
+  const tr = useCallback(
+    (somali, english) => (isEnglish ? english : somali),
+    [isEnglish],
+  );
 
   const [activeTab, setActiveTab] = useState("add");
   const [myProperties, setMyProperties] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [dataLoading, setDataLoading] = useState(true);
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [editingPropertyId, setEditingPropertyId] = useState(null);
-
   const [existingImages, setExistingImages] = useState([]);
   const [newImages, setNewImages] = useState([]);
 
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
   const [pageError, setPageError] = useState("");
-  const [processingInquiryId, setProcessingInquiryId] = useState(null);
+
+  const [processingInquiryIds, setProcessingInquiryIds] = useState(
+    () => new Set(),
+  );
+
   const [inquiryActionError, setInquiryActionError] = useState("");
   const [inquiryActionSuccess, setInquiryActionSuccess] = useState("");
 
-  const [processingAvailabilityId, setProcessingAvailabilityId] =
-    useState(null);
+  const [processingAvailabilityIds, setProcessingAvailabilityIds] = useState(
+    () => new Set(),
+  );
+
+  const [processingDeleteIds, setProcessingDeleteIds] = useState(
+    () => new Set(),
+  );
+
   const [availabilityMessage, setAvailabilityMessage] = useState({
     type: "",
     text: "",
   });
+
+  const [notification, setNotification] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const submitLockRef = useRef(false);
+  const deleteLocksRef = useRef(new Set());
+  const inquiryLocksRef = useRef(new Set());
+  const availabilityLocksRef = useRef(new Set());
+  const isMountedRef = useRef(false);
+  const notificationTimerRef = useRef(null);
 
   const isEditing = Boolean(editingPropertyId);
 
@@ -72,98 +184,91 @@ export default function AgentDashboard() {
   );
 
   useEffect(() => {
-    let isActive = true;
+    return () => {
+      newImagePreviews.forEach((preview) => {
+        URL.revokeObjectURL(preview.url);
+      });
+    };
+  }, [newImagePreviews]);
 
-    const fetchInitialData = async () => {
-      try {
-        const [propRes, inqRes] = await Promise.all([
-          API.get("/properties/agent/my-properties"),
-          API.get("/inquiries/agent"),
-        ]);
-
-        if (!isActive) return;
-
-        setMyProperties(propRes.data);
-        setInquiries(inqRes.data);
-        setPageError("");
-      } catch (error) {
-        if (!isActive) return;
-
-        console.error("Failed to load agent dashboard:", error);
-
-        setPageError(
-          error.response?.data?.message ||
-            (language === "en"
-              ? "Dashboard data could not be loaded."
-              : "Xogta dashboard-ka lama soo heli karin."),
-        );
+  useEffect(() => {
+    return () => {
+      if (notificationTimerRef.current) {
+        clearTimeout(notificationTimerRef.current);
       }
     };
+  }, []);
 
-    fetchInitialData();
+  const showNotification = useCallback((type, message) => {
+    setNotification({ type, message });
 
-    return () => {
-      isActive = false;
-    };
-  }, [language]);
+    if (notificationTimerRef.current) {
+      clearTimeout(notificationTimerRef.current);
+    }
 
-  const loadData = async () => {
+    notificationTimerRef.current = setTimeout(() => {
+      setNotification(null);
+    }, 5000);
+  }, []);
+
+  // LOAD DASHBOARD DATA
+
+  const loadData = useCallback(async () => {
     try {
       const [propRes, inqRes] = await Promise.all([
         API.get("/properties/agent/my-properties"),
         API.get("/inquiries/agent"),
       ]);
 
+      if (!isMountedRef.current) return;
+
+      if (!Array.isArray(propRes.data) || !Array.isArray(inqRes.data)) {
+        throw new Error(
+          tr(
+            "Xogta dashboard-ka ma laha qaab sax ah.",
+            "Dashboard data has an invalid format.",
+          ),
+        );
+      }
+
       setMyProperties(propRes.data);
       setInquiries(inqRes.data);
       setPageError("");
     } catch (error) {
       console.error("Failed to load agent dashboard:", error);
-      setPageError(
-        error.response?.data?.message ||
-          tr(
-            "Xogta dashboard-ka lama soo heli karin.",
-            "Dashboard data could not be loaded.",
-          ),
-      );
-    }
-  };
 
-  useEffect(() => {
-    let isActive = true;
-
-    const fetchInitialData = async () => {
-      try {
-        const [propRes, inqRes] = await Promise.all([
-          API.get("/properties/agent/my-properties"),
-          API.get("/inquiries/agent"),
-        ]);
-
-        if (!isActive) return;
-
-        setMyProperties(propRes.data);
-        setInquiries(inqRes.data);
-        setPageError("");
-      } catch (error) {
-        if (!isActive) return;
-
-        console.error("Failed to load agent dashboard:", error);
-
+      if (isMountedRef.current) {
         setPageError(
           error.response?.data?.message ||
-            (language === "en"
-              ? "Dashboard data could not be loaded."
-              : "Xogta dashboard-ka lama soo heli karin."),
+            error.message ||
+            tr(
+              "Xogta dashboard-ka lama soo heli karin.",
+              "Dashboard data could not be loaded.",
+            ),
         );
       }
-    };
+    } finally {
+      if (isMountedRef.current) {
+        setDataLoading(false);
+      }
+    }
+  }, [tr]);
 
-    fetchInitialData();
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    Promise.resolve().then(() => {
+      if (isMountedRef.current) {
+        loadData();
+      }
+    });
 
     return () => {
-      isActive = false;
+      isMountedRef.current = false;
     };
-  }, [language]);
+  }, [loadData]);
+
+  // FORM RESET
 
   const resetForm = () => {
     setForm(INITIAL_FORM);
@@ -173,43 +278,38 @@ export default function AgentDashboard() {
     setErrors({});
   };
 
+  // FORM VALIDATION
+
   const validateForm = () => {
     const newErrors = {};
 
-    if (
-      typeof form.title !== "string" ||
-      form.title.trim().length < 5 ||
-      form.title.trim().length > 120
-    ) {
+    const title = form.title.trim();
+    const description = form.description.trim();
+    const district = form.district.trim();
+    const price = Number(form.price);
+
+    if (title.length < 5 || title.length > 120) {
       newErrors.title = tr(
         "Cinwaanku waa inuu ka koobnaadaa 5 ilaa 120 xaraf.",
         "Title must contain between 5 and 120 characters.",
       );
     }
 
-    if (
-      !form.price ||
-      !Number.isFinite(Number(form.price)) ||
-      Number(form.price) < 1
-    ) {
+    if (!form.price.trim() || !Number.isFinite(price) || price < 1) {
       newErrors.price = tr(
         "Fadlan gali qiimo sax ah.",
         "Please enter a valid price.",
       );
     }
 
-    if (!form.district || form.district.trim().length < 2) {
+    if (district.length < 2) {
       newErrors.district = tr(
         "Fadlan qor magaca xaafadda.",
         "Please enter the district name.",
       );
     }
 
-    if (
-      !form.description ||
-      form.description.trim().length < 15 ||
-      form.description.trim().length > 5000
-    ) {
+    if (description.length < 15 || description.length > 5000) {
       newErrors.description = tr(
         "Faahfaahintu waa inay ka koobnaataa 15 ilaa 5000 xaraf.",
         "Description must contain between 15 and 5,000 characters.",
@@ -232,6 +332,26 @@ export default function AgentDashboard() {
       }
     }
 
+    if (form.propertyCategory !== "land") {
+      const numericFields = [
+        { name: "bedrooms", value: form.bedrooms },
+        { name: "bathrooms", value: form.bathrooms },
+      ];
+
+      numericFields.forEach(({ name, value }) => {
+        if (value.trim() === "") return;
+
+        const number = Number(value);
+
+        if (!Number.isInteger(number) || number < 0 || number > 100) {
+          newErrors[name] = tr(
+            "Tiradu waa inay u dhexaysaa 0 ilaa 100.",
+            "The value must be an integer between 0 and 100.",
+          );
+        }
+      });
+    }
+
     const totalImages = existingImages.length + newImages.length;
 
     if (totalImages < 1) {
@@ -249,8 +369,11 @@ export default function AgentDashboard() {
     }
 
     setErrors(newErrors);
+
     return Object.keys(newErrors).length === 0;
   };
+
+  // FORM FIELD UPDATES
 
   const updateField = (field, value) => {
     setForm((current) => ({
@@ -278,9 +401,13 @@ export default function AgentDashboard() {
     }));
   };
 
+  // IMAGE VALIDATION
+
   const handleImageChange = (event) => {
     const selectedFiles = Array.from(event.target.files || []);
     event.target.value = "";
+
+    if (selectedFiles.length === 0) return;
 
     const remainingSlots =
       MAX_IMAGES - existingImages.length - newImages.length;
@@ -296,34 +423,63 @@ export default function AgentDashboard() {
       return;
     }
 
-    const acceptedFiles = selectedFiles.slice(0, remainingSlots);
+    const acceptedFiles = [];
+    const invalidTypes = [];
+    const oversizedFiles = [];
 
-    const invalidFiles = acceptedFiles.filter(
-      (file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type),
-    );
+    selectedFiles.forEach((file) => {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        invalidTypes.push(file);
+        return;
+      }
 
-    if (invalidFiles.length > 0) {
-      setErrors((current) => ({
-        ...current,
-        images: tr(
-          "Sawirrada la oggol yahay waa JPG, PNG iyo WebP.",
-          "Allowed image formats are JPG, PNG, and WebP.",
-        ),
-      }));
-      return;
+      if (file.size > MAX_IMAGE_SIZE) {
+        oversizedFiles.push(file);
+        return;
+      }
+
+      acceptedFiles.push(file);
+    });
+
+    const filesToAdd = acceptedFiles.slice(0, remainingSlots);
+    const exceededLimit = acceptedFiles.length > remainingSlots;
+
+    if (filesToAdd.length > 0) {
+      setNewImages((current) => [...current, ...filesToAdd]);
     }
 
-    setNewImages((current) => [...current, ...acceptedFiles]);
+    const messages = [];
+
+    if (invalidTypes.length > 0) {
+      messages.push(
+        tr(
+          `${invalidTypes.length} sawir ayaa la diiday. Isticmaal JPG, PNG ama WebP.`,
+          `${invalidTypes.length} image(s) rejected. Use JPG, PNG, or WebP.`,
+        ),
+      );
+    }
+
+    if (oversizedFiles.length > 0) {
+      messages.push(
+        tr(
+          `${oversizedFiles.length} sawir ayaa ka weyn 5MB.`,
+          `${oversizedFiles.length} image(s) exceed the 5MB limit.`,
+        ),
+      );
+    }
+
+    if (exceededLimit) {
+      messages.push(
+        tr(
+          "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka guud waa 5.",
+          "Some images were not added because the total limit is 5.",
+        ),
+      );
+    }
 
     setErrors((current) => ({
       ...current,
-      images:
-        selectedFiles.length > remainingSlots
-          ? tr(
-              "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka 5 sawir.",
-              "Some images were not added because the limit is 5 images.",
-            )
-          : null,
+      images: messages.length > 0 ? messages.join(" ") : null,
     }));
   };
 
@@ -331,17 +487,22 @@ export default function AgentDashboard() {
     setNewImages((current) =>
       current.filter((_, currentIndex) => currentIndex !== index),
     );
+
+    setErrors((current) => ({ ...current, images: null }));
   };
 
   const removeExistingImage = (publicId) => {
     setExistingImages((current) =>
       current.filter((image) => image.publicId !== publicId),
     );
+
+    setErrors((current) => ({ ...current, images: null }));
   };
+
+  // EDIT PROPERTY
 
   const startEditing = (property) => {
     const images = Array.isArray(property.images) ? property.images : [];
-
     const publicIds = Array.isArray(property.imagePublicIds)
       ? property.imagePublicIds
       : [];
@@ -371,14 +532,18 @@ export default function AgentDashboard() {
     setEditingPropertyId(property._id);
     setErrors({});
     setActiveTab("add");
+
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  // CREATE / UPDATE PROPERTY
 
   const handleSubmit = async (event) => {
     event.preventDefault();
 
-    if (!validateForm()) return;
+    if (submitLockRef.current || !validateForm()) return;
 
+    submitLockRef.current = true;
     setUploading(true);
 
     try {
@@ -423,26 +588,20 @@ export default function AgentDashboard() {
       });
 
       if (isEditing) {
-        await API.put(`/properties/${editingPropertyId}`, formData, {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        });
+        await API.put(`/properties/${editingPropertyId}`, formData);
 
-        alert(
+        showNotification(
+          "success",
           tr(
             "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
             "Property updated successfully. It is waiting for admin approval.",
           ),
         );
       } else {
-        await API.post("/properties", formData, {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        });
+        await API.post("/properties", formData);
 
-        alert(
+        showNotification(
+          "success",
           tr(
             "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
             "Your property was submitted successfully! It is waiting for admin approval.",
@@ -452,11 +611,15 @@ export default function AgentDashboard() {
 
       resetForm();
       await loadData();
-      setActiveTab("list");
+
+      if (isMountedRef.current) {
+        setActiveTab("list");
+      }
     } catch (error) {
       console.error("Property submission failed:", error);
 
-      alert(
+      showNotification(
+        "error",
         error.response?.data?.message ||
           tr(
             "Khalad ayaa dhacay. Fadlan mar kale isku day.",
@@ -464,61 +627,86 @@ export default function AgentDashboard() {
           ),
       );
     } finally {
-      setUploading(false);
+      submitLockRef.current = false;
+
+      if (isMountedRef.current) {
+        setUploading(false);
+      }
     }
   };
 
+  // DELETE PROPERTY
+
   const handleDelete = async (id) => {
-    if (
-      !confirm(
-        tr(
-          "Ma hubtaa inaad tirtirto hantidan?",
-          "Are you sure you want to delete this property?",
-        ),
-      )
-    )
-      return;
+    if (deleteLocksRef.current.has(id)) return;
+
+    deleteLocksRef.current.add(id);
+    setProcessingDeleteIds((current) => new Set(current).add(id));
 
     try {
       await API.delete(`/properties/${id}`);
       await loadData();
-      alert(
-        tr(
-          "Hantida si guul leh ayaa loo tirtiray.",
-          "Property deleted successfully.",
-        ),
-      );
+
+      if (isMountedRef.current) {
+        showNotification(
+          "success",
+          tr(
+            "Hantida si guul leh ayaa loo tirtiray.",
+            "Property deleted successfully.",
+          ),
+        );
+      }
     } catch (error) {
-      alert(
+      showNotification(
+        "error",
         error.response?.data?.message ||
           tr(
             "Hantida lama tirtiri karin.",
             "The property could not be deleted.",
           ),
       );
+    } finally {
+      deleteLocksRef.current.delete(id);
+
+      if (isMountedRef.current) {
+        setProcessingDeleteIds((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }
     }
   };
 
-  const handleAvailabilityChange = async (property, availability) => {
-    if (property.availability === availability) return;
+  // UPDATE PROPERTY AVAILABILITY
 
-    setProcessingAvailabilityId(property._id);
+  const handleAvailabilityChange = async (property, availability) => {
+    const id = property._id;
+
+    if (
+      property.availability === availability ||
+      availabilityLocksRef.current.has(id)
+    ) {
+      return;
+    }
+
+    availabilityLocksRef.current.add(id);
+    setProcessingAvailabilityIds((current) => new Set(current).add(id));
+
     setAvailabilityMessage({ type: "", text: "" });
 
     try {
-      const response = await API.patch(
-        `/properties/${property._id}/availability`,
-        { availability },
-      );
+      const response = await API.patch(`/properties/${id}/availability`, {
+        availability,
+      });
+
+      const updatedAvailability =
+        response.data.property?.availability || availability;
 
       setMyProperties((currentProperties) =>
         currentProperties.map((currentProperty) =>
-          currentProperty._id === property._id
-            ? {
-                ...currentProperty,
-                availability:
-                  response.data.property?.availability || availability,
-              }
+          currentProperty._id === id
+            ? { ...currentProperty, availability: updatedAvailability }
             : currentProperty,
         ),
       );
@@ -547,12 +735,26 @@ export default function AgentDashboard() {
           ),
       });
     } finally {
-      setProcessingAvailabilityId(null);
+      availabilityLocksRef.current.delete(id);
+
+      if (isMountedRef.current) {
+        setProcessingAvailabilityIds((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }
     }
   };
 
+  // UPDATE INQUIRY STATUS
+
   const handleInquiryStatus = async (id, status) => {
-    setProcessingInquiryId(id);
+    if (inquiryLocksRef.current.has(id)) return;
+
+    inquiryLocksRef.current.add(id);
+    setProcessingInquiryIds((current) => new Set(current).add(id));
+
     setInquiryActionError("");
     setInquiryActionSuccess("");
 
@@ -585,12 +787,42 @@ export default function AgentDashboard() {
           ),
       );
     } finally {
-      setProcessingInquiryId(null);
+      inquiryLocksRef.current.delete(id);
+
+      if (isMountedRef.current) {
+        setProcessingInquiryIds((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }
     }
   };
 
+  // DASHBOARD DATA
+
   const pendingInquiries = inquiries.filter(
     (inquiry) => inquiry.status === "pending",
+  ).length;
+
+  const contactedInquiries = inquiries.filter(
+    (inquiry) => inquiry.status === "contacted",
+  ).length;
+
+  const approvedProperties = myProperties.filter(
+    (property) => property.status === "approved",
+  ).length;
+
+  const pendingProperties = myProperties.filter(
+    (property) => property.status === "pending",
+  ).length;
+
+  const rejectedProperties = myProperties.filter(
+    (property) => property.status === "rejected",
+  ).length;
+
+  const availableProperties = myProperties.filter(
+    (property) => property.availability === "available",
   ).length;
 
   const menuItems = [
@@ -626,839 +858,1355 @@ export default function AgentDashboard() {
     return labels[status] || status;
   };
 
+  // const getAvailabilityLabel = (availability) => {
+  //   const labels = {
+  //     available: tr("La heli karo", "Available"),
+  //     rented: tr("La kireeyay", "Rented"),
+  //     sold: tr("La iibiyay", "Sold"),
+  //   };
+
+  //   return labels[availability] || availability;
+  // };
+
+  const changeTab = (tab) => {
+    if (isEditing && tab !== "add") {
+      resetForm();
+    }
+
+    setActiveTab(tab);
+  };
+
   return (
     <DashboardLayout
       title={tr("Xarunta Dilaalka", "Agent Dashboard")}
       menuItems={menuItems}
       activeTab={activeTab}
-      setActiveTab={(tab) => {
-        if (isEditing && tab !== "add") {
-          resetForm();
-        }
-
-        setActiveTab(tab);
-      }}
+      setActiveTab={changeTab}
     >
-      {pageError && (
-        <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          {pageError}
-        </div>
-      )}
-
-      {/* ADD / EDIT PROPERTY */}
-      {activeTab === "add" && (
-        <div className="max-w-4xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="mb-6 flex items-start justify-between gap-4">
-            <div>
-              <h2 className="mb-1 text-xl font-bold text-slate-900">
-                {isEditing
-                  ? tr("Wax ka beddel xogta hantida", "Edit Property Details")
-                  : tr(
-                      "Diiwaangeli Guri ama Dhul Cusub",
-                      "Register a New Property",
-                    )}
-              </h2>
-
-              <p className="text-sm text-slate-500">
-                {isEditing
-                  ? tr(
-                      "Cusboonaysii xogta hantidaada iyo sawirradeeda.",
-                      "Update your property details and images.",
-                    )
-                  : tr(
-                      "Buuxi dhammaan xogta muhiimka ah si macmiilku u helo xog sax ah.",
-                      "Complete all important details so customers receive accurate information.",
-                    )}
-              </p>
-            </div>
-
-            {isEditing && (
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setActiveTab("list");
-                }}
-                className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                <X className="h-4 w-4" />
-                {tr("Jooji", "Cancel")}
-              </button>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} noValidate className="space-y-5">
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Cinwaanka Hantida *", "Property Title *")}
-                </label>
-
-                <input
-                  value={form.title}
-                  onChange={(event) => updateField("title", event.target.value)}
-                  placeholder={tr(
-                    "Tusaale: Guri Villa ah oo 4 qol leh",
-                    "Example: Four-bedroom villa",
-                  )}
-                  className={`w-full rounded-xl border p-3 text-sm outline-none ${
-                    errors.title
-                      ? "border-red-500 bg-red-50/30"
-                      : "border-slate-300 focus:border-emerald-600"
-                  }`}
-                />
-
-                {errors.title && (
-                  <p className="mt-1 text-xs text-red-600">{errors.title}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Qiimaha ($) *", "Price ($) *")}
-                </label>
-
-                <input
-                  type="number"
-                  min="1"
-                  value={form.price}
-                  onChange={(event) => updateField("price", event.target.value)}
-                  placeholder="450"
-                  className={`w-full rounded-xl border p-3 text-sm outline-none ${
-                    errors.price
-                      ? "border-red-500 bg-red-50/30"
-                      : "border-slate-300 focus:border-emerald-600"
-                  }`}
-                />
-
-                {errors.price && (
-                  <p className="mt-1 text-xs text-red-600">{errors.price}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Ujeedada (Kiro / Iib)", "Listing Purpose (Rent / Sale)")}
-                </label>
-
-                <select
-                  value={form.listingType}
-                  onChange={(event) =>
-                    updateField("listingType", event.target.value)
-                  }
-                  disabled={form.propertyCategory === "land"}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none disabled:bg-slate-100"
-                >
-                  <option value="rent">{tr("Kiro", "Rent")}</option>
-                  <option value="sale">{tr("Iib", "Sale")}</option>
-                </select>
-
-                {errors.listingType && (
-                  <p className="mt-1 text-xs text-red-600">
-                    {errors.listingType}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Nooca Hantida", "Property Category")}
-                </label>
-
-                <select
-                  value={form.propertyCategory}
-                  onChange={(event) => handleCategoryChange(event.target.value)}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none"
-                >
-                  <option value="house">{tr("Guri", "House")}</option>
-                  <option value="land">{tr("Dhul", "Land")}</option>
-                  <option value="apartment">
-                    {tr("Apartment", "Apartment")}
-                  </option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Xaafadda *", "District *")}
-                </label>
-
-                <input
-                  value={form.district}
-                  onChange={(event) =>
-                    updateField("district", event.target.value)
-                  }
-                  placeholder={tr(
-                    "Tusaale: Jigjiga Yar",
-                    "Example: Jigjiga Yar",
-                  )}
-                  className={`w-full rounded-xl border p-3 text-sm outline-none ${
-                    errors.district
-                      ? "border-red-500 bg-red-50/30"
-                      : "border-slate-300 focus:border-emerald-600"
-                  }`}
-                />
-
-                {errors.district && (
-                  <p className="mt-1 text-xs text-red-600">{errors.district}</p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-sm font-semibold text-slate-700">
-                  {tr("Meel Caan ah oo u dhow (Landmark)", "Nearby Landmark")}
-                </label>
-
-                <input
-                  value={form.landmark}
-                  onChange={(event) =>
-                    updateField("landmark", event.target.value)
-                  }
-                  placeholder={tr(
-                    "Tusaale: Agagaarka Masjidka...",
-                    "Example: Near the mosque...",
-                  )}
-                  className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none focus:border-emerald-600"
-                />
-              </div>
-
-              {form.propertyCategory !== "land" ? (
-                <>
-                  <div>
-                    <label className="mb-1 block text-sm font-semibold text-slate-700">
-                      {tr("Tirada Qolalka", "Bedrooms")}
-                    </label>
-
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={form.bedrooms}
-                      onChange={(event) =>
-                        updateField("bedrooms", event.target.value)
-                      }
-                      placeholder="4"
-                      className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-sm font-semibold text-slate-700">
-                      {tr("Tirada Suuliyada", "Bathrooms")}
-                    </label>
-
-                    <input
-                      type="number"
-                      min="0"
-                      max="100"
-                      value={form.bathrooms}
-                      onChange={(event) =>
-                        updateField("bathrooms", event.target.value)
-                      }
-                      placeholder="2"
-                      className="w-full rounded-xl border border-slate-300 p-3 text-sm outline-none"
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-sm font-semibold text-slate-700">
-                    {tr("Cabbirka Dhulka *", "Land Area *")}
-                  </label>
-
-                  <input
-                    value={form.areaSize}
-                    onChange={(event) =>
-                      updateField("areaSize", event.target.value)
-                    }
-                    placeholder={tr(
-                      "Tusaale: 20m x 20m (1 Baloodh)",
-                      "Example: 20m x 20m (one plot)",
-                    )}
-                    className={`w-full rounded-xl border p-3 text-sm outline-none ${
-                      errors.areaSize
-                        ? "border-red-500 bg-red-50/30"
-                        : "border-slate-300 focus:border-emerald-600"
-                    }`}
-                  />
-
-                  {errors.areaSize && (
-                    <p className="mt-1 text-xs text-red-600">
-                      {errors.areaSize}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* EXISTING IMAGES */}
-            {isEditing && (
-              <div>
-                <div className="mb-3 flex items-center justify-between">
-                  <label className="text-sm font-semibold text-slate-700">
-                    {tr("Sawirrada Hadda Jira", "Existing Images")}
-                  </label>
-
-                  <span className="text-xs text-slate-500">
-                    {existingImages.length}{" "}
-                    {tr("sawir ayaa la hayaa", "images retained")}
-                  </span>
-                </div>
-
-                {existingImages.length === 0 ? (
-                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-                    {tr(
-                      "Sawirradii hore waa laga saaray. Waa inaad ku dartaa sawir cusub.",
-                      "Previous images have been removed. You must add a new image.",
-                    )}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
-                    {existingImages.map((image, index) => (
-                      <div
-                        key={image.publicId || `${image.url}-${index}`}
-                        className="relative overflow-hidden rounded-xl border border-slate-200"
-                      >
-                        <img
-                          src={image.url}
-                          alt={`${tr("Sawirka hantida", "Property image")} ${index + 1}`}
-                          className="h-24 w-full object-cover"
-                        />
-
-                        {image.legacy ? (
-                          <span className="block bg-slate-50 px-2 py-1 text-center text-[10px] text-slate-500">
-                            Legacy image
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => removeExistingImage(image.publicId)}
-                            className="absolute right-1 top-1 rounded-full bg-red-600 p-1.5 text-white shadow hover:bg-red-700"
-                            title={tr("Ka saar sawirkan", "Remove this image")}
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <p className="mt-2 text-xs text-slate-500">
-                  {tr(
-                    "Sawirrada Legacy-ga ah lagama saari karo qaybtaan sababtoo ah lama hayo Cloudinary ID-gooda.",
-                    "Legacy images cannot be removed here because their Cloudinary IDs are unavailable.",
-                  )}
-                </p>
-              </div>
+      <div className="space-y-6">
+        {/* NOTIFICATION */}
+        {notification && (
+          <div
+            role={notification.type === "error" ? "alert" : "status"}
+            className={`flex items-start gap-3 rounded-2xl border p-4 shadow-sm ${
+              notification.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-red-200 bg-red-50 text-red-800"
+            }`}
+          >
+            {notification.type === "success" ? (
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             )}
 
-            {/* NEW IMAGE UPLOAD */}
-            <div>
-              <label className="mb-1 block text-sm font-semibold text-slate-700">
-                {isEditing
-                  ? tr("Ku dar Sawirro Cusub", "Add New Images")
-                  : tr(
-                      "Sawirrada Hantida (Ugu badnaan 5 sawir) *",
-                      "Property Images (Maximum 5) *",
-                    )}
-              </label>
-
-              <label
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 transition ${
-                  errors.images
-                    ? "border-red-400 bg-red-50/30"
-                    : "border-emerald-300 bg-emerald-50/30 hover:bg-emerald-50"
-                }`}
-              >
-                <ImagePlus className="mb-2 h-7 w-7 text-emerald-700" />
-
-                <span className="text-sm font-semibold text-emerald-900">
-                  {tr(
-                    "Guji halkan si aad u doorato sawirro",
-                    "Click here to select images",
-                  )}
-                </span>
-
-                <span className="mt-1 text-xs text-slate-500">
-                  {tr(
-                    "JPG, PNG ama WebP. Ugu badnaan 5 sawir guud ahaan.",
-                    "JPG, PNG, or WebP. Maximum 5 images in total.",
-                  )}
-                </span>
-
-                <input
-                  type="file"
-                  multiple
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={handleImageChange}
-                  disabled={
-                    existingImages.length + newImages.length >= MAX_IMAGES
-                  }
-                />
-              </label>
-
-              {errors.images && (
-                <p className="mt-2 flex items-center gap-1 text-xs text-red-600">
-                  <AlertCircle className="h-3.5 w-3.5" />
-                  {errors.images}
-                </p>
-              )}
-
-              {newImages.length > 0 && (
-                <div className="mt-3">
-                  <p className="mb-2 text-xs font-semibold text-slate-600">
-                    {tr("Sawirrada Cusub", "New Images")} ({newImages.length})
-                  </p>
-
-                  <div className="flex flex-wrap gap-3">
-                    {newImagePreviews.map((preview, index) => (
-                      <div
-                        key={`${preview.file.name}-${preview.file.lastModified}-${index}`}
-                        className="relative h-20 w-24 overflow-hidden rounded-lg border border-slate-200"
-                      >
-                        <img
-                          src={preview.url}
-                          alt={preview.file.name}
-                          className="h-full w-full object-cover"
-                        />
-
-                        <button
-                          type="button"
-                          onClick={() => removeNewImage(index)}
-                          className="absolute right-1 top-1 rounded-full bg-red-600 p-1 text-white"
-                          title={tr("Ka saar sawirkan", "Remove this image")}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* DESCRIPTION */}
-            <div>
-              <label className="mb-1 block text-sm font-semibold text-slate-700">
-                {tr("Faahfaahin Buuxda *", "Full Description *")}
-              </label>
-
-              <textarea
-                rows="4"
-                value={form.description}
-                onChange={(event) =>
-                  updateField("description", event.target.value)
-                }
-                placeholder={tr(
-                  "Sharaxaad ka bixi guriga ama dhulka, biyaha, korontada, waddada...",
-                  "Describe the property, water supply, electricity, road access...",
-                )}
-                className={`w-full rounded-xl border p-3 text-sm outline-none ${
-                  errors.description
-                    ? "border-red-500 bg-red-50/30"
-                    : "border-slate-300 focus:border-emerald-600"
-                }`}
-              />
-
-              {errors.description && (
-                <p className="mt-1 text-xs text-red-600">
-                  {errors.description}
-                </p>
-              )}
-            </div>
-
-            {isEditing && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-                {tr(
-                  "Marka aad kaydiso isbeddelada, hantida waxaa dib loogu celin doonaa Pending si Admin-ku u ansixiyo.",
-                  "After saving your changes, the property will return to Pending status and require admin approval again.",
-                )}
-              </div>
-            )}
+            <p className="flex-1 text-sm font-medium leading-6">
+              {notification.message}
+            </p>
 
             <button
-              type="submit"
-              disabled={uploading}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 py-3.5 font-bold text-white shadow-md transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+              type="button"
+              onClick={() => setNotification(null)}
+              aria-label={tr("Xir", "Dismiss")}
+              className="rounded-lg p-1 opacity-70 transition hover:bg-black/5 hover:opacity-100"
             >
-              {uploading ? (
-                tr("Fadlan sug...", "Please wait...")
-              ) : isEditing ? (
-                <>
-                  <CheckCircle2 className="h-5 w-5" />
-                  {tr("Kaydi Isbeddelada", "Save Changes")}
-                </>
-              ) : (
-                <>
-                  <Upload className="h-5 w-5" />
-                  {tr("Gudbi Hantida", "Submit Property")}
-                </>
-              )}
+              <X className="h-4 w-4" />
             </button>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
 
-      {/* MY PROPERTIES */}
-      {activeTab === "list" && (
-        <div className="space-y-4">
-          {availabilityMessage.text && (
-            <div
-              role={availabilityMessage.type === "error" ? "alert" : "status"}
-              className={`rounded-xl border p-4 text-sm ${
-                availabilityMessage.type === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : "border-red-200 bg-red-50 text-red-700"
-              }`}
-            >
-              {availabilityMessage.text}
+        {/* PAGE ERROR */}
+        {pageError && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-2xl border border-red-200 bg-white p-4 text-sm text-red-700"
+          >
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="flex-1">
+              <p className="font-semibold">
+                {tr(
+                  "Xogta dashboard-ka lama heli karin",
+                  "Dashboard data unavailable",
+                )}
+              </p>
+              <p className="mt-1 leading-6">{pageError}</p>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setDataLoading(true);
+                loadData();
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-bold hover:bg-red-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              {tr("Mar kale", "Retry")}
+            </button>
+          </div>
+        )}
 
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex items-center justify-between border-b border-slate-200 p-5">
-              <div>
-                <h3 className="font-bold text-slate-800">
-                  {tr("Hantida Aad Soo Gelisay", "Your Listed Properties")} (
-                  {myProperties.length})
-                </h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  {tr(
-                    "Waxaad halkan ka maamuli kartaa hantidaada.",
-                    "You can manage your properties here.",
-                  )}
-                </p>
+        {/* DASHBOARD HERO */}
+        <section className="relative overflow-hidden rounded-3xl bg-brand-navy p-6 text-white shadow-lg sm:p-8">
+          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-white/10" />
+          <div className="pointer-events-none absolute -right-4 -top-8 h-44 w-44 rounded-full border border-brand-gold/20" />
+
+          <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+            <div>
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-brand-gold/30 bg-brand-gold/10 px-3 py-1.5 text-xs font-semibold text-brand-gold">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                HantiRaad Agent Portal
               </div>
 
-              <button
-                onClick={() => {
-                  resetForm();
-                  setActiveTab("add");
-                }}
-                className="flex items-center gap-2 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 sm:text-sm"
-              >
-                <PlusCircle className="h-4 w-4" />
-                {tr("Hanti Cusub", "Add Property")}
-              </button>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
-                  <tr>
-                    <th className="p-4">{tr("Hantida", "Property")}</th>
-                    <th className="p-4">{tr("Qiimaha", "Price")}</th>
-                    <th className="p-4">{tr("Xaafadda", "District")}</th>
-                    <th className="p-4">{tr("Ansixinta", "Approval")}</th>
-                    <th className="p-4">{tr("Xaaladda", "Availability")}</th>
-                    <th className="p-4 text-right">
-                      {tr("Hawlaha", "Actions")}
-                    </th>
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-100">
-                  {myProperties.map((property) => (
-                    <tr key={property._id} className="hover:bg-slate-50">
-                      <td className="p-4">
-                        <div className="flex min-w-48 items-center gap-3">
-                          <img
-                            src={
-                              property.images?.[0] ||
-                              "https://via.placeholder.com/60"
-                            }
-                            alt=""
-                            className="h-12 w-12 rounded-lg object-cover"
-                          />
-
-                          <span className="font-bold text-slate-900">
-                            {property.title}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="p-4 font-bold text-emerald-700">
-                        ${Number(property.price).toLocaleString()}
-                      </td>
-
-                      <td className="p-4 text-slate-600">
-                        {property.location?.district}
-                      </td>
-
-                      <td className="p-4">
-                        <div className="space-y-2">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
-                              property.status === "approved"
-                                ? "bg-emerald-100 text-emerald-700"
-                                : property.status === "rejected"
-                                  ? "bg-red-100 text-red-700"
-                                  : "bg-amber-100 text-amber-700"
-                            }`}
-                          >
-                            {getStatusLabel(property.status)}
-                          </span>
-
-                          {property.status === "rejected" && (
-                            <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
-                              <p className="mb-1 text-xs font-bold text-red-800">
-                                {tr("Sababta loo diiday:", "Rejection reason:")}
-                              </p>
-
-                              <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
-                                {property.rejectionReason ||
-                                  tr(
-                                    "Ma jirto sabab la diiwaangeliyay.",
-                                    "No reason was recorded.",
-                                  )}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="p-4">
-                        <select
-                          value={property.availability || "available"}
-                          disabled={processingAvailabilityId === property._id}
-                          onChange={(event) =>
-                            handleAvailabilityChange(
-                              property,
-                              event.target.value,
-                            )
-                          }
-                          className="min-w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold capitalize text-slate-700 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60"
-                          aria-label={`${tr("Beddel xaaladda", "Change availability")} ${property.title}`}
-                        >
-                          <option value="available">
-                            {tr("La heli karo", "Available")}
-                          </option>
-
-                          {property.propertyCategory !== "land" && (
-                            <option value="rented">
-                              {tr("La kireeyay", "Rented")}
-                            </option>
-                          )}
-
-                          <option value="sold">
-                            {tr("La iibiyay", "Sold")}
-                          </option>
-                        </select>
-
-                        {processingAvailabilityId === property._id && (
-                          <p className="mt-1 text-xs text-emerald-600">
-                            {tr("Waa la cusboonaysiinayaa...", "Updating...")}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="p-4">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => startEditing(property)}
-                            className="rounded-lg p-2 text-blue-600 hover:bg-blue-50"
-                            title={tr("Wax ka beddel", "Edit")}
-                            aria-label={tr("Wax ka beddel", "Edit")}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </button>
-
-                          <button
-                            onClick={() => handleDelete(property._id)}
-                            className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                            title={tr("Tirtir", "Delete")}
-                            aria-label={tr("Tirtir", "Delete")}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-
-                  {myProperties.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan="6"
-                        className="p-10 text-center text-slate-500"
-                      >
-                        {tr(
-                          "Weli wax hanti ah maadan soo gelin.",
-                          "You have not listed any properties yet.",
-                        )}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* INQUIRIES */}
-      {activeTab === "inquiries" && (
-        <div className="space-y-4">
-          {inquiryActionError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-            >
-              {inquiryActionError}
-            </div>
-          )}
-
-          {inquiryActionSuccess && (
-            <div
-              role="status"
-              className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
-            >
-              {inquiryActionSuccess}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-bold text-slate-900">
-                {tr("Codsiyada Macaamiisha", "Customer Inquiries")} (
-                {inquiries.length})
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
+              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
                 {tr(
-                  "Maamul fariimaha ay macaamiishu kaaga soo direen hantidaada.",
-                  "Manage messages customers have sent about your properties.",
+                  "Ku soo dhowow Xarunta Dilaalka",
+                  "Welcome to Your Agent Portal",
+                )}
+              </h2>
+
+              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
+                {tr(
+                  "Maamul hantidaada, la soco codsiyada macaamiisha, kuna ilaali xogtaada mid cusub.",
+                  "Manage your properties, track customer inquiries, and keep your listings up to date.",
                 )}
               </p>
             </div>
 
             <button
               type="button"
-              onClick={loadData}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+              onClick={() => {
+                setDataLoading(true);
+                loadData();
+              }}
+              disabled={dataLoading}
+              className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/15 disabled:opacity-50 sm:self-center"
             >
+              <RefreshCw
+                className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`}
+              />
               {tr("Cusboonaysii", "Refresh")}
             </button>
           </div>
+        </section>
 
-          {inquiries.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">
-              <MessageSquare className="mx-auto mb-3 h-9 w-9 text-slate-300" />
-              {tr(
-                "Weli wax codsi ah laguma soo dirin.",
-                "You have not received any inquiries yet.",
-              )}
+        {/* SUMMARY CARDS */}
+        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <SummaryCard
+            icon={Building2}
+            label={tr("Wadarta Hantida", "Total Properties")}
+            value={myProperties.length}
+            description={tr(
+              "Hantida aad diiwaangelisay",
+              "Your listed properties",
+            )}
+          />
+          <SummaryCard
+            icon={ShieldCheck}
+            label={tr("La Ansixiyay", "Approved")}
+            value={approvedProperties}
+            description={tr(
+              "Hanti diyaar u ah macaamiisha",
+              "Approved listings",
+            )}
+          />
+          <SummaryCard
+            icon={Clock}
+            label={tr("Sugaya Ansixinta", "Pending Approval")}
+            value={pendingProperties}
+            description={tr(
+              "Sugaya dib-u-eegista Admin-ka",
+              "Awaiting admin review",
+            )}
+          />
+          <SummaryCard
+            icon={MessageSquare}
+            label={tr("Codsiyada Sugaya", "Pending Inquiries")}
+            value={pendingInquiries}
+            description={tr(
+              "Fariimaha u baahan jawaab",
+              "Messages awaiting a response",
+            )}
+          />
+        </section>
+
+        {/* QUICK STATUS */}
+        {!dataLoading && (
+          <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+              {tr("Xaaladda guud", "Overview")}
+            </span>
+            <span className="h-1 w-1 rounded-full bg-slate-300" />
+            <span className="text-xs font-semibold text-emerald-700">
+              {availableProperties} {tr("La heli karo", "Available")}
+            </span>
+            <span className="h-1 w-1 rounded-full bg-slate-300" />
+            <span className="text-xs font-semibold text-red-600">
+              {rejectedProperties} {tr("La diiday", "Rejected")}
+            </span>
+            <span className="h-1 w-1 rounded-full bg-slate-300" />
+            <span className="text-xs font-semibold text-sky-700">
+              {contactedInquiries} {tr("La xiriiray", "Contacted")}
+            </span>
+          </section>
+        )}
+
+        {/* TAB CONTENT */}
+        {activeTab === "add" && (
+          <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 bg-white p-5 sm:p-7">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+                    {isEditing ? (
+                      <Pencil className="h-5 w-5" />
+                    ) : (
+                      <PlusCircle className="h-5 w-5" />
+                    )}
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-brand-navy sm:text-xl">
+                      {isEditing
+                        ? tr(
+                            "Wax ka beddel xogta hantida",
+                            "Edit Property Details",
+                          )
+                        : tr(
+                            "Diiwaangeli Guri ama Dhul Cusub",
+                            "Register a New Property",
+                          )}
+                    </h2>
+                    <p className="mt-1 text-sm leading-6 text-slate-500">
+                      {isEditing
+                        ? tr(
+                            "Cusboonaysii xogta hantidaada iyo sawirradeeda.",
+                            "Update your property details and images.",
+                          )
+                        : tr(
+                            "Buuxi dhammaan xogta muhiimka ah si macmiilku u helo xog sax ah.",
+                            "Complete all important details so customers receive accurate information.",
+                          )}
+                    </p>
+                  </div>
+                </div>
+
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetForm();
+                      setActiveTab("list");
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50"
+                  >
+                    <X className="h-4 w-4" />
+                    {tr("Jooji", "Cancel")}
+                  </button>
+                )}
+              </div>
             </div>
-          ) : (
-            inquiries.map((inquiry) => {
-              const isProcessing = processingInquiryId === inquiry._id;
 
-              return (
-                <article
-                  key={inquiry._id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-                >
-                  <div className="flex flex-col justify-between gap-4 sm:flex-row">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-bold text-slate-900">
-                          {inquiry.user?.name || "Customer"}
-                        </p>
+            <form
+              onSubmit={handleSubmit}
+              noValidate
+              className="space-y-7 p-5 sm:p-7"
+            >
+              {/* BASIC DETAILS */}
+              <div>
+                <div className="mb-4 flex items-center gap-2">
+                  <div className="rounded-lg bg-brand-silver p-2 text-brand-navy">
+                    <Home className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-sm font-bold text-brand-navy">
+                    {tr("Xogta Aasaasiga ah", "Basic Information")}
+                  </h3>
+                </div>
 
-                        <span className="text-sm font-semibold text-emerald-700">
-                          {inquiry.phone ||
-                            inquiry.user?.phone ||
-                            tr("Telefoon lama hayo", "Phone unavailable")}
-                        </span>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <Field
+                    label={tr("Cinwaanka Hantida", "Property Title")}
+                    required
+                    error={errors.title}
+                  >
+                    <input
+                      type="text"
+                      value={form.title}
+                      onChange={(event) =>
+                        updateField("title", event.target.value)
+                      }
+                      placeholder={tr(
+                        "Tusaale: Guri Villa ah oo 4 qol leh",
+                        "Example: Four-bedroom villa",
+                      )}
+                      maxLength={120}
+                      className={inputClass}
+                    />
+                  </Field>
 
-                        <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
-                            inquiry.status === "contacted"
-                              ? "bg-sky-100 text-sky-700"
-                              : inquiry.status === "closed"
-                                ? "bg-slate-100 text-slate-700"
-                                : "bg-amber-100 text-amber-700"
-                          }`}
-                        >
-                          {getStatusLabel(inquiry.status)}
-                        </span>
-                      </div>
-
-                      <p className="mt-2 text-sm text-slate-500">
-                        {tr("Hantida:", "Property:")}{" "}
-                        <strong className="text-slate-800">
-                          {inquiry.property?.title ||
-                            tr(
-                              "Hantida lama heli karo",
-                              "Property unavailable",
-                            )}
-                        </strong>
-                      </p>
-
-                      <p className="mt-3 whitespace-pre-line break-words rounded-xl border bg-slate-50 p-3 text-sm text-slate-700">
-                        {inquiry.message}
-                      </p>
-
-                      <p className="mt-2 text-xs text-slate-400">
-                        {inquiry.createdAt
-                          ? new Date(inquiry.createdAt).toLocaleString(
-                              isEnglish ? "en-US" : "so-SO",
-                            )
-                          : tr("Taariikh lama hayo", "Date unavailable")}
-                      </p>
+                  <Field
+                    label={tr("Qiimaha (USD)", "Price (USD)")}
+                    required
+                    error={errors.price}
+                  >
+                    <div className="relative">
+                      <DollarSign className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-brand-gold" />
+                      <input
+                        type="number"
+                        min="1"
+                        step="any"
+                        value={form.price}
+                        onChange={(event) =>
+                          updateField("price", event.target.value)
+                        }
+                        placeholder="450"
+                        className={`${inputClass} pl-9`}
+                      />
                     </div>
+                  </Field>
 
-                    <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
-                      {inquiry.status === "pending" && (
-                        <button
-                          type="button"
-                          disabled={isProcessing}
-                          onClick={() =>
-                            handleInquiryStatus(inquiry._id, "contacted")
-                          }
-                          className="flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  <Field
+                    label={tr("Ujeedada", "Listing Purpose")}
+                    error={errors.listingType}
+                  >
+                    <select
+                      value={form.listingType}
+                      onChange={(event) =>
+                        updateField("listingType", event.target.value)
+                      }
+                      disabled={form.propertyCategory === "land"}
+                      className={inputClass}
+                    >
+                      <option value="rent">{tr("Kiro", "Rent")}</option>
+                      <option value="sale">{tr("Iib", "Sale")}</option>
+                    </select>
+                  </Field>
+
+                  <Field label={tr("Nooca Hantida", "Property Category")}>
+                    <select
+                      value={form.propertyCategory}
+                      onChange={(event) =>
+                        handleCategoryChange(event.target.value)
+                      }
+                      className={inputClass}
+                    >
+                      <option value="house">{tr("Guri", "House")}</option>
+                      <option value="land">{tr("Dhul", "Land")}</option>
+                      <option value="apartment">
+                        {tr("Apartment", "Apartment")}
+                      </option>
+                    </select>
+                  </Field>
+                </div>
+              </div>
+
+              <div className="h-px bg-slate-100" />
+
+              {/* LOCATION */}
+              <div>
+                <div className="mb-4 flex items-center gap-2">
+                  <div className="rounded-lg bg-brand-silver p-2 text-brand-navy">
+                    <MapPin className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-sm font-bold text-brand-navy">
+                    {tr("Goobta Hantida", "Property Location")}
+                  </h3>
+                </div>
+
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <Field
+                    label={tr("Xaafadda", "District")}
+                    required
+                    error={errors.district}
+                  >
+                    <input
+                      type="text"
+                      value={form.district}
+                      onChange={(event) =>
+                        updateField("district", event.target.value)
+                      }
+                      placeholder={tr(
+                        "Tusaale: Jigjiga Yar",
+                        "Example: Jigjiga Yar",
+                      )}
+                      className={inputClass}
+                    />
+                  </Field>
+
+                  <Field
+                    label={tr("Meel caan ah oo u dhow", "Nearby Landmark")}
+                  >
+                    <input
+                      type="text"
+                      value={form.landmark}
+                      onChange={(event) =>
+                        updateField("landmark", event.target.value)
+                      }
+                      placeholder={tr(
+                        "Tusaale: Agagaarka Masjidka...",
+                        "Example: Near the mosque...",
+                      )}
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </div>
+
+              <div className="h-px bg-slate-100" />
+
+              {/* SPECIFICATIONS */}
+              <div>
+                <div className="mb-4 flex items-center gap-2">
+                  <div className="rounded-lg bg-brand-silver p-2 text-brand-navy">
+                    <Building2 className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-sm font-bold text-brand-navy">
+                    {tr("Faahfaahinta Hantida", "Property Specifications")}
+                  </h3>
+                </div>
+
+                {form.propertyCategory !== "land" ? (
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    <Field
+                      label={tr("Tirada Qolalka", "Bedrooms")}
+                      error={errors.bedrooms}
+                    >
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={form.bedrooms}
+                        onChange={(event) =>
+                          updateField("bedrooms", event.target.value)
+                        }
+                        placeholder="4"
+                        className={inputClass}
+                      />
+                    </Field>
+
+                    <Field
+                      label={tr("Tirada Suuliyada", "Bathrooms")}
+                      error={errors.bathrooms}
+                    >
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={form.bathrooms}
+                        onChange={(event) =>
+                          updateField("bathrooms", event.target.value)
+                        }
+                        placeholder="2"
+                        className={inputClass}
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <Field
+                    label={tr("Cabbirka Dhulka", "Land Area")}
+                    required
+                    error={errors.areaSize}
+                  >
+                    <input
+                      type="text"
+                      value={form.areaSize}
+                      onChange={(event) =>
+                        updateField("areaSize", event.target.value)
+                      }
+                      placeholder={tr(
+                        "Tusaale: 20m x 20m (1 Baloodh)",
+                        "Example: 20m x 20m (one plot)",
+                      )}
+                      className={inputClass}
+                    />
+                  </Field>
+                )}
+              </div>
+
+              <div className="h-px bg-slate-100" />
+
+              {/* EXISTING IMAGES */}
+              {isEditing && (
+                <div>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileImage className="h-4 w-4 text-brand-gold" />
+                      <h3 className="text-sm font-bold text-brand-navy">
+                        {tr("Sawirrada Hadda Jira", "Existing Images")}
+                      </h3>
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      {existingImages.length}{" "}
+                      {tr("sawir ayaa la hayaa", "images retained")}
+                    </span>
+                  </div>
+
+                  {existingImages.length === 0 ? (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                      {tr(
+                        "Sawirradii hore waa laga saaray. Waa inaad ku dartaa sawir cusub.",
+                        "Previous images have been removed. You must add a new image.",
+                      )}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
+                      {existingImages.map((image, index) => (
+                        <div
+                          key={image.publicId || `${image.url}-${index}`}
+                          className="group relative overflow-hidden rounded-xl border border-slate-200"
                         >
-                          {isProcessing ? (
-                            tr("Waa la sugayaa...", "Please wait...")
+                          <img
+                            src={image.url}
+                            alt={`${tr("Sawirka hantida", "Property image")} ${index + 1}`}
+                            className="h-28 w-full object-cover"
+                          />
+                          {image.legacy ? (
+                            <span className="block bg-slate-50 px-2 py-1.5 text-center text-[10px] text-slate-500">
+                              Legacy image
+                            </span>
                           ) : (
-                            <>
-                              <CheckCircle2 className="h-4 w-4" />
-                              {tr("Waan la hadlay", "Mark as Contacted")}
-                            </>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removeExistingImage(image.publicId)
+                              }
+                              className="absolute right-2 top-2 rounded-lg bg-red-600 p-1.5 text-white shadow transition hover:bg-red-700"
+                              title={tr(
+                                "Ka saar sawirkan",
+                                "Remove this image",
+                              )}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
                           )}
-                        </button>
-                      )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-                      {inquiry.status === "contacted" && (
-                        <button
-                          type="button"
-                          disabled={isProcessing}
-                          onClick={() =>
-                            handleInquiryStatus(inquiry._id, "closed")
-                          }
-                          className="flex items-center gap-1.5 rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  <p className="mt-3 text-xs leading-5 text-slate-500">
+                    {tr(
+                      "Sawirrada Legacy-ga ah lagama saari karo qaybtaan sababtoo ah lama hayo Cloudinary ID-gooda.",
+                      "Legacy images cannot be removed here because their Cloudinary IDs are unavailable.",
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* IMAGE UPLOAD */}
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ImagePlus className="h-4 w-4 text-brand-gold" />
+                    <h3 className="text-sm font-bold text-brand-navy">
+                      {isEditing
+                        ? tr("Ku dar Sawirro Cusub", "Add New Images")
+                        : tr("Sawirrada Hantida", "Property Images")}
+                    </h3>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {existingImages.length + newImages.length}/{MAX_IMAGES}
+                  </span>
+                </div>
+
+                <label
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-7 text-center transition ${
+                    errors.images
+                      ? "border-red-300 bg-red-50/50"
+                      : "border-brand-gold/40 bg-brand-silver/40 hover:border-brand-gold hover:bg-brand-silver"
+                  } ${
+                    existingImages.length + newImages.length >= MAX_IMAGES
+                      ? "cursor-not-allowed opacity-60"
+                      : ""
+                  }`}
+                >
+                  <div className="mb-3 rounded-2xl bg-white p-3 text-brand-navy shadow-sm">
+                    <Upload className="h-6 w-6" />
+                  </div>
+                  <span className="text-sm font-bold text-brand-navy">
+                    {tr(
+                      "Guji halkan si aad u doorato sawirro",
+                      "Click to select property images",
+                    )}
+                  </span>
+                  <span className="mt-1 text-xs leading-5 text-slate-500">
+                    JPG, PNG, WebP ·{" "}
+                    {tr("Ugu badnaan 5 sawir", "Maximum 5 images")} · 5MB
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={handleImageChange}
+                    disabled={
+                      existingImages.length + newImages.length >= MAX_IMAGES
+                    }
+                  />
+                </label>
+
+                {errors.images && (
+                  <p
+                    role="alert"
+                    className="mt-2 flex items-start gap-2 text-xs leading-5 text-red-600"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    {errors.images}
+                  </p>
+                )}
+
+                {newImages.length > 0 && (
+                  <div className="mt-4">
+                    <p className="mb-3 text-xs font-bold text-brand-navy">
+                      {tr("Sawirrada Cusub", "New Images")} ({newImages.length})
+                    </p>
+                    <div className="flex flex-wrap gap-3">
+                      {newImagePreviews.map((preview, index) => (
+                        <div
+                          key={`${preview.file.name}-${preview.file.lastModified}-${index}`}
+                          className="relative h-24 w-28 overflow-hidden rounded-xl border border-slate-200"
                         >
-                          {isProcessing
-                            ? tr("Waa la sugayaa...", "Please wait...")
-                            : tr("Xir codsiga", "Close Inquiry")}
-                        </button>
-                      )}
-
-                      {inquiry.status === "closed" && (
-                        <span className="text-xs font-semibold text-slate-500">
-                          {tr(
-                            "Codsigan waa la xiray.",
-                            "This inquiry has been closed.",
-                          )}
-                        </span>
-                      )}
+                          <img
+                            src={preview.url}
+                            alt={preview.file.name}
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeNewImage(index)}
+                            className="absolute right-2 top-2 rounded-lg bg-red-600 p-1.5 text-white shadow hover:bg-red-700"
+                            title={tr("Ka saar sawirkan", "Remove this image")}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </div>
-                </article>
-              );
-            })
-          )}
+                )}
+              </div>
+
+              <div className="h-px bg-slate-100" />
+
+              {/* DESCRIPTION */}
+              <Field
+                label={tr("Faahfaahin Buuxda", "Full Description")}
+                required
+                error={errors.description}
+              >
+                <textarea
+                  rows={5}
+                  value={form.description}
+                  onChange={(event) =>
+                    updateField("description", event.target.value)
+                  }
+                  maxLength={5000}
+                  placeholder={tr(
+                    "Sharaxaad ka bixi guriga ama dhulka, biyaha, korontada, waddada...",
+                    "Describe the property, water supply, electricity, road access...",
+                  )}
+                  className={`${inputClass} resize-y`}
+                />
+                <p className="mt-1 text-right text-xs text-slate-400">
+                  {form.description.length}/5000
+                </p>
+              </Field>
+
+              {isEditing && (
+                <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <p>
+                    {tr(
+                      "Marka aad kaydiso isbeddelada, hantida waxaa dib loogu celin doonaa Pending si Admin-ku u ansixiyo.",
+                      "After saving your changes, the property will return to Pending status and require admin approval again.",
+                    )}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
+                {isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetForm();
+                      setActiveTab("list");
+                    }}
+                    disabled={uploading}
+                    className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {tr("Jooji", "Cancel")}
+                  </button>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={uploading}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-navy px-6 py-3.5 text-sm font-bold text-white shadow-md transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-400"
+                >
+                  {uploading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {tr("Fadlan sug...", "Please wait...")}
+                    </>
+                  ) : isEditing ? (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" />
+                      {tr("Kaydi Isbeddelada", "Save Changes")}
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4" />
+                      {tr("Gudbi Hantida", "Submit Property")}
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* MY PROPERTIES */}
+        {activeTab === "list" && (
+          <section className="space-y-4">
+            {availabilityMessage.text && (
+              <div
+                role={availabilityMessage.type === "error" ? "alert" : "status"}
+                className={`flex items-start gap-2 rounded-xl border p-4 text-sm leading-6 ${
+                  availabilityMessage.type === "success"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-red-200 bg-red-50 text-red-700"
+                }`}
+              >
+                {availabilityMessage.type === "success" ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                {availabilityMessage.text}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-brand-navy">
+                  {tr("Hantida Aad Soo Gelisay", "Your Listed Properties")}
+                  <span className="ml-2 rounded-full bg-brand-silver px-2.5 py-1 text-xs font-bold">
+                    {myProperties.length}
+                  </span>
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {tr(
+                    "Maamul hantidaada iyo xaaladdeeda.",
+                    "Manage your listings and their status.",
+                  )}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setActiveTab("add");
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+              >
+                <PlusCircle className="h-4 w-4" />
+                {tr("Hanti Cusub", "Add Property")}
+              </button>
+            </div>
+
+            {dataLoading ? (
+              <div
+                role="status"
+                className="rounded-2xl border border-slate-200 bg-white p-10 text-center"
+              >
+                <Loader2 className="mx-auto h-7 w-7 animate-spin text-brand-gold" />
+                <p className="mt-3 text-sm text-slate-500">
+                  {tr(
+                    "Xogta waa la soo rarayaa...",
+                    "Loading your properties...",
+                  )}
+                </p>
+              </div>
+            ) : myProperties.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-silver text-brand-navy">
+                  <Building2 className="h-7 w-7" />
+                </div>
+                <h3 className="mt-4 font-bold text-brand-navy">
+                  {tr(
+                    "Weli wax hanti ah maadan soo gelin.",
+                    "You have not listed any properties yet.",
+                  )}
+                </h3>
+                <p className="mt-2 text-sm text-slate-500">
+                  {tr(
+                    "Bilow adigoo soo gelinaya hantidaada koowaad.",
+                    "Start by adding your first property.",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("add")}
+                  className="mt-5 inline-flex items-center gap-2 rounded-xl bg-brand-navy px-5 py-3 text-sm font-bold text-white hover:bg-slate-800"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  {tr("Soo Geli Hanti", "Add a Property")}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* DESKTOP TABLE */}
+                <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:block">
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead className="border-b border-slate-200 bg-brand-silver/70 text-[11px] uppercase tracking-wide text-slate-600">
+                        <tr>
+                          <th className="p-4">{tr("Hantida", "Property")}</th>
+                          <th className="p-4">{tr("Qiimaha", "Price")}</th>
+                          <th className="p-4">{tr("Xaafadda", "District")}</th>
+                          <th className="p-4">{tr("Ansixinta", "Approval")}</th>
+                          <th className="p-4">
+                            {tr("Xaaladda", "Availability")}
+                          </th>
+                          <th className="p-4 text-right">
+                            {tr("Hawlaha", "Actions")}
+                          </th>
+                        </tr>
+                      </thead>
+
+                      <tbody className="divide-y divide-slate-100">
+                        {myProperties.map((property) => (
+                          <tr
+                            key={property._id}
+                            className="transition hover:bg-slate-50/80"
+                          >
+                            <td className="p-4">
+                              <div className="flex min-w-52 items-center gap-3">
+                                <img
+                                  src={
+                                    property.images?.[0] ||
+                                    DEFAULT_PROPERTY_IMAGE
+                                  }
+                                  alt={property.title || "Property"}
+                                  onError={(event) => {
+                                    event.currentTarget.onerror = null;
+                                    event.currentTarget.src =
+                                      DEFAULT_PROPERTY_IMAGE;
+                                  }}
+                                  className="h-12 w-14 rounded-lg object-cover"
+                                />
+                                <span className="max-w-48 font-bold text-brand-navy">
+                                  {property.title}
+                                </span>
+                              </div>
+                            </td>
+
+                            <td className="whitespace-nowrap p-4 font-bold text-brand-gold">
+                              ${(Number(property.price) || 0).toLocaleString()}
+                            </td>
+
+                            <td className="p-4 text-slate-600">
+                              {property.location?.district || "—"}
+                            </td>
+
+                            <td className="p-4">
+                              <div className="space-y-2">
+                                <StatusBadge
+                                  status={property.status}
+                                  label={getStatusLabel(property.status)}
+                                />
+                                {property.status === "rejected" && (
+                                  <div className="max-w-64 rounded-lg border border-red-200 bg-red-50 p-3">
+                                    <p className="mb-1 text-xs font-bold text-red-800">
+                                      {tr(
+                                        "Sababta loo diiday:",
+                                        "Rejection reason:",
+                                      )}
+                                    </p>
+                                    <p className="whitespace-normal break-words text-xs leading-relaxed text-red-700">
+                                      {property.rejectionReason ||
+                                        tr(
+                                          "Ma jirto sabab la diiwaangeliyay.",
+                                          "No reason was recorded.",
+                                        )}
+                                    </p>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="p-4">
+                              <select
+                                value={property.availability || "available"}
+                                disabled={processingAvailabilityIds.has(
+                                  property._id,
+                                )}
+                                onChange={(event) =>
+                                  handleAvailabilityChange(
+                                    property,
+                                    event.target.value,
+                                  )
+                                }
+                                className="min-w-32 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
+                                aria-label={`${tr("Beddel xaaladda", "Change availability")} ${property.title}`}
+                              >
+                                <option value="available">
+                                  {tr("La heli karo", "Available")}
+                                </option>
+                                {property.propertyCategory !== "land" && (
+                                  <option value="rented">
+                                    {tr("La kireeyay", "Rented")}
+                                  </option>
+                                )}
+                                <option value="sold">
+                                  {tr("La iibiyay", "Sold")}
+                                </option>
+                              </select>
+                              {processingAvailabilityIds.has(property._id) && (
+                                <p className="mt-1 text-xs text-brand-gold">
+                                  {tr(
+                                    "Waa la cusboonaysiinayaa...",
+                                    "Updating...",
+                                  )}
+                                </p>
+                              )}
+                            </td>
+
+                            <td className="p-4">
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditing(property)}
+                                  className="rounded-lg p-2 text-brand-navy transition hover:bg-brand-silver"
+                                  title={tr("Wax ka beddel", "Edit")}
+                                  aria-label={`${tr("Wax ka beddel", "Edit")} ${property.title}`}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(property)}
+                                  disabled={processingDeleteIds.has(
+                                    property._id,
+                                  )}
+                                  className="rounded-lg p-2 text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                  title={tr("Tirtir", "Delete")}
+                                  aria-label={`${tr("Tirtir", "Delete")} ${property.title}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* MOBILE PROPERTY CARDS */}
+                <div className="grid grid-cols-1 gap-4 lg:hidden">
+                  {myProperties.map((property) => (
+                    <article
+                      key={property._id}
+                      className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                    >
+                      <div className="flex gap-3 p-4">
+                        <img
+                          src={property.images?.[0] || DEFAULT_PROPERTY_IMAGE}
+                          alt={property.title || "Property"}
+                          onError={(event) => {
+                            event.currentTarget.onerror = null;
+                            event.currentTarget.src = DEFAULT_PROPERTY_IMAGE;
+                          }}
+                          className="h-24 w-28 shrink-0 rounded-xl object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <h3 className="break-words font-bold text-brand-navy">
+                            {property.title}
+                          </h3>
+                          <p className="mt-1 font-bold text-brand-gold">
+                            ${(Number(property.price) || 0).toLocaleString()}
+                          </p>
+                          <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                            <MapPin className="h-3.5 w-3.5" />
+                            {property.location?.district || "—"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 border-t border-slate-100 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-500">
+                            {tr("Ansixinta", "Approval")}
+                          </span>
+                          <StatusBadge
+                            status={property.status}
+                            label={getStatusLabel(property.status)}
+                          />
+                        </div>
+
+                        {property.status === "rejected" && (
+                          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-5 text-red-700">
+                            <strong>
+                              {tr("Sababta loo diiday:", "Rejection reason:")}
+                            </strong>
+                            <p className="mt-1">
+                              {property.rejectionReason ||
+                                tr(
+                                  "Ma jirto sabab la diiwaangeliyay.",
+                                  "No reason was recorded.",
+                                )}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor={`availability-${property._id}`}
+                            className="text-xs font-semibold text-slate-500"
+                          >
+                            {tr("Xaaladda hantida", "Availability")}
+                          </label>
+                          <select
+                            id={`availability-${property._id}`}
+                            value={property.availability || "available"}
+                            disabled={processingAvailabilityIds.has(
+                              property._id,
+                            )}
+                            onChange={(event) =>
+                              handleAvailabilityChange(
+                                property,
+                                event.target.value,
+                              )
+                            }
+                            className="max-w-44 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
+                          >
+                            <option value="available">
+                              {tr("La heli karo", "Available")}
+                            </option>
+                            {property.propertyCategory !== "land" && (
+                              <option value="rented">
+                                {tr("La kireeyay", "Rented")}
+                              </option>
+                            )}
+                            <option value="sold">
+                              {tr("La iibiyay", "Sold")}
+                            </option>
+                          </select>
+                        </div>
+
+                        <div className="flex gap-2 border-t border-slate-100 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => startEditing(property)}
+                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-brand-navy transition hover:bg-brand-silver"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            {tr("Wax ka beddel", "Edit")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(property)}
+                            disabled={processingDeleteIds.has(property._id)}
+                            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-red-200 px-3 py-2.5 text-xs font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            {tr("Tirtir", "Delete")}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {/* CUSTOMER INQUIRIES */}
+        {activeTab === "inquiries" && (
+          <section className="space-y-4">
+            {inquiryActionError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                {inquiryActionError}
+              </div>
+            )}
+
+            {inquiryActionSuccess && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                {inquiryActionSuccess}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-brand-navy">
+                  {tr("Codsiyada Macaamiisha", "Customer Inquiries")}
+                  <span className="ml-2 rounded-full bg-brand-silver px-2.5 py-1 text-xs font-bold">
+                    {inquiries.length}
+                  </span>
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {tr(
+                    "Maamul fariimaha ay macaamiishu kaaga soo direen hantidaada.",
+                    "Manage messages customers have sent about your properties.",
+                  )}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={loadData}
+                disabled={dataLoading}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition hover:border-brand-gold disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`}
+                />
+                {tr("Cusboonaysii", "Refresh")}
+              </button>
+            </div>
+
+            {dataLoading ? (
+              <div
+                role="status"
+                className="rounded-2xl border border-slate-200 bg-white p-10 text-center"
+              >
+                <Loader2 className="mx-auto h-7 w-7 animate-spin text-brand-gold" />
+                <p className="mt-3 text-sm text-slate-500">
+                  {tr(
+                    "Codsiyada waa la soo rarayaa...",
+                    "Loading inquiries...",
+                  )}
+                </p>
+              </div>
+            ) : inquiries.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-silver text-brand-navy">
+                  <MessageSquare className="h-7 w-7" />
+                </div>
+                <h3 className="mt-4 font-bold text-brand-navy">
+                  {tr(
+                    "Weli wax codsi ah laguma soo dirin.",
+                    "You have not received any inquiries yet.",
+                  )}
+                </h3>
+                <p className="mt-2 text-sm text-slate-500">
+                  {tr(
+                    "Codsiyada macaamiishu halkan ayay ka muuqan doonaan.",
+                    "Customer inquiries will appear here.",
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {inquiries.map((inquiry) => {
+                  const isProcessing = processingInquiryIds.has(inquiry._id);
+
+                  return (
+                    <article
+                      key={inquiry._id}
+                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-gold/40 hover:shadow-md sm:p-5"
+                    >
+                      <div className="flex flex-col gap-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-silver text-brand-navy">
+                                <MessageSquare className="h-4 w-4" />
+                              </div>
+                              <div>
+                                <p className="font-bold text-brand-navy">
+                                  {inquiry.user?.name || "Customer"}
+                                </p>
+                                <p className="text-xs text-slate-500">
+                                  {inquiry.phone ||
+                                    inquiry.user?.phone ||
+                                    tr(
+                                      "Telefoon lama hayo",
+                                      "Phone unavailable",
+                                    )}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <StatusBadge
+                            status={inquiry.status}
+                            label={getStatusLabel(inquiry.status)}
+                          />
+                        </div>
+
+                        <div className="rounded-xl bg-brand-silver/60 p-3">
+                          <p className="text-xs font-semibold text-slate-500">
+                            {tr("Hantida:", "Property:")}
+                          </p>
+                          <p className="mt-1 text-sm font-bold text-brand-navy">
+                            {inquiry.property?.title ||
+                              tr(
+                                "Hantida lama heli karo",
+                                "Property unavailable",
+                              )}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                          <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                            <MessageSquare className="h-3.5 w-3.5 text-brand-gold" />
+                            {tr("Fariinta Macmiilka", "Customer Message")}
+                          </div>
+                          <p className="whitespace-pre-line break-words text-sm leading-6 text-slate-700">
+                            {inquiry.message}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                          <p className="flex items-center gap-1.5 text-xs text-slate-400">
+                            <CalendarDays className="h-3.5 w-3.5" />
+                            {inquiry.createdAt
+                              ? new Date(inquiry.createdAt).toLocaleString(
+                                  isEnglish ? "en-US" : "so-SO",
+                                )
+                              : tr("Taariikh lama hayo", "Date unavailable")}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {inquiry.status === "pending" && (
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  handleInquiryStatus(inquiry._id, "contacted")
+                                }
+                                className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isProcessing ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="h-4 w-4" />
+                                )}
+                                {tr("Waan la hadlay", "Mark as Contacted")}
+                              </button>
+                            )}
+
+                            {inquiry.status === "contacted" && (
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  handleInquiryStatus(inquiry._id, "closed")
+                                }
+                                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isProcessing ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <Check className="h-4 w-4" />
+                                )}
+                                {tr("Xir codsiga", "Close Inquiry")}
+                              </button>
+                            )}
+
+                            {inquiry.status === "closed" && (
+                              <span className="text-xs font-semibold text-slate-500">
+                                {tr(
+                                  "Codsigan waa la xiray.",
+                                  "This inquiry has been closed.",
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setDeleteTarget(null);
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-property-title"
+            aria-describedby="delete-property-description"
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-50 text-red-600">
+              <Trash2 className="h-7 w-7" />
+            </div>
+
+            <h2
+              id="delete-property-title"
+              className="mt-5 text-center text-lg font-bold text-brand-navy"
+            >
+              {tr("Ma hubtaa inaad tirtirto?", "Delete this property?")}
+            </h2>
+
+            <p
+              id="delete-property-description"
+              className="mt-2 text-center text-sm leading-6 text-slate-500"
+            >
+              {tr(
+                "Waxaad tirtiraysaa hantidan:",
+                "You are about to delete this property:",
+              )}
+              <strong className="mt-1 block text-brand-navy">
+                {deleteTarget.title}
+              </strong>
+              {tr(
+                " Ficilkan dib looma celin karo.",
+                " This action cannot be undone.",
+              )}
+            </p>
+
+            <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+              >
+                {tr("Jooji", "Cancel")}
+              </button>
+
+              <button
+                type="button"
+                disabled={processingDeleteIds.has(deleteTarget._id)}
+                onClick={async () => {
+                  const target = deleteTarget;
+                  setDeleteTarget(null);
+                  await handleDelete(target._id);
+                }}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-50"
+              >
+                {tr("Haa, tirtir", "Yes, delete")}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </DashboardLayout>
