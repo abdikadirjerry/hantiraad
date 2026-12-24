@@ -1,8 +1,17 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  lazy,
+  Suspense,
+} from "react";
 import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+
 import {
   LayoutDashboard,
   Building2,
@@ -11,7 +20,6 @@ import {
   XCircle,
   Trash2,
   Clock,
-  DollarSign,
   Search,
   UserCheck,
   UserX,
@@ -19,52 +27,93 @@ import {
   AlertCircle,
   CheckCircle,
   MessageSquare,
+  Wallet,
 } from "lucide-react";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  Legend,
-} from "recharts";
+
+const AdminCharts = lazy(() => import("../components/AdminCharts"));
+
+const FinancialDashboard = lazy(
+  () => import("../components/FinancialDashboard"),
+);
+
+const createInitialProcessingState = () => ({
+  properties: [],
+  users: [],
+  agents: [],
+  inquiries: [],
+});
 
 export default function AdminDashboard() {
   const { user: currentUser } = useAuth();
   const { language } = useLanguage();
 
   const isEnglish = language === "en";
-
   const tr = (somali, english) => (isEnglish ? english : somali);
 
   const [activeTab, setActiveTab] = useState("overview");
+
   const [properties, setProperties] = useState([]);
   const [users, setUsers] = useState([]);
   const [inquiries, setInquiries] = useState([]);
-  const [processingInquiryId, setProcessingInquiryId] = useState(null);
+
+  const [processing, setProcessing] = useState(createInitialProcessingState);
+
+  const processingLocksRef = useRef({
+    properties: new Set(),
+    users: new Set(),
+    agents: new Set(),
+    inquiries: new Set(),
+  });
+
   const [inquiryError, setInquiryError] = useState("");
   const [inquirySuccess, setInquirySuccess] = useState("");
   const [inquiryFilter, setInquiryFilter] = useState("all");
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+
   const [userSearch, setUserSearch] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState("all");
   const [userStatusFilter, setUserStatusFilter] = useState("all");
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [pageError, setPageError] = useState("");
   const [actionMessage, setActionMessage] = useState(null);
-  const [processingUserId, setProcessingUserId] = useState(null);
-  const [processingPropertyId, setProcessingPropertyId] = useState(null);
+
   const [rejectionModal, setRejectionModal] = useState(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectionError, setRejectionError] = useState("");
 
+  const rejectionInputRef = useRef(null);
+  const rejectionTriggerRef = useRef(null);
+  const mountedRef = useRef(false);
+
+  const showMessage = useCallback((type, message) => {
+    setActionMessage({ type, message });
+  }, []);
+
+  const setProcessingItem = useCallback((type, id, isProcessing) => {
+    const locks = processingLocksRef.current[type];
+
+    if (isProcessing) {
+      locks.add(id);
+    } else {
+      locks.delete(id);
+    }
+
+    setProcessing((previous) => ({
+      ...previous,
+      [type]: Array.from(locks),
+    }));
+  }, []);
+
+  const isProcessingItem = useCallback(
+    (type, id) => processing[type].includes(id),
+    [processing],
+  );
+
+  // Load all admin dashboard data from one source.
   const loadAdminData = useCallback(async () => {
     const [propRes, userRes, inquiryRes] = await Promise.all([
       API.get("/properties/admin/all"),
@@ -77,6 +126,7 @@ export default function AdminDashboard() {
     setInquiries(Array.isArray(inquiryRes.data) ? inquiryRes.data : []);
   }, []);
 
+  // Initial data loading.
   useEffect(() => {
     let isActive = true;
 
@@ -85,17 +135,7 @@ export default function AdminDashboard() {
       setPageError("");
 
       try {
-        const [propRes, userRes, inquiryRes] = await Promise.all([
-          API.get("/properties/admin/all"),
-          API.get("/auth/users"),
-          API.get("/inquiries/agent"),
-        ]);
-
-        if (!isActive) return;
-
-        setProperties(Array.isArray(propRes.data) ? propRes.data : []);
-        setUsers(Array.isArray(userRes.data) ? userRes.data : []);
-        setInquiries(Array.isArray(inquiryRes.data) ? inquiryRes.data : []);
+        await loadAdminData();
       } catch (error) {
         if (!isActive) return;
 
@@ -115,13 +155,21 @@ export default function AdminDashboard() {
     return () => {
       isActive = false;
     };
+  }, [loadAdminData]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
-  const showMessage = (type, message) => {
-    setActionMessage({ type, message });
-  };
+  // Refresh data without replacing the entire dashboard with a loading screen.
+  const refreshAdminData = useCallback(async () => {
+    setRefreshing(true);
+    setPageError("");
 
-  const refreshAdminData = async () => {
     try {
       await loadAdminData();
       return true;
@@ -131,25 +179,28 @@ export default function AdminDashboard() {
         error.response?.data?.message || "Xogta lama cusboonaysiin karin.",
       );
       return false;
+    } finally {
+      setRefreshing(false);
     }
-  };
+  }, [loadAdminData, showMessage]);
 
-  // Property moderation
-  const updateStatus = async (id, status) => {
+  // Property moderation.
+  const updateStatus = async (id, status, triggerElement) => {
+    if (isProcessingItem("properties", id)) return;
+
     if (status === "rejected") {
+      rejectionTriggerRef.current = triggerElement || null;
       setRejectionModal({ propertyId: id });
       setRejectionReason("");
       setRejectionError("");
       return;
     }
 
-    setProcessingPropertyId(id);
+    setProcessingItem("properties", id, true);
     setActionMessage(null);
 
     try {
-      await API.patch(`/properties/${id}/status`, {
-        status,
-      });
+      await API.patch(`/properties/${id}/status`, { status });
 
       showMessage("success", "Hantida si guul leh ayaa loo ansixiyay.");
 
@@ -160,9 +211,39 @@ export default function AdminDashboard() {
         error.response?.data?.message || "Xaaladda hantida lama beddeli karin.",
       );
     } finally {
-      setProcessingPropertyId(null);
+      setProcessingItem("properties", id, false);
     }
   };
+
+  const closeRejectionModal = useCallback(() => {
+    if (processing.properties.length > 0) return;
+
+    setRejectionModal(null);
+    setRejectionReason("");
+    setRejectionError("");
+
+    requestAnimationFrame(() => {
+      rejectionTriggerRef.current?.focus();
+    });
+  }, [processing.properties.length]);
+
+  useEffect(() => {
+    if (!rejectionModal) return;
+
+    rejectionInputRef.current?.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        closeRejectionModal();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [rejectionModal, processing.properties.length, closeRejectionModal]);
 
   const submitRejection = async (event) => {
     event.preventDefault();
@@ -178,12 +259,16 @@ export default function AdminDashboard() {
 
     if (!rejectionModal) return;
 
-    setProcessingPropertyId(rejectionModal.propertyId);
+    const propertyId = rejectionModal.propertyId;
+
+    if (isProcessingItem("properties", propertyId)) return;
+
+    setProcessingItem("properties", propertyId, true);
     setActionMessage(null);
     setRejectionError("");
 
     try {
-      await API.patch(`/properties/${rejectionModal.propertyId}/status`, {
+      await API.patch(`/properties/${propertyId}/status`, {
         status: "rejected",
         rejectionReason: trimmedReason,
       });
@@ -203,24 +288,27 @@ export default function AdminDashboard() {
           "Hantida lama diidi karin. Fadlan mar kale isku day.",
       );
     } finally {
-      setProcessingPropertyId(null);
+      setProcessingItem("properties", propertyId, false);
     }
   };
 
   const deleteProperty = async (id) => {
+    if (isProcessingItem("properties", id)) return;
+
     const confirmed = window.confirm(
       "Ma hubtaa inaad si joogto ah u tirtirto hantidan?",
     );
 
     if (!confirmed) return;
 
-    setProcessingPropertyId(id);
+    setProcessingItem("properties", id, true);
     setActionMessage(null);
 
     try {
       await API.delete(`/properties/${id}`);
 
       showMessage("success", "Hantida si guul leh ayaa loo tirtiray.");
+
       await refreshAdminData();
     } catch (error) {
       showMessage(
@@ -228,15 +316,19 @@ export default function AdminDashboard() {
         error.response?.data?.message || "Hantida lama tirtiri karin.",
       );
     } finally {
-      setProcessingPropertyId(null);
+      setProcessingItem("properties", id, false);
     }
   };
 
-  // User account management
+  // User account management.
   const toggleUserStatus = async (targetUser) => {
+    const userId = targetUser._id;
+
+    if (isProcessingItem("users", userId)) return;
+
     const nextStatus = !targetUser.isActive;
 
-    if (!nextStatus && targetUser._id === currentUser?._id) {
+    if (!nextStatus && userId === currentUser?._id) {
       showMessage(
         "error",
         "Ma deactivate-gareyn kartid account-ka aad hadda isticmaalayso.",
@@ -252,17 +344,17 @@ export default function AdminDashboard() {
 
     if (!confirmed) return;
 
-    setProcessingUserId(targetUser._id);
+    setProcessingItem("users", userId, true);
     setActionMessage(null);
 
     try {
-      const response = await API.patch(`/auth/users/${targetUser._id}/status`, {
+      const response = await API.patch(`/auth/users/${userId}/status`, {
         isActive: nextStatus,
       });
 
       setUsers((previousUsers) =>
         previousUsers.map((item) =>
-          item._id === targetUser._id
+          item._id === userId
             ? { ...item, isActive: response.data.user.isActive }
             : item,
         ),
@@ -280,12 +372,15 @@ export default function AdminDashboard() {
           "Account status-ka lama beddeli karin.",
       );
     } finally {
-      setProcessingUserId(null);
+      setProcessingItem("users", userId, false);
     }
   };
 
+  // Inquiry management.
   const updateInquiryStatus = async (id, status) => {
-    setProcessingInquiryId(id);
+    if (isProcessingItem("inquiries", id)) return;
+
+    setProcessingItem("inquiries", id, true);
     setInquiryError("");
     setInquirySuccess("");
 
@@ -310,11 +405,11 @@ export default function AdminDashboard() {
         error.response?.data?.message || "Xaaladda codsiga lama beddeli karin.",
       );
     } finally {
-      setProcessingInquiryId(null);
+      setProcessingItem("inquiries", id, false);
     }
   };
 
-  // Dashboard statistics
+  // Dashboard statistics.
   const stats = useMemo(() => {
     const pendingCount = properties.filter(
       (property) => property.status === "pending",
@@ -323,11 +418,6 @@ export default function AdminDashboard() {
     const approvedCount = properties.filter(
       (property) => property.status === "approved",
     ).length;
-
-    const totalValue = properties.reduce(
-      (total, property) => total + (Number(property.price) || 0),
-      0,
-    );
 
     const activeUsers = users.filter((item) => item.isActive !== false).length;
 
@@ -382,7 +472,6 @@ export default function AdminDashboard() {
     return {
       pendingCount,
       approvedCount,
-      totalValue,
       activeUsers,
       inactiveUsers,
       categoryData,
@@ -393,8 +482,79 @@ export default function AdminDashboard() {
     };
   }, [properties, users, inquiries]);
 
-  const COLORS = ["#047857", "#D97706"];
+  const pendingAgents = useMemo(
+    () =>
+      users.filter(
+        (item) =>
+          item.role === "agent" && item.agentApprovalStatus === "pending",
+      ),
+    [users],
+  );
 
+  const updateAgentApproval = async (agent, status) => {
+    const agentId = agent._id;
+
+    if (isProcessingItem("agents", agentId)) return;
+
+    const confirmed = window.confirm(
+      status === "approved"
+        ? tr(
+            `Ma hubtaa inaad ansixinayso codsiga ${agent.name}?`,
+            `Are you sure you want to approve ${agent.name}'s application?`,
+          )
+        : tr(
+            `Ma hubtaa inaad diidayso codsiga ${agent.name}?`,
+            `Are you sure you want to reject ${agent.name}'s application?`,
+          ),
+    );
+
+    if (!confirmed) return;
+
+    setProcessingItem("agents", agentId, true);
+    setActionMessage(null);
+
+    try {
+      const { data } = await API.patch(
+        `/auth/users/${agentId}/agent-approval`,
+        { status },
+      );
+
+      setUsers((previousUsers) =>
+        previousUsers.map((item) =>
+          item._id === agentId
+            ? { ...item, agentApprovalStatus: status }
+            : item,
+        ),
+      );
+
+      showMessage(
+        "success",
+        data.message ||
+          (status === "approved"
+            ? tr(
+                "Codsiga dilaalka waa la ansixiyey.",
+                "Agent application approved.",
+              )
+            : tr(
+                "Codsiga dilaalka waa la diiday.",
+                "Agent application rejected.",
+              )),
+      );
+    } catch (error) {
+      showMessage(
+        "error",
+        error.response?.data?.message ||
+          tr(
+            "Codsiga lama cusboonaysiin karin.",
+            "The application could not be updated.",
+          ),
+      );
+    } finally {
+      setProcessingItem("agents", agentId, false);
+    }
+  };
+
+  // Navigation items.
   const menuItems = [
     {
       id: "overview",
@@ -406,6 +566,17 @@ export default function AdminDashboard() {
       label: tr("Maamulka Hantida", "Property Management"),
       icon: Building2,
       badge: stats.pendingCount,
+    },
+    {
+      id: "agent-applications",
+      label: tr("Codsiyada Dilaallada", "Agent Applications"),
+      icon: UserCheck,
+      badge: pendingAgents.length,
+    },
+    {
+      id: "financial",
+      label: tr("Maamulka Maaliyadda", "Financial Management"),
+      icon: Wallet,
     },
     {
       id: "users",
@@ -421,50 +592,64 @@ export default function AdminDashboard() {
     },
   ];
 
-  // Property filtering
-  const filteredProperties = properties.filter((property) => {
-    const title = String(property.title || "").toLowerCase();
-    const district = String(property.location?.district || "").toLowerCase();
-    const agentName = String(property.agent?.name || "").toLowerCase();
+  // Property filtering.
+  const filteredProperties = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
 
-    const query = searchTerm.toLowerCase();
+    return properties.filter((property) => {
+      const title = String(property.title || "").toLowerCase();
+      const district = String(property.location?.district || "").toLowerCase();
+      const agentName = String(property.agent?.name || "").toLowerCase();
 
-    const matchesSearch =
-      title.includes(query) ||
-      district.includes(query) ||
-      agentName.includes(query);
+      const matchesSearch =
+        title.includes(query) ||
+        district.includes(query) ||
+        agentName.includes(query);
 
-    const matchesStatus =
-      statusFilter === "all" || property.status === statusFilter;
+      const matchesStatus =
+        statusFilter === "all" || property.status === statusFilter;
 
-    return matchesSearch && matchesStatus;
-  });
+      return matchesSearch && matchesStatus;
+    });
+  }, [properties, searchTerm, statusFilter]);
 
-  // User filtering
-  const filteredUsers = users.filter((item) => {
-    const query = userSearch.toLowerCase();
+  // User filtering.
+  const filteredUsers = useMemo(() => {
+    const query = userSearch.trim().toLowerCase();
 
-    const matchesSearch =
-      String(item.name || "")
-        .toLowerCase()
-        .includes(query) ||
-      String(item.email || "")
-        .toLowerCase()
-        .includes(query) ||
-      String(item.phone || "")
-        .toLowerCase()
-        .includes(query);
+    return users.filter((item) => {
+      const matchesSearch =
+        String(item.name || "")
+          .toLowerCase()
+          .includes(query) ||
+        String(item.email || "")
+          .toLowerCase()
+          .includes(query) ||
+        String(item.phone || "")
+          .toLowerCase()
+          .includes(query);
 
-    const matchesRole =
-      userRoleFilter === "all" || item.role === userRoleFilter;
+      const matchesRole =
+        userRoleFilter === "all" || item.role === userRoleFilter;
 
-    const matchesStatus =
-      userStatusFilter === "all" ||
-      (userStatusFilter === "active" && item.isActive !== false) ||
-      (userStatusFilter === "inactive" && item.isActive === false);
+      const matchesStatus =
+        userStatusFilter === "all" ||
+        (userStatusFilter === "active" && item.isActive !== false) ||
+        (userStatusFilter === "inactive" && item.isActive === false);
 
-    return matchesSearch && matchesRole && matchesStatus;
-  });
+      return matchesSearch && matchesRole && matchesStatus;
+    });
+  }, [users, userSearch, userRoleFilter, userStatusFilter]);
+
+  // Inquiry filtering.
+  const filteredInquiries = useMemo(
+    () =>
+      inquiries.filter(
+        (inquiry) =>
+          inquiryFilter === "all" || inquiry.status === inquiryFilter,
+      ),
+    [inquiries, inquiryFilter],
+  );
 
   const formatDate = (date) => {
     if (!date) return "—";
@@ -494,9 +679,9 @@ export default function AdminDashboard() {
             }`}
           >
             {actionMessage.type === "success" ? (
-              <CheckCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <CheckCircle className="mt-0.5 h-5 w-5 shrink-0" />
             ) : (
-              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             )}
 
             <p className="text-sm font-medium">{actionMessage.message}</p>
@@ -505,7 +690,7 @@ export default function AdminDashboard() {
               type="button"
               onClick={() => setActionMessage(null)}
               className="ml-auto text-sm font-bold"
-              aria-label="Close message"
+              aria-label={tr("Xir fariinta", "Close message")}
             >
               ×
             </button>
@@ -521,229 +706,151 @@ export default function AdminDashboard() {
 
             <button
               type="button"
-              onClick={() => {
-                setPageError("");
-                setLoading(true);
-
-                refreshAdminData().finally(() => {
-                  setLoading(false);
-                });
-              }}
-              className="mt-3 inline-flex items-center gap-2 font-bold underline"
+              disabled={refreshing}
+              onClick={refreshAdminData}
+              className="mt-3 inline-flex items-center gap-2 font-bold underline disabled:opacity-50"
             >
-              <RefreshCw className="w-4 h-4" />
-              Mar kale isku day
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+              />
+              {tr("Mar kale isku day", "Try again")}
             </button>
           </div>
         )}
 
         {loading ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-12 flex flex-col items-center justify-center">
-            <RefreshCw className="w-8 h-8 animate-spin text-emerald-600" />
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-12">
+            <RefreshCw className="h-8 w-8 animate-spin text-emerald-600" />
             <p className="mt-4 text-sm text-slate-500">
-              Dashboard-ka waa la soo gelinayaa...
+              {tr(
+                "Dashboard-ka waa la soo gelinayaa...",
+                "Loading dashboard...",
+              )}
             </p>
           </div>
         ) : (
           <>
-            {/* TAB 1: OVERVIEW & CHARTS */}
-            {activeTab === "overview" && (
-              <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                  {/* Total Properties */}
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500 uppercase">
-                        {tr("Wadarta Hantida", "Total Properties")}
-                      </p>
-
-                      <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                        {properties.length}
-                      </p>
-                    </div>
-
-                    <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
-                      <Building2 className="w-6 h-6" />
-                    </div>
-                  </div>
-
-                  {/* Awaiting Approval */}
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500 uppercase">
-                        {tr("Sugaya Ansixin", "Awaiting Approval")}
-                      </p>
-
-                      <p className="text-3xl font-extrabold text-amber-600 mt-1">
-                        {stats.pendingCount}
-                      </p>
-                    </div>
-
-                    <div className="bg-amber-50 p-3.5 rounded-xl text-amber-600">
-                      <Clock className="w-6 h-6" />
-                    </div>
-                  </div>
-
-                  {/* Total Users */}
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500 uppercase">
-                        {tr("Isticmaalayaasha", "Total Users")}
-                      </p>
-
-                      <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                        {users.length}
-                      </p>
-
-                      <p className="text-xs text-emerald-700 mt-1">
-                        {stats.activeUsers} {tr("firfircoon", "active")}
-                      </p>
-                    </div>
-
-                    <div className="bg-sky-50 p-3.5 rounded-xl text-sky-600">
-                      <Users className="w-6 h-6" />
-                    </div>
-                  </div>
-
-                  {/* Total Property Value */}
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-500 uppercase">
-                        {tr("Wadarta Qiimaha Hantida", "Total Property Value")}
-                      </p>
-
-                      <p className="text-2xl font-extrabold text-emerald-700 mt-1">
-                        ${stats.totalValue.toLocaleString()}
-                      </p>
-
-                      <p className="text-xs text-slate-400 mt-1">
-                        {tr(
-                          "Isku darka qiimaha kirada iyo iibka",
-                          "Combined value of rental and sale listings",
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="bg-emerald-50 p-3.5 rounded-xl text-emerald-700">
-                      <DollarSign className="w-6 h-6" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Charts */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Properties by Category */}
-                  <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 className="font-bold text-slate-800 mb-4">
-                      {tr(
-                        "Tirada Hantida Nooc Kasta",
-                        "Properties by Category",
-                      )}
-                    </h3>
-
-                    <div className="h-72">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={stats.categoryData}>
-                          <XAxis
-                            dataKey="name"
-                            stroke="#64748b"
-                            fontSize={12}
-                          />
-
-                          <YAxis
-                            allowDecimals={false}
-                            stroke="#64748b"
-                            fontSize={12}
-                          />
-
-                          <Tooltip />
-
-                          <Bar
-                            dataKey="count"
-                            fill="#047857"
-                            radius={[8, 8, 0, 0]}
-                          />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  {/* Rent vs Sale Distribution */}
-                  <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-                    <h3 className="font-bold text-slate-800 mb-4">
-                      {tr("Saamiga Kiro vs. Iib", "Rent vs. Sale Distribution")}
-                    </h3>
-
-                    <div className="h-72">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={stats.typeData}
-                            dataKey="value"
-                            nameKey="name"
-                            cx="50%"
-                            cy="50%"
-                            outerRadius={90}
-                            label
-                          >
-                            {stats.typeData.map((item, index) => (
-                              <Cell
-                                key={item.name}
-                                fill={COLORS[index % COLORS.length]}
-                              />
-                            ))}
-                          </Pie>
-
-                          <Tooltip />
-                          <Legend />
-                        </PieChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                </div>
+            {refreshing && (
+              <div
+                role="status"
+                className="flex items-center gap-2 text-sm text-slate-500"
+              >
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                {tr("Xogta waa la cusboonaysiinayaa...", "Refreshing data...")}
               </div>
             )}
 
-            {/* TAB 2: PROPERTIES MANAGEMENT */}
-            {activeTab === "properties" && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row gap-3 justify-between">
-                  <div className="relative flex-1 max-w-md">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            {/* OVERVIEW & CHARTS */}
+            {activeTab === "overview" && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-500">
+                        {tr("Wadarta Hantida", "Total Properties")}
+                      </p>
+                      <p className="mt-1 text-3xl font-extrabold text-slate-900">
+                        {properties.length}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-700">
+                      <Building2 className="h-6 w-6" />
+                    </div>
+                  </div>
 
+                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-500">
+                        {tr("Sugaya Ansixin", "Awaiting Approval")}
+                      </p>
+                      <p className="mt-1 text-3xl font-extrabold text-amber-600">
+                        {stats.pendingCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-amber-50 p-3.5 text-amber-600">
+                      <Clock className="h-6 w-6" />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-500">
+                        {tr("Isticmaalayaasha", "Total Users")}
+                      </p>
+                      <p className="mt-1 text-3xl font-extrabold text-slate-900">
+                        {users.length}
+                      </p>
+                      <p className="mt-1 text-xs text-emerald-700">
+                        {stats.activeUsers} {tr("firfircoon", "active")}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-sky-50 p-3.5 text-sky-600">
+                      <Users className="h-6 w-6" />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div>
+                      <p className="text-xs font-semibold uppercase text-slate-500">
+                        {tr("Hantida La Ansixiyay", "Approved Properties")}
+                      </p>
+                      <p className="mt-1 text-3xl font-extrabold text-emerald-700">
+                        {stats.approvedCount}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {tr(
+                          "Hantida maamulka ansixiyay",
+                          "Properties approved by admin",
+                        )}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-700">
+                      <CheckCircle2 className="h-6 w-6" />
+                    </div>
+                  </div>
+                </div>
+
+                <Suspense
+                  fallback={
+                    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                      {[1, 2].map((item) => (
+                        <div
+                          key={item}
+                          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+                        >
+                          <div className="mb-6 h-5 w-40 animate-pulse rounded bg-slate-100" />
+                          <div className="h-72 animate-pulse rounded-xl bg-slate-50" />
+                        </div>
+                      ))}
+                    </div>
+                  }
+                >
+                  <AdminCharts stats={stats} tr={tr} />
+                </Suspense>
+              </div>
+            )}
+
+            {/* PROPERTY MANAGEMENT */}
+            {activeTab === "properties" && (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row">
+                  <div className="relative max-w-md flex-1">
+                    <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                     <input
                       type="text"
                       placeholder={tr(
                         "Raadi hanti, xaafad, ama magaca dilaalka...",
                         "Search property, district, or agent name...",
                       )}
-                      className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
+                      className="w-full rounded-xl border border-slate-300 py-2 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                       value={searchTerm}
                       onChange={(event) => setSearchTerm(event.target.value)}
                     />
-
-                    <select
-                      className="border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"
-                      value={statusFilter}
-                      onChange={(event) => setStatusFilter(event.target.value)}
-                    >
-                      <option value="all">
-                        {tr("Dhammaan Xaaladaha", "All Statuses")}
-                      </option>
-                      <option value="pending">
-                        {tr("Sugaya Ansixin", "Pending")}
-                      </option>
-                      <option value="approved">
-                        {tr("La Ansixiyay", "Approved")}
-                      </option>
-                      <option value="rejected">
-                        {tr("La Diiday", "Rejected")}
-                      </option>
-                    </select>
                   </div>
 
                   <select
-                    className="border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none"
+                    aria-label={tr("Xaaladda hantida", "Property status")}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
                     value={statusFilter}
                     onChange={(event) => setStatusFilter(event.target.value)}
                   >
@@ -763,8 +870,8 @@ export default function AdminDashboard() {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+                  <table className="w-full border-collapse text-left">
+                    <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
                       <tr>
                         <th className="p-4">{tr("Hantida", "Property")}</th>
                         <th className="p-4">{tr("Dilaalka", "Agent")}</th>
@@ -778,8 +885,10 @@ export default function AdminDashboard() {
 
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {filteredProperties.map((property) => {
-                        const isProcessing =
-                          processingPropertyId === property._id;
+                        const isProcessing = isProcessingItem(
+                          "properties",
+                          property._id,
+                        );
 
                         return (
                           <tr
@@ -787,14 +896,20 @@ export default function AdminDashboard() {
                             className="hover:bg-slate-50/80"
                           >
                             <td className="p-4">
-                              <div className="flex items-center gap-3 min-w-56">
+                              <div className="flex min-w-56 items-center gap-3">
                                 <img
                                   src={
                                     property.images?.[0] ||
                                     "https://placehold.co/60x60?text=No+Image"
                                   }
                                   alt={property.title || "Property"}
-                                  className="w-12 h-12 rounded-lg object-cover"
+                                  loading="lazy"
+                                  onError={(event) => {
+                                    event.currentTarget.onerror = null;
+                                    event.currentTarget.src =
+                                      "https://placehold.co/60x60?text=No+Image";
+                                  }}
+                                  className="h-12 w-12 rounded-lg object-cover"
                                 />
 
                                 <div>
@@ -818,13 +933,13 @@ export default function AdminDashboard() {
                               </p>
                             </td>
 
-                            <td className="p-4 font-bold text-emerald-700 whitespace-nowrap">
+                            <td className="whitespace-nowrap p-4 font-bold text-emerald-700">
                               ${(Number(property.price) || 0).toLocaleString()}
                             </td>
 
                             <td className="p-4">
                               <span
-                                className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                                className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
                                   property.status === "approved"
                                     ? "bg-emerald-100 text-emerald-700"
                                     : property.status === "rejected"
@@ -843,13 +958,13 @@ export default function AdminDashboard() {
 
                               {property.status === "rejected" &&
                                 property.rejectionReason && (
-                                  <p className="mt-2 text-xs text-red-600 max-w-48">
+                                  <p className="mt-2 max-w-48 text-xs text-red-600">
                                     {property.rejectionReason}
                                   </p>
                                 )}
                             </td>
 
-                            <td className="p-4 text-right whitespace-nowrap">
+                            <td className="whitespace-nowrap p-4 text-right">
                               <div className="flex justify-end gap-1.5">
                                 <button
                                   type="button"
@@ -861,12 +976,16 @@ export default function AdminDashboard() {
                                     updateStatus(property._id, "approved")
                                   }
                                   title={tr("Ansixi", "Approve")}
-                                  className="p-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                  aria-label={tr(
+                                    `Ansixi ${property.title || "hantida"}`,
+                                    `Approve ${property.title || "property"}`,
+                                  )}
+                                  className="rounded-lg bg-emerald-50 p-2 text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                                 >
                                   {isProcessing ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                    <RefreshCw className="h-4 w-4 animate-spin" />
                                   ) : (
-                                    <CheckCircle2 className="w-4 h-4" />
+                                    <CheckCircle2 className="h-4 w-4" />
                                   )}
                                 </button>
 
@@ -876,13 +995,21 @@ export default function AdminDashboard() {
                                     isProcessing ||
                                     property.status === "rejected"
                                   }
-                                  onClick={() =>
-                                    updateStatus(property._id, "rejected")
+                                  onClick={(event) =>
+                                    updateStatus(
+                                      property._id,
+                                      "rejected",
+                                      event.currentTarget,
+                                    )
                                   }
                                   title={tr("Diid", "Reject")}
-                                  className="p-2 bg-amber-50 text-amber-700 hover:bg-amber-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                  aria-label={tr(
+                                    `Diid ${property.title || "hantida"}`,
+                                    `Reject ${property.title || "property"}`,
+                                  )}
+                                  className="rounded-lg bg-amber-50 p-2 text-amber-700 transition hover:bg-amber-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                                 >
-                                  <XCircle className="w-4 h-4" />
+                                  <XCircle className="h-4 w-4" />
                                 </button>
 
                                 <button
@@ -890,9 +1017,13 @@ export default function AdminDashboard() {
                                   disabled={isProcessing}
                                   onClick={() => deleteProperty(property._id)}
                                   title={tr("Tirtir", "Delete")}
-                                  className="p-2 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                                  aria-label={tr(
+                                    `Tirtir ${property.title || "hantida"}`,
+                                    `Delete ${property.title || "property"}`,
+                                  )}
+                                  className="rounded-lg bg-red-50 p-2 text-red-700 transition hover:bg-red-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
                               </div>
                             </td>
@@ -919,7 +1050,7 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {/* TAB: INQUIRY MANAGEMENT */}
+            {/* INQUIRY MANAGEMENT */}
             {activeTab === "inquiries" && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -957,7 +1088,6 @@ export default function AdminDashboard() {
                       {tr("Dhammaan Codsiyada", "All Inquiries")} (
                       {inquiries.length})
                     </h2>
-
                     <p className="mt-1 text-sm text-slate-500">
                       {tr(
                         "Maamul codsiyada ay macaamiishu u direen dilaallada.",
@@ -967,6 +1097,7 @@ export default function AdminDashboard() {
                   </div>
 
                   <select
+                    aria-label={tr("Filter codsiyada", "Filter inquiries")}
                     value={inquiryFilter}
                     onChange={(event) => setInquiryFilter(event.target.value)}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
@@ -1000,10 +1131,7 @@ export default function AdminDashboard() {
                   </div>
                 )}
 
-                {inquiries.filter(
-                  (inquiry) =>
-                    inquiryFilter === "all" || inquiry.status === inquiryFilter,
-                ).length === 0 ? (
+                {filteredInquiries.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-500">
                     {tr(
                       "Wax codsi ah lagama helin xaaladdan.",
@@ -1011,182 +1139,366 @@ export default function AdminDashboard() {
                     )}
                   </div>
                 ) : (
-                  inquiries
-                    .filter(
-                      (inquiry) =>
-                        inquiryFilter === "all" ||
-                        inquiry.status === inquiryFilter,
-                    )
-                    .map((inquiry) => {
-                      const isProcessing = processingInquiryId === inquiry._id;
+                  filteredInquiries.map((inquiry) => {
+                    const isProcessing = isProcessingItem(
+                      "inquiries",
+                      inquiry._id,
+                    );
 
-                      return (
-                        <article
-                          key={inquiry._id}
-                          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-                        >
-                          <div className="flex flex-col justify-between gap-4 lg:flex-row">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="font-bold text-slate-900">
-                                  {inquiry.user?.name ||
-                                    tr("Macmiil", "Customer")}
-                                </h3>
+                    return (
+                      <article
+                        key={inquiry._id}
+                        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                      >
+                        <div className="flex flex-col justify-between gap-4 lg:flex-row">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-bold text-slate-900">
+                                {inquiry.user?.name ||
+                                  tr("Macmiil", "Customer")}
+                              </h3>
 
-                                <span className="text-sm text-slate-500">
-                                  {inquiry.user?.email || ""}
-                                </span>
+                              <span className="text-sm text-slate-500">
+                                {inquiry.user?.email || ""}
+                              </span>
 
-                                <span
-                                  className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
-                                    inquiry.status === "pending"
-                                      ? "bg-amber-100 text-amber-700"
-                                      : inquiry.status === "contacted"
-                                        ? "bg-sky-100 text-sky-700"
-                                        : "bg-slate-100 text-slate-700"
-                                  }`}
-                                >
-                                  {inquiry.status === "pending"
-                                    ? tr("Sugaya", "Pending")
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                                  inquiry.status === "pending"
+                                    ? "bg-amber-100 text-amber-700"
                                     : inquiry.status === "contacted"
-                                      ? tr("Lala Xiriiray", "Contacted")
-                                      : inquiry.status === "closed"
-                                        ? tr("La Xiray", "Closed")
-                                        : tr("Lama yaqaan", "Unknown")}
-                                </span>
-                              </div>
+                                      ? "bg-sky-100 text-sky-700"
+                                      : "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {inquiry.status === "pending"
+                                  ? tr("Sugaya", "Pending")
+                                  : inquiry.status === "contacted"
+                                    ? tr("Lala Xiriiray", "Contacted")
+                                    : inquiry.status === "closed"
+                                      ? tr("La Xiray", "Closed")
+                                      : tr("Lama yaqaan", "Unknown")}
+                              </span>
+                            </div>
 
-                              <div className="mt-2 grid grid-cols-1 gap-1 text-sm text-slate-600 sm:grid-cols-2">
-                                <p>
-                                  {tr(
-                                    "Telefoonka Macmiilka:",
-                                    "Customer Phone:",
-                                  )}{" "}
-                                  <strong className="text-slate-900">
-                                    {inquiry.phone ||
-                                      inquiry.user?.phone ||
-                                      "—"}
-                                  </strong>
-                                </p>
-                                <p>
-                                  {tr("Dilaal:", "Agent:")}{" "}
-                                  <strong className="text-slate-900">
-                                    {inquiry.agent?.name || "—"}
-                                  </strong>
-                                </p>
-                                <p className="sm:col-span-2">
-                                  {tr("Hanti:", "Property:")}{" "}
-                                  <strong className="text-slate-900">
-                                    {inquiry.property?.title ||
-                                      tr(
-                                        "Hantida lama heli karo",
-                                        "Property unavailable",
-                                      )}
-                                  </strong>
-                                </p>
-                              </div>
+                            <div className="mt-2 grid grid-cols-1 gap-1 text-sm text-slate-600 sm:grid-cols-2">
+                              <p>
+                                {tr("Telefoonka Macmiilka:", "Customer Phone:")}{" "}
+                                <strong className="text-slate-900">
+                                  {inquiry.phone || inquiry.user?.phone || "—"}
+                                </strong>
+                              </p>
 
-                              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-                                {inquiry.message}
-                              </div>
+                              <p>
+                                {tr("Dilaal:", "Agent:")}{" "}
+                                <strong className="text-slate-900">
+                                  {inquiry.agent?.name || "—"}
+                                </strong>
+                              </p>
 
-                              <p className="mt-2 text-xs text-slate-400">
-                                {formatDate(inquiry.createdAt)}
+                              <p className="sm:col-span-2">
+                                {tr("Hanti:", "Property:")}{" "}
+                                <strong className="text-slate-900">
+                                  {inquiry.property?.title ||
+                                    tr(
+                                      "Hantida lama heli karo",
+                                      "Property unavailable",
+                                    )}
+                                </strong>
                               </p>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end">
-                              {inquiry.status === "pending" && (
-                                <button
-                                  type="button"
-                                  disabled={isProcessing}
-                                  onClick={() =>
-                                    updateInquiryStatus(
-                                      inquiry._id,
-                                      "contacted",
-                                    )
-                                  }
-                                  className="rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                                >
-                                  {isProcessing
-                                    ? tr("Waa la fulinayaa...", "Processing...")
-                                    : tr(
-                                        "Calaamadee in lala xiriiray",
-                                        "Mark Contacted",
-                                      )}
-                                </button>
-                              )}
-
-                              {inquiry.status === "contacted" && (
-                                <button
-                                  type="button"
-                                  disabled={isProcessing}
-                                  onClick={() =>
-                                    updateInquiryStatus(inquiry._id, "closed")
-                                  }
-                                  className="rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-                                >
-                                  {isProcessing
-                                    ? tr("Waa la fulinayaa...", "Processing...")
-                                    : tr("Xir Codsiga", "Close Inquiry")}
-                                </button>
-                              )}
-
-                              {inquiry.status === "closed" && (
-                                <span className="text-xs font-semibold text-slate-500">
-                                  {tr("Codsiga waa la xiray", "Inquiry closed")}
-                                </span>
-                              )}
+                            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                              {inquiry.message}
                             </div>
+
+                            <p className="mt-2 text-xs text-slate-400">
+                              {formatDate(inquiry.createdAt)}
+                            </p>
                           </div>
-                        </article>
-                      );
-                    })
+
+                          <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end">
+                            {inquiry.status === "pending" && (
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  updateInquiryStatus(inquiry._id, "contacted")
+                                }
+                                className="rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                              >
+                                {isProcessing
+                                  ? tr("Waa la fulinayaa...", "Processing...")
+                                  : tr(
+                                      "Calaamadee in lala xiriiray",
+                                      "Mark Contacted",
+                                    )}
+                              </button>
+                            )}
+
+                            {inquiry.status === "contacted" && (
+                              <button
+                                type="button"
+                                disabled={isProcessing}
+                                onClick={() =>
+                                  updateInquiryStatus(inquiry._id, "closed")
+                                }
+                                className="rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                              >
+                                {isProcessing
+                                  ? tr("Waa la fulinayaa...", "Processing...")
+                                  : tr("Xir Codsiga", "Close Inquiry")}
+                              </button>
+                            )}
+
+                            {inquiry.status === "closed" && (
+                              <span className="text-xs font-semibold text-slate-500">
+                                {tr("Codsiga waa la xiray", "Inquiry closed")}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
                 )}
               </div>
             )}
 
-            {/* TAB 3: USERS MANAGEMENT */}
+            {/* AGENT APPLICATIONS */}
+            {activeTab === "agent-applications" && (
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="rounded-xl border border-amber-200 bg-white p-4">
+                    <p className="text-sm text-amber-700">
+                      {tr("Codsiyada Sugaya", "Pending Applications")}
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-amber-700">
+                      {pendingAgents.length}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
+                    <p className="text-sm text-emerald-700">
+                      {tr("Dilaallada La Ansixiyey", "Approved Agents")}
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                      {
+                        users.filter(
+                          (item) =>
+                            item.role === "agent" &&
+                            item.agentApprovalStatus === "approved",
+                        ).length
+                      }
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-red-200 bg-white p-4">
+                    <p className="text-sm text-red-700">
+                      {tr("Codsiyada La Diiday", "Rejected Applications")}
+                    </p>
+                    <p className="mt-1 text-2xl font-bold text-red-700">
+                      {
+                        users.filter(
+                          (item) =>
+                            item.role === "agent" &&
+                            item.agentApprovalStatus === "rejected",
+                        ).length
+                      }
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="border-b border-slate-200 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-bold text-slate-800">
+                          {tr(
+                            "Codsiyada Dilaallada Cusub",
+                            "New Agent Applications",
+                          )}
+                        </h3>
+                        <p className="mt-1 text-sm text-slate-500">
+                          {tr(
+                            "Hubi xogta codsadaha ka hor intaadan ansixin ama diidin.",
+                            "Review applicant details before approving or rejecting.",
+                          )}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={refreshing}
+                        onClick={refreshAdminData}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-4 w-4 ${
+                            refreshing ? "animate-spin" : ""
+                          }`}
+                        />
+                        {tr("Cusboonaysii", "Refresh")}
+                      </button>
+                    </div>
+                  </div>
+
+                  {pendingAgents.length === 0 ? (
+                    <div className="px-6 py-14 text-center">
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+                        <CheckCircle2 className="h-6 w-6" />
+                      </div>
+                      <h4 className="font-bold text-slate-800">
+                        {tr(
+                          "Ma jiraan codsiyo sugaya",
+                          "No pending applications",
+                        )}
+                      </h4>
+                      <p className="mt-1 text-sm text-slate-500">
+                        {tr(
+                          "Dhammaan codsiyada dilaallada waa la eegay.",
+                          "All agent applications have been reviewed.",
+                        )}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {pendingAgents.map((agent) => {
+                        const isProcessing = isProcessingItem(
+                          "agents",
+                          agent._id,
+                        );
+
+                        return (
+                          <article key={agent._id} className="p-5">
+                            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h4 className="font-bold text-slate-900">
+                                    {agent.name ||
+                                      tr("Magac lama hayo", "Name unavailable")}
+                                  </h4>
+                                  <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                                    {tr("Sugaya", "Pending")}
+                                  </span>
+                                </div>
+
+                                <div className="mt-2 grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
+                                  <p>
+                                    {tr("Email:", "Email:")}{" "}
+                                    {agent.email || "—"}
+                                  </p>
+                                  <p>
+                                    {tr("Telefoon:", "Phone:")}{" "}
+                                    {agent.phone || "—"}
+                                  </p>
+                                  <p>
+                                    {tr("La diiwaangeliyey:", "Registered:")}{" "}
+                                    {formatDate(agent.createdAt)}
+                                  </p>
+                                  <p>
+                                    {tr("Nooca akoonka:", "Account type:")}{" "}
+                                    {tr("Dilaal", "Agent")}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() =>
+                                    updateAgentApproval(agent, "approved")
+                                  }
+                                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {isProcessing ? (
+                                    <RefreshCw className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="h-4 w-4" />
+                                  )}
+                                  {tr("Ansixi", "Approve")}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={isProcessing}
+                                  onClick={() =>
+                                    updateAgentApproval(agent, "rejected")
+                                  }
+                                  className="inline-flex items-center gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  <XCircle className="h-4 w-4" />
+                                  {tr("Diid", "Reject")}
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* FINANCIAL MANAGEMENT */}
+            {activeTab === "financial" && (
+              <Suspense
+                fallback={
+                  <div className="flex min-h-[300px] items-center justify-center">
+                    <div className="text-sm font-medium text-slate-500">
+                      {tr(
+                        "Waa la soo rarayaa...",
+                        "Loading financial dashboard...",
+                      )}
+                    </div>
+                  </div>
+                }
+              >
+                <FinancialDashboard language={language} />
+              </Suspense>
+            )}
+
+            {/* USER MANAGEMENT */}
             {activeTab === "users" && (
               <div className="space-y-5">
-                {/* User statistics */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
                     <p className="text-sm text-slate-500">
                       {tr("Dhammaan Isticmaalayaasha", "Total Users")}
                     </p>
-                    <p className="text-2xl font-bold text-slate-900 mt-1">
+                    <p className="mt-1 text-2xl font-bold text-slate-900">
                       {users.length}
                     </p>
                   </div>
 
-                  <div className="bg-white rounded-xl border border-emerald-200 p-4">
+                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
                     <p className="text-sm text-emerald-700">
                       {tr("Akoonnada Firfircoon", "Active Accounts")}
                     </p>
-                    <p className="text-2xl font-bold text-emerald-700 mt-1">
+                    <p className="mt-1 text-2xl font-bold text-emerald-700">
                       {stats.activeUsers}
                     </p>
                   </div>
 
-                  <div className="bg-white rounded-xl border border-red-200 p-4">
+                  <div className="rounded-xl border border-red-200 bg-white p-4">
                     <p className="text-sm text-red-700">
                       {tr("Akoonnada Aan Firfircoonayn", "Inactive Accounts")}
                     </p>
-                    <p className="text-2xl font-bold text-red-700 mt-1">
+                    <p className="mt-1 text-2xl font-bold text-red-700">
                       {stats.inactiveUsers}
                     </p>
                   </div>
                 </div>
 
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="p-5 border-b border-slate-200 space-y-4">
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="space-y-4 border-b border-slate-200 p-5">
                     <div>
                       <h3 className="font-bold text-slate-800">
                         {tr("Maamulka Isticmaalayaasha", "User Management")}
                       </h3>
-
-                      <p className="text-sm text-slate-500 mt-1">
+                      <p className="mt-1 text-sm text-slate-500">
                         {tr(
                           "Maamul akoonnada iyo xaaladda isticmaalayaasha.",
                           "Manage user accounts and their status.",
@@ -1194,10 +1506,9 @@ export default function AdminDashboard() {
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                       <div className="relative">
-                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-
+                        <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                         <input
                           type="text"
                           placeholder={tr(
@@ -1208,16 +1519,17 @@ export default function AdminDashboard() {
                           onChange={(event) =>
                             setUserSearch(event.target.value)
                           }
-                          className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-xl text-sm outline-none focus:border-emerald-600"
+                          className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                         />
                       </div>
 
                       <select
+                        aria-label={tr("Doorka", "Role")}
                         value={userRoleFilter}
                         onChange={(event) =>
                           setUserRoleFilter(event.target.value)
                         }
-                        className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
+                        className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
                           {tr("Dhammaan Doorarka", "All Roles")}
@@ -1228,11 +1540,12 @@ export default function AdminDashboard() {
                       </select>
 
                       <select
+                        aria-label={tr("Xaaladda account-ka", "Account status")}
                         value={userStatusFilter}
                         onChange={(event) =>
                           setUserStatusFilter(event.target.value)
                         }
-                        className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
+                        className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
                           {tr("Dhammaan Akoonnada", "All Accounts")}
@@ -1247,7 +1560,7 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  <div className="px-5 py-3 bg-slate-50 border-b border-slate-200">
+                  <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
                     <p className="text-xs font-medium text-slate-500">
                       {tr("Waxaa la helay", "Found")} {filteredUsers.length}{" "}
                       {tr("isticmaale.", "users.")}
@@ -1255,8 +1568,8 @@ export default function AdminDashboard() {
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-sm">
-                      <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
                         <tr>
                           <th className="p-4">{tr("Magaca", "Name")}</th>
                           <th className="p-4">{tr("Iimayl", "Email")}</th>
@@ -1275,9 +1588,11 @@ export default function AdminDashboard() {
                       <tbody className="divide-y divide-slate-100">
                         {filteredUsers.map((item) => {
                           const isCurrentUser = item._id === currentUser?._id;
-
                           const isActive = item.isActive !== false;
-                          const isProcessing = processingUserId === item._id;
+                          const isProcessing = isProcessingItem(
+                            "users",
+                            item._id,
+                          );
 
                           return (
                             <tr key={item._id} className="hover:bg-slate-50">
@@ -1285,9 +1600,8 @@ export default function AdminDashboard() {
                                 <p className="font-bold text-slate-900">
                                   {item.name || tr("Lama yaqaan", "Unknown")}
                                 </p>
-
                                 {isCurrentUser && (
-                                  <span className="text-xs text-emerald-700 font-medium">
+                                  <span className="text-xs font-medium text-emerald-700">
                                     {tr("Akoonkaaga", "Your account")}
                                   </span>
                                 )}
@@ -1297,13 +1611,13 @@ export default function AdminDashboard() {
                                 {item.email || "—"}
                               </td>
 
-                              <td className="p-4 text-slate-600 whitespace-nowrap">
+                              <td className="whitespace-nowrap p-4 text-slate-600">
                                 {item.phone || "—"}
                               </td>
 
                               <td className="p-4">
                                 <span
-                                  className={`px-2.5 py-1 rounded-full text-xs font-bold uppercase ${
+                                  className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
                                     item.role === "admin"
                                       ? "bg-amber-100 text-amber-800"
                                       : item.role === "agent"
@@ -1323,14 +1637,14 @@ export default function AdminDashboard() {
 
                               <td className="p-4">
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
                                     isActive
                                       ? "bg-emerald-100 text-emerald-700"
                                       : "bg-red-100 text-red-700"
                                   }`}
                                 >
                                   <span
-                                    className={`w-1.5 h-1.5 rounded-full ${
+                                    className={`h-1.5 w-1.5 rounded-full ${
                                       isActive ? "bg-emerald-600" : "bg-red-600"
                                     }`}
                                   />
@@ -1340,7 +1654,7 @@ export default function AdminDashboard() {
                                 </span>
                               </td>
 
-                              <td className="p-4 text-slate-500 whitespace-nowrap">
+                              <td className="whitespace-nowrap p-4 text-slate-500">
                                 {formatDate(item.createdAt)}
                               </td>
 
@@ -1365,18 +1679,18 @@ export default function AdminDashboard() {
                                             "Activate account",
                                           )
                                   }
-                                  className={`inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                                  className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                                     isActive
                                       ? "bg-red-50 text-red-700 hover:bg-red-600 hover:text-white"
                                       : "bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white"
                                   }`}
                                 >
                                   {isProcessing ? (
-                                    <RefreshCw className="w-4 h-4 animate-spin" />
+                                    <RefreshCw className="h-4 w-4 animate-spin" />
                                   ) : isActive ? (
-                                    <UserX className="w-4 h-4" />
+                                    <UserX className="h-4 w-4" />
                                   ) : (
-                                    <UserCheck className="w-4 h-4" />
+                                    <UserCheck className="h-4 w-4" />
                                   )}
 
                                   {isProcessing
@@ -1412,20 +1726,44 @@ export default function AdminDashboard() {
           </>
         )}
       </div>
+
+      {/* PROPERTY REJECTION MODAL */}
       {rejectionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              processing.properties.length === 0
+            ) {
+              closeRejectionModal();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rejection-modal-title"
+            aria-describedby="rejection-modal-description"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+          >
             <div className="mb-5 flex items-start justify-between">
               <div>
                 <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-red-100 text-red-600">
                   <AlertCircle className="h-6 w-6" />
                 </div>
 
-                <h2 className="text-xl font-bold text-slate-900">
+                <h2
+                  id="rejection-modal-title"
+                  className="text-xl font-bold text-slate-900"
+                >
                   {tr("Diidmada Hantida", "Reject Property")}
                 </h2>
 
-                <p className="mt-1 text-sm text-slate-500">
+                <p
+                  id="rejection-modal-description"
+                  className="mt-1 text-sm text-slate-500"
+                >
                   {tr(
                     "Sharax sababta hantidan aan loo ansixin karin.",
                     "Explain why this property cannot be approved.",
@@ -1435,12 +1773,8 @@ export default function AdminDashboard() {
 
               <button
                 type="button"
-                disabled={processingPropertyId !== null}
-                onClick={() => {
-                  setRejectionModal(null);
-                  setRejectionReason("");
-                  setRejectionError("");
-                }}
+                disabled={processing.properties.length > 0}
+                onClick={closeRejectionModal}
                 className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
                 aria-label={tr("Xir daaqadda", "Close modal")}
               >
@@ -1457,6 +1791,7 @@ export default function AdminDashboard() {
               </label>
 
               <textarea
+                ref={rejectionInputRef}
                 id="rejection-reason"
                 value={rejectionReason}
                 onChange={(event) => {
@@ -1469,7 +1804,11 @@ export default function AdminDashboard() {
                   "Tusaale: Sawirrada hantidu ma cadda, fadlan soo geli sawirro tayo leh...",
                   "Example: The property images are unclear. Please upload high-quality images...",
                 )}
-                disabled={processingPropertyId !== null}
+                disabled={processing.properties.length > 0}
+                aria-invalid={Boolean(rejectionError)}
+                aria-describedby={
+                  rejectionError ? "rejection-error" : undefined
+                }
                 className="w-full resize-none rounded-xl border border-slate-300 p-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-red-500 focus:ring-2 focus:ring-red-100 disabled:bg-slate-50"
               />
 
@@ -1495,7 +1834,11 @@ export default function AdminDashboard() {
               </div>
 
               {rejectionError && (
-                <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                <p
+                  id="rejection-error"
+                  role="alert"
+                  className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"
+                >
                   {rejectionError}
                 </p>
               )}
@@ -1503,12 +1846,8 @@ export default function AdminDashboard() {
               <div className="mt-6 flex justify-end gap-3">
                 <button
                   type="button"
-                  disabled={processingPropertyId !== null}
-                  onClick={() => {
-                    setRejectionModal(null);
-                    setRejectionReason("");
-                    setRejectionError("");
-                  }}
+                  disabled={processing.properties.length > 0}
+                  onClick={closeRejectionModal}
                   className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >
                   {tr("Ka noqo", "Cancel")}
@@ -1517,17 +1856,17 @@ export default function AdminDashboard() {
                 <button
                   type="submit"
                   disabled={
-                    processingPropertyId !== null ||
+                    processing.properties.length > 0 ||
                     rejectionReason.trim().length < 5 ||
                     rejectionReason.trim().length > 1000
                   }
                   className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {processingPropertyId !== null && (
+                  {processing.properties.length > 0 && (
                     <RefreshCw className="h-4 w-4 animate-spin" />
                   )}
 
-                  {processingPropertyId !== null
+                  {processing.properties.length > 0
                     ? tr("Waa la dirayaa...", "Submitting...")
                     : tr("Xaqiiji Diidmada", "Confirm Rejection")}
                 </button>
