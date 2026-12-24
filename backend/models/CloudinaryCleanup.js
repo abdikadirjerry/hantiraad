@@ -4,9 +4,11 @@ const cloudinaryCleanupSchema = new mongoose.Schema(
   {
     propertyId: {
       type: mongoose.Schema.Types.ObjectId,
-      required: true,
+      ref: "Property",
+      default: null,
       index: true,
     },
+
     publicIds: {
       type: [String],
       required: true,
@@ -18,20 +20,29 @@ const cloudinaryCleanupSchema = new mongoose.Schema(
         message: "At least one valid Cloudinary public ID is required.",
       },
     },
+
+    deleteOnlyIfPropertyMissing: {
+      type: Boolean,
+      default: true,
+    },
+
     attempts: {
       type: Number,
       default: 0,
       min: 0,
     },
+
     nextAttemptAt: {
       type: Date,
       default: Date.now,
       index: true,
     },
+
     lockedUntil: {
       type: Date,
       default: null,
     },
+
     lastError: {
       type: String,
       default: "",
@@ -42,6 +53,17 @@ const cloudinaryCleanupSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+// Mongoose 9: synchronous validation middleware.
+// Existing deletion jobs retain the default true behavior.
+cloudinaryCleanupSchema.pre("validate", function validateCleanupJob() {
+  if (this.deleteOnlyIfPropertyMissing && !this.propertyId) {
+    this.invalidate(
+      "propertyId",
+      "A property ID is required for property deletion cleanup jobs.",
+    );
+  }
+});
 
 cloudinaryCleanupSchema.index({
   nextAttemptAt: 1,

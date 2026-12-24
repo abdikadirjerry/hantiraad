@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const Property = require("../models/Property");
 const { cloudinary } = require("../config/cloudinary");
@@ -9,6 +10,7 @@ const MAX_RETRY_DELAY_MS = 60 * 60 * 1000;
 
 let workerTimer = null;
 let workerRunning = false;
+let workerStopping = false;
 
 const getRetryDelay = (attempts) => {
   const delay = 30 * 1000 * 2 ** Math.min(attempts, 7);
@@ -31,24 +33,39 @@ const deleteSingleImage = async (publicId) => {
   }
 };
 
+const getJobDescription = (job) =>
+  job.propertyId
+    ? `property ${job.propertyId}`
+    : `orphan cleanup job ${job._id}`;
+
 // Process one cleanup job. Failed IDs remain in MongoDB for retry.
 const processCleanupJob = async (job) => {
-  // Never delete assets while their property still exists.
-  const propertyExists = await Property.exists({
-    _id: job.propertyId,
-  });
+  // Property deletion jobs must wait until the property is gone.
+  // Edit cleanup and orphan cleanup jobs do not need this check.
+  if (job.deleteOnlyIfPropertyMissing) {
+    if (!job.propertyId) {
+      throw new Error(
+        "Deletion cleanup job is missing its required property ID.",
+      );
+    }
 
-  if (propertyExists) {
-    job.lockedUntil = null;
-    job.lastError =
-      "Cleanup postponed because the property still exists in MongoDB.";
-    job.nextAttemptAt = new Date(Date.now() + POLL_INTERVAL_MS);
+    const propertyExists = await Property.exists({
+      _id: job.propertyId,
+    });
 
-    await job.save();
-    return {
-      status: "postponed",
-      remaining: job.publicIds.length,
-    };
+    if (propertyExists) {
+      job.lockedUntil = null;
+      job.lastError =
+        "Cleanup postponed because the property still exists in MongoDB.";
+      job.nextAttemptAt = new Date(Date.now() + POLL_INTERVAL_MS);
+
+      await job.save();
+
+      return {
+        status: "postponed",
+        remaining: job.publicIds.length,
+      };
+    }
   }
 
   const failedIds = [];
@@ -59,6 +76,7 @@ const processCleanupJob = async (job) => {
       await deleteSingleImage(publicId);
     } catch (error) {
       failedIds.push(publicId);
+
       failureMessages.push(
         `${publicId}: ${error.message || "Cloudinary deletion failed."}`,
       );
@@ -66,9 +84,11 @@ const processCleanupJob = async (job) => {
   }
 
   if (failedIds.length === 0) {
-    await CloudinaryCleanup.deleteOne({ _id: job._id });
+    await CloudinaryCleanup.deleteOne({
+      _id: job._id,
+    });
 
-    console.log(`Cloudinary cleanup completed for property ${job.propertyId}.`);
+    console.log(`Cloudinary cleanup completed for ${getJobDescription(job)}.`);
 
     return {
       status: "completed",
@@ -85,7 +105,7 @@ const processCleanupJob = async (job) => {
   await job.save();
 
   console.error(
-    `Cloudinary cleanup partially failed for property ${job.propertyId}.`,
+    `Cloudinary cleanup partially failed for ${getJobDescription(job)}.`,
     failureMessages,
   );
 
@@ -96,20 +116,28 @@ const processCleanupJob = async (job) => {
 };
 
 // Atomically claim one due job to avoid two worker runs processing it.
-
 const claimCleanupJob = async () => {
   const now = new Date();
 
   return CloudinaryCleanup.findOneAndUpdate(
     {
-      nextAttemptAt: mongoose.trusted({ $lte: now }),
+      nextAttemptAt: mongoose.trusted({
+        $lte: now,
+      }),
+
       $or: [
-        { lockedUntil: null },
         {
-          lockedUntil: mongoose.trusted({ $exists: false }),
+          lockedUntil: null,
         },
         {
-          lockedUntil: mongoose.trusted({ $lte: now }),
+          lockedUntil: mongoose.trusted({
+            $exists: false,
+          }),
+        },
+        {
+          lockedUntil: mongoose.trusted({
+            $lte: now,
+          }),
         },
       ],
     },
@@ -120,23 +148,30 @@ const claimCleanupJob = async () => {
     },
     {
       returnDocument: "after",
-      sort: { nextAttemptAt: 1, createdAt: 1 },
+      sort: {
+        nextAttemptAt: 1,
+        createdAt: 1,
+      },
       sanitizeFilter: true,
     },
   );
 };
 
 const runCleanupWorker = async () => {
-  if (workerRunning) return;
+  if (workerRunning || workerStopping) {
+    return;
+  }
 
   workerRunning = true;
 
   try {
     // Process jobs one by one to limit Cloudinary request pressure.
-    while (true) {
+    while (!workerStopping) {
       const job = await claimCleanupJob();
 
-      if (!job) break;
+      if (!job) {
+        break;
+      }
 
       try {
         await processCleanupJob(job);
@@ -147,22 +182,36 @@ const runCleanupWorker = async () => {
         );
 
         // Release the lock and schedule a retry.
-        await CloudinaryCleanup.updateOne(
-          { _id: job._id },
-          {
-            $inc: { attempts: 1 },
-            $set: {
-              lockedUntil: null,
-              lastError: (error.message || "Unknown worker error").slice(
-                0,
-                2000,
-              ),
-              nextAttemptAt: new Date(
-                Date.now() + getRetryDelay(job.attempts + 1),
-              ),
+        try {
+          await CloudinaryCleanup.updateOne(
+            {
+              _id: job._id,
             },
-          },
-        );
+            {
+              $inc: {
+                attempts: 1,
+              },
+
+              $set: {
+                lockedUntil: null,
+
+                lastError: (error.message || "Unknown worker error").slice(
+                  0,
+                  2000,
+                ),
+
+                nextAttemptAt: new Date(
+                  Date.now() + getRetryDelay(job.attempts + 1),
+                ),
+              },
+            },
+          );
+        } catch (updateError) {
+          console.error(
+            `Could not reschedule cleanup job ${job._id}:`,
+            updateError,
+          );
+        }
       }
     }
   } catch (error) {
@@ -173,7 +222,11 @@ const runCleanupWorker = async () => {
 };
 
 const startCloudinaryCleanupWorker = () => {
-  if (workerTimer) return;
+  if (workerTimer) {
+    return;
+  }
+
+  workerStopping = false;
 
   console.log("Cloudinary cleanup worker started.");
 
@@ -189,6 +242,8 @@ const startCloudinaryCleanupWorker = () => {
 };
 
 const stopCloudinaryCleanupWorker = () => {
+  workerStopping = true;
+
   if (workerTimer) {
     clearInterval(workerTimer);
     workerTimer = null;
