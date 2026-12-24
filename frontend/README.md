@@ -1,16 +1,154 @@
-# React + Vite
+# HantiRaad Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The frontend application for HantiRaad, a full-stack real estate marketplace built with React and Tailwind CSS.
 
-Currently, two official plugins are available:
+The application provides interfaces for property discovery, user authentication, agent property management, customer inquiries, and administrator operations.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Technology Stack
 
-## React Compiler
+- React
+- JavaScript
+- Tailwind CSS
+- Vite
+- React Router
+- Axios
+- Recharts
+- Lucide React
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Features
 
-## Expanding the ESLint configuration
+- Responsive user interface.
+- Property listing and details pages.
+- Property search and filtering.
+- User registration and login.
+- User profile management.
+- Favorites management.
+- Customer inquiry management.
+- Agent dashboard.
+- Administrator dashboard.
+- Property approval workflows.
+- Somali and English language support.
+- Cloudinary-hosted property images.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Requirements
+
+- Node.js
+- npm
+- Running HantiRaad backend API.
+
+## Installation
+
+From the project root:
+
+```bash
+cd frontend
+npm install
+```
+
+## Environment Configuration
+
+Create the local environment file:
+
+```bash
+cp .env.example .env.local
+```
+
+Configure:
+
+```env
+VITE_API_URL=http://localhost:5000/api
+```
+
+`VITE_API_URL` must point to the backend API.
+
+Note: Variables prefixed with `VITE_` are exposed to the browser. Do not store passwords, API secrets, JWT secrets, or other private credentials in frontend environment variables.
+
+## Development
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+Vite normally serves the application at:
+
+```text
+http://localhost:5173
+```
+
+Make sure the backend is running and accessible.
+
+## Available Scripts
+
+| Command           | Description                  |
+| ----------------- | ---------------------------- |
+| `npm run dev`     | Start the development server |
+| `npm run lint`    | Run ESLint                   |
+| `npm run build`   | Create a production build    |
+| `npm run preview` | Preview the production build |
+
+## Production Build
+
+Run:
+
+```bash
+npm run build
+```
+
+The production files are generated in:
+
+```text
+dist/
+```
+
+These files can be deployed to a static hosting provider configured to support React Router's SPA fallback.
+
+## Project Structure
+
+```text
+frontend/
+│
+├── public/
+├── src/
+│   ├── api/
+│   ├── assets/
+│   ├── components/
+│   ├── context/
+│   ├── pages/
+│   └── translations/
+│
+├── .env.example
+├── index.html
+├── package.json
+├── vite.config.js
+└── README.md
+```
+
+## Backend Integration
+
+The frontend communicates with the Express backend through Axios.
+
+The API base URL is configured using `VITE_API_URL`.
+
+Authentication tokens are attached to API requests through an Axios request interceptor.
+
+## Language Support
+
+The application supports:
+
+- Somali (SO)
+- English (EN)
+
+The selected language preference is stored locally in the browser.
+
+## Important Notes
+
+- Start the backend before testing API-dependent frontend features.
+- Do not commit `.env.local`.
+- Do not expose private credentials.
+- Run lint and production build checks before deployment.
+
+---
+
+HantiRaad Frontend — React Application.

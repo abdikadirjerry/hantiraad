@@ -1,28 +1,274 @@
-# HantiRaad
+# HantiRaad — Real Estate Marketplace
 
-A real estate marketplace for finding houses, apartments, and land for rent or sale in Hargeisa, Somaliland.
+HantiRaad is a full-stack real estate marketplace designed to connect property owners, real estate agents, and people looking to rent or buy properties in Hargeisa, Somaliland.
 
-## Project Overview
+The platform allows users to explore property listings, view property details, save favorites, and contact agents. Agents can manage property listings and inquiries, while administrators manage platform activities and approve property listings and agent accounts.
 
-HantiRaad connects property owners, real estate agents, and people looking to rent or buy properties.
+## Features
+
+### User Features
+
+- Browse available properties for rent and sale.
+- View detailed property information and images.
+- Filter and explore property listings.
+- Save and manage favorite properties.
+- Send inquiries to property agents.
+- Manage personal profile information.
+- Change account password.
+- Switch between Somali and English.
+
+### Agent Features
+
+- Register as a real estate agent.
+- Submit an account for administrator approval.
+- Create and manage property listings.
+- Upload property images using Cloudinary.
+- Update existing property information.
+- Manage customer inquiries.
+- Track property availability and approval status.
+
+### Administrator Features
+
+- Access the administration dashboard.
+- Review and manage property listings.
+- Approve or reject property submissions.
+- Review and manage agent accounts.
+- Manage user accounts.
+- Monitor inquiries.
+- View platform statistics and charts.
 
 ## Technology Stack
 
-- React.js
-- Tailwind CSS
-- Node.js
-- Express.js
-- MongoDB Atlas
-- Mongoose
-- JWT Authentication
-- Cloudinary
+| Area           | Technologies                                          |
+| -------------- | ----------------------------------------------------- |
+| Frontend       | React, JavaScript                                     |
+| Styling        | Tailwind CSS                                          |
+| Build Tool     | Vite                                                  |
+| Routing        | React Router                                          |
+| HTTP Client    | Axios                                                 |
+| Charts         | Recharts                                              |
+| Icons          | Lucide React                                          |
+| Backend        | Node.js, Express.js                                   |
+| Database       | MongoDB                                               |
+| ODM            | Mongoose                                              |
+| Authentication | JWT, bcryptjs                                         |
+| Image Storage  | Cloudinary                                            |
+| Security       | Helmet, CORS, Express Rate Limit                      |
+| Testing        | Node.js Test Runner, Supertest, MongoDB Memory Server |
 
 ## Project Structure
 
-- `frontend/` — React application
-- `backend/` — Express REST API
-- `docs/` — Project documentation
+```text
+hantiraad/
+│
+├── backend/
+│   ├── config/
+│   ├── middleware/
+│   ├── models/
+│   ├── routes/
+│   ├── scripts/
+│   ├── services/
+│   ├── tests/
+│   ├── .env.example
+│   ├── package.json
+│   └── server.js
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── api/
+│   │   ├── assets/
+│   │   ├── components/
+│   │   ├── context/
+│   │   ├── pages/
+│   │   └── translations/
+│   ├── .env.example
+│   ├── package.json
+│   └── vite.config.js
+│
+├── docs/
+├── .gitignore
+└── README.md
+```
 
-## Project Status
+## Requirements
 
-Currently under development as a Telesom Academy graduation project.
+Before running the project, make sure you have:
+
+- Node.js installed.
+- npm installed.
+- MongoDB database (local MongoDB or MongoDB Atlas).
+- Cloudinary account for property image storage.
+
+## Installation and Setup
+
+### 1. Clone the repository
+
+```bash
+git clone <YOUR_REPOSITORY_URL>
+cd hantiraad
+```
+
+Replace `<YOUR_REPOSITORY_URL>` with your actual Git repository URL.
+
+### 2. Set up the backend
+
+```bash
+cd backend
+npm install
+```
+
+Create your environment file:
+
+```bash
+cp .env.example .env
+```
+
+Open `backend/.env` and configure the following variables:
+
+```env
+PORT=5000
+NODE_ENV=development
+
+MONGO_URI=your_mongodb_connection_string
+
+JWT_SECRET=your_secure_secret_at_least_32_characters
+
+CLOUDINARY_CLOUD_NAME=your_cloudinary_cloud_name
+CLOUDINARY_API_KEY=your_cloudinary_api_key
+CLOUDINARY_API_SECRET=your_cloudinary_api_secret
+
+CLIENT_URLS=http://localhost:5173
+```
+
+Use your own credentials. Never commit your actual `.env` file or expose private credentials.
+
+Start the backend development server:
+
+```bash
+npm run dev
+```
+
+The backend API runs on:
+
+```text
+http://localhost:5000
+```
+
+Health check:
+
+```text
+http://localhost:5000/api/health
+```
+
+### 3. Set up the frontend
+
+Open another terminal:
+
+```bash
+cd frontend
+npm install
+```
+
+Create the frontend environment file:
+
+```bash
+cp .env.example .env.local
+```
+
+Configure the API URL in `frontend/.env.local`:
+
+```env
+VITE_API_URL=http://localhost:5000/api
+```
+
+Start the frontend development server:
+
+```bash
+npm run dev
+```
+
+Open the local URL displayed by Vite, normally:
+
+```text
+http://localhost:5173
+```
+
+## Testing
+
+### Backend Tests
+
+From the backend directory:
+
+```bash
+npm test
+```
+
+The backend test suite uses Node.js Test Runner and Supertest.
+
+### Frontend Lint
+
+From the frontend directory:
+
+```bash
+npm run lint
+```
+
+### Frontend Production Build
+
+```bash
+npm run build
+```
+
+To preview the production build locally:
+
+```bash
+npm run preview
+```
+
+## Security Considerations
+
+HantiRaad includes security measures such as:
+
+- JWT-based authentication.
+- Password hashing using bcrypt.
+- Role-based access control.
+- Agent account approval.
+- Helmet security headers.
+- CORS origin restrictions.
+- API rate limiting.
+- Input validation.
+- Restricted property image uploads.
+- Centralized error handling.
+
+Keep database credentials, JWT secrets, and Cloudinary credentials private.
+
+The frontend environment variable `VITE_API_URL` is public in the browser build. Never put private credentials in frontend environment variables.
+
+## Deployment Preparation
+
+Before deploying:
+
+1. Configure production MongoDB credentials.
+2. Configure production Cloudinary credentials.
+3. Set a strong production JWT secret.
+4. Set `NODE_ENV=production`.
+5. Configure `CLIENT_URLS` with the actual frontend production origin.
+6. Set the frontend `VITE_API_URL` to the deployed backend API URL.
+7. Build the frontend using `npm run build`.
+8. Configure the hosting provider to serve the React application and support SPA route fallback.
+9. Verify authentication, property management, image uploads, and API connectivity in production.
+
+Deployment configuration depends on the selected hosting providers.
+
+## Project Information
+
+**Project Name:** HantiRaad
+**Project Type:** Full-Stack Real Estate Marketplace
+**Project Category:** Web Application
+**Development Context:** Telesom Academy Graduation Project
+**Primary Location:** Hargeisa, Somaliland
+
+---
+
+HantiRaad — Connecting people with the right property.
