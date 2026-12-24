@@ -1,8 +1,21 @@
-import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  User,
+  Mail,
+  Phone,
+  Lock,
+  AlertCircle,
+  UserPlus,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  LoaderCircle,
+} from "lucide-react";
+
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
-import { User, Mail, Phone, Lock, AlertCircle, UserPlus } from "lucide-react";
+import { useLanguage } from "../context/useLanguage";
 
 export default function Register() {
   const [formData, setFormData] = useState({
@@ -16,8 +29,12 @@ export default function Register() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [serverError, setServerError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  const submissionLock = useRef(false);
 
   const { login } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const validate = () => {
@@ -25,13 +42,13 @@ export default function Register() {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (!formData.name.trim() || formData.name.trim().length < 3) {
-      errors.name = "Fadlan gali magacaaga oo buuxa (ugu yaraan 3 xaraf).";
+      errors.name = t("register.nameRequired");
     } else if (formData.name.trim().length > 80) {
-      errors.name = "Magacu kama badnaan karo 80 xaraf.";
+      errors.name = t("register.nameMax");
     }
 
     if (!formData.email.trim() || !emailRegex.test(formData.email.trim())) {
-      errors.email = "Fadlan gali email sax ah.";
+      errors.email = t("register.emailInvalid");
     }
 
     if (
@@ -39,15 +56,13 @@ export default function Register() {
       formData.phone.replace(/\D/g, "").length < 7 ||
       formData.phone.length > 20
     ) {
-      errors.phone =
-        "Fadlan gali lambar telefoon oo sax ah (tusaale: 0634000000).";
+      errors.phone = t("register.phoneInvalid");
     }
 
     if (!formData.password || formData.password.length < 8) {
-      errors.password =
-        "Password-ku waa inuu ka koobnaadaa ugu yaraan 8 xaraf.";
+      errors.password = t("register.passwordMin");
     } else if (formData.password.length > 128) {
-      errors.password = "Password-ku kama badnaan karo 128 xaraf.";
+      errors.password = t("register.passwordMax");
     }
 
     setFieldErrors(errors);
@@ -55,13 +70,16 @@ export default function Register() {
     return Object.keys(errors).length === 0;
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+
+    if (submissionLock.current) return;
 
     setServerError("");
 
     if (!validate()) return;
 
+    submissionLock.current = true;
     setLoading(true);
 
     try {
@@ -74,236 +92,327 @@ export default function Register() {
 
       login(data);
 
-      navigate(data.role === "agent" ? "/agent" : "/");
-    } catch (err) {
-      setServerError(
-        err.response?.data?.message || "Is-diiwaangelintu way fashilantay.",
-      );
+      if (data.role === "agent") {
+        navigate("/agent-approval", { replace: true });
+      } else {
+        navigate("/", { replace: true });
+      }
+    } catch (error) {
+      setServerError(error.response?.data?.message || t("register.failed"));
     } finally {
+      submissionLock.current = false;
       setLoading(false);
     }
   };
 
+  const updateField = (field, value) => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
+
+    setServerError("");
+
+    if (fieldErrors[field]) {
+      setFieldErrors((previous) => ({
+        ...previous,
+        [field]: null,
+      }));
+    }
+  };
+
+  const inputClass = (field) =>
+    `w-full rounded-xl border bg-white py-3 pl-11 pr-4 text-sm text-brand-navy placeholder:text-slate-400 outline-none transition-all duration-200 ${
+      fieldErrors[field]
+        ? "border-red-400 bg-red-50/30 focus:border-red-500 focus:ring-4 focus:ring-red-100"
+        : "border-slate-200 hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+    }`;
+
+  const renderError = (field) =>
+    fieldErrors[field] ? (
+      <p
+        id={`register-${field}-error`}
+        className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-red-600"
+      >
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        {fieldErrors[field]}
+      </p>
+    ) : null;
+
   return (
-    <div className="max-w-md mx-auto mt-10 px-4">
-      <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-        <div className="text-center mb-6">
-          <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-xl flex items-center justify-center mx-auto mb-3">
-            <UserPlus className="w-6 h-6" />
+    <main className="min-h-[calc(100vh-80px)] bg-brand-silver px-4 py-10 sm:py-14">
+      <div className="mx-auto max-w-lg">
+        <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-xl shadow-brand-navy/5">
+          {/* Header */}
+          <div className="relative overflow-hidden bg-brand-navy px-6 py-9 text-center sm:px-10">
+            <div className="pointer-events-none absolute -right-12 -top-16 h-48 w-48 rounded-full border border-white/10" />
+            <div className="pointer-events-none absolute -bottom-24 -left-12 h-48 w-48 rounded-full border border-brand-gold/20" />
+
+            <div className="relative mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-brand-gold/30 bg-brand-gold/15 text-brand-gold shadow-lg shadow-black/10">
+              <UserPlus className="h-7 w-7" />
+            </div>
+
+            <h1 className="relative text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              {t("register.title")}
+            </h1>
+
+            <p className="relative mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-300">
+              {t("register.description")}
+            </p>
+
+            <div className="relative mx-auto mt-5 h-1 w-12 rounded-full bg-brand-gold" />
           </div>
 
-          <h2 className="text-2xl font-extrabold text-slate-900">
-            Samayso Akoon Hantiraad
-          </h2>
+          {/* Form */}
+          <div className="px-5 py-7 sm:px-9 sm:py-9">
+            <div className="mb-6 flex items-center gap-3 rounded-xl border border-brand-gold/20 bg-brand-gold/5 p-3.5">
+              <ShieldCheck className="h-5 w-5 shrink-0 text-brand-gold" />
 
-          <p className="text-sm text-slate-500 mt-1">
-            Ku biir suuqa casriga ah ee guryaha iyo dhulalka
-          </p>
+              <p className="text-xs leading-5 text-slate-600">
+                Create your account to explore properties and manage your real
+                estate activities.
+              </p>
+            </div>
+
+            {serverError && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{serverError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+              {/* Full name */}
+              <div>
+                <label
+                  htmlFor="register-name"
+                  className="mb-1.5 block text-sm font-semibold text-brand-navy"
+                >
+                  {t("register.name")}
+                </label>
+
+                <div className="relative">
+                  <User className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                  <input
+                    id="register-name"
+                    name="name"
+                    type="text"
+                    placeholder="Abdikadir Ali"
+                    value={formData.name}
+                    maxLength={80}
+                    autoComplete="name"
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={
+                      fieldErrors.name ? "register-name-error" : undefined
+                    }
+                    onChange={(event) =>
+                      updateField("name", event.target.value)
+                    }
+                    className={inputClass("name")}
+                  />
+                </div>
+
+                {renderError("name")}
+              </div>
+
+              {/* Email */}
+              <div>
+                <label
+                  htmlFor="register-email"
+                  className="mb-1.5 block text-sm font-semibold text-brand-navy"
+                >
+                  {t("register.email")}
+                </label>
+
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                  <input
+                    id="register-email"
+                    name="email"
+                    type="email"
+                    placeholder="example@gmail.com"
+                    value={formData.email}
+                    autoComplete="email"
+                    maxLength={254}
+                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-describedby={
+                      fieldErrors.email ? "register-email-error" : undefined
+                    }
+                    onChange={(event) =>
+                      updateField("email", event.target.value)
+                    }
+                    className={inputClass("email")}
+                  />
+                </div>
+
+                {renderError("email")}
+              </div>
+
+              {/* Phone */}
+              <div>
+                <label
+                  htmlFor="register-phone"
+                  className="mb-1.5 block text-sm font-semibold text-brand-navy"
+                >
+                  {t("register.phone")}
+                </label>
+
+                <div className="relative">
+                  <Phone className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                  <input
+                    id="register-phone"
+                    name="phone"
+                    type="tel"
+                    placeholder="0634000000"
+                    value={formData.phone}
+                    autoComplete="tel"
+                    maxLength={20}
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    aria-describedby={
+                      fieldErrors.phone ? "register-phone-error" : undefined
+                    }
+                    onChange={(event) =>
+                      updateField("phone", event.target.value)
+                    }
+                    className={inputClass("phone")}
+                  />
+                </div>
+
+                {renderError("phone")}
+              </div>
+
+              {/* Password */}
+              <div>
+                <label
+                  htmlFor="register-password"
+                  className="mb-1.5 block text-sm font-semibold text-brand-navy"
+                >
+                  {t("register.password")}
+                </label>
+
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                  <input
+                    id="register-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder={t("register.passwordPlaceholder")}
+                    value={formData.password}
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={128}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={
+                      fieldErrors.password
+                        ? "register-password-error"
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      updateField("password", event.target.value)
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-12 text-sm text-brand-navy placeholder:text-slate-400 outline-none transition-all duration-200 hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((previous) => !previous)}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
+                    aria-pressed={showPassword}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-brand-navy focus-visible:outline-2 focus-visible:outline-brand-gold"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                {renderError("password")}
+
+                <p className="mt-1.5 text-xs text-slate-400">
+                  Minimum 8 characters.
+                </p>
+              </div>
+
+              {/* Account role */}
+              <div>
+                <label
+                  htmlFor="register-role"
+                  className="mb-1.5 block text-sm font-semibold text-brand-navy"
+                >
+                  {t("register.role")}
+                </label>
+
+                <select
+                  id="register-role"
+                  name="role"
+                  value={formData.role}
+                  onChange={(event) => updateField("role", event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-brand-navy outline-none transition-all hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+                >
+                  <option value="user">{t("register.customer")}</option>
+
+                  <option value="agent">{t("register.agent")}</option>
+                </select>
+
+                {formData.role === "agent" && (
+                  <p className="mt-2 rounded-lg bg-brand-gold/10 px-3 py-2 text-xs leading-5 text-slate-600">
+                    Agent accounts require approval before accessing agent
+                    features.
+                  </p>
+                )}
+              </div>
+
+              {/* Submit */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-5 py-3.5 text-sm font-bold text-white shadow-lg shadow-brand-navy/15 transition-all duration-200 hover:bg-[#223653] hover:shadow-xl hover:shadow-brand-navy/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-gold disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                    {t("register.submitting")}
+                  </>
+                ) : (
+                  <>
+                    <UserPlus className="h-4 w-4" />
+                    {t("register.submit")}
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Login link */}
+            <div className="mt-7 border-t border-slate-100 pt-6 text-center">
+              <p className="text-sm text-slate-500">
+                {t("register.haveAccount")}{" "}
+                <Link
+                  to="/login"
+                  className="font-bold text-brand-navy underline decoration-brand-gold decoration-2 underline-offset-4 transition hover:text-brand-gold"
+                >
+                  {t("register.login")}
+                </Link>
+              </p>
+            </div>
+          </div>
         </div>
 
-        {serverError && (
-          <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-sm mb-5 flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            <span>{serverError}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {/* Magaca */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Magacaaga oo buuxa
-            </label>
-
-            <div className="relative">
-              <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-
-              <input
-                type="text"
-                placeholder="Abdikadir Ali"
-                value={formData.name}
-                maxLength={80}
-                autoComplete="name"
-                onChange={(e) => {
-                  setFormData({ ...formData, name: e.target.value });
-
-                  if (fieldErrors.name) {
-                    setFieldErrors({ ...fieldErrors, name: null });
-                  }
-                }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none ${
-                  fieldErrors.name
-                    ? "border-red-500 bg-red-50/30"
-                    : "border-slate-300 focus:border-emerald-600"
-                }`}
-              />
-            </div>
-
-            {fieldErrors.name && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" />
-                {fieldErrors.name}
-              </p>
-            )}
-          </div>
-
-          {/* Email */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Email-ka
-            </label>
-
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-
-              <input
-                type="email"
-                placeholder="tusaale@gmail.com"
-                value={formData.email}
-                autoComplete="email"
-                maxLength={254}
-                onChange={(e) => {
-                  setFormData({ ...formData, email: e.target.value });
-
-                  if (fieldErrors.email) {
-                    setFieldErrors({ ...fieldErrors, email: null });
-                  }
-                }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none ${
-                  fieldErrors.email
-                    ? "border-red-500 bg-red-50/30"
-                    : "border-slate-300 focus:border-emerald-600"
-                }`}
-              />
-            </div>
-
-            {fieldErrors.email && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" />
-                {fieldErrors.email}
-              </p>
-            )}
-          </div>
-
-          {/* Phone */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Lambarka Telefoonka (WhatsApp)
-            </label>
-
-            <div className="relative">
-              <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-
-              <input
-                type="tel"
-                placeholder="0634000000"
-                value={formData.phone}
-                autoComplete="tel"
-                maxLength={20}
-                onChange={(e) => {
-                  setFormData({ ...formData, phone: e.target.value });
-
-                  if (fieldErrors.phone) {
-                    setFieldErrors({ ...fieldErrors, phone: null });
-                  }
-                }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none ${
-                  fieldErrors.phone
-                    ? "border-red-500 bg-red-50/30"
-                    : "border-slate-300 focus:border-emerald-600"
-                }`}
-              />
-            </div>
-
-            {fieldErrors.phone && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" />
-                {fieldErrors.phone}
-              </p>
-            )}
-          </div>
-
-          {/* Password */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Password-ka
-            </label>
-
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-
-              <input
-                type="password"
-                placeholder="Ugu yaraan 8 xaraf"
-                value={formData.password}
-                autoComplete="new-password"
-                minLength={8}
-                maxLength={128}
-                onChange={(e) => {
-                  setFormData({ ...formData, password: e.target.value });
-
-                  if (fieldErrors.password) {
-                    setFieldErrors({ ...fieldErrors, password: null });
-                  }
-                }}
-                className={`w-full border rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none ${
-                  fieldErrors.password
-                    ? "border-red-500 bg-red-50/30"
-                    : "border-slate-300 focus:border-emerald-600"
-                }`}
-              />
-            </div>
-
-            {fieldErrors.password && (
-              <p className="text-red-600 text-xs mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5" />
-                {fieldErrors.password}
-              </p>
-            )}
-          </div>
-
-          {/* Role Selection */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              Doorka aad rabto:
-            </label>
-
-            <select
-              value={formData.role}
-              onChange={(e) =>
-                setFormData({ ...formData, role: e.target.value })
-              }
-              className="w-full border border-slate-300 rounded-xl p-2.5 text-sm outline-none focus:border-emerald-600 bg-white"
-            >
-              <option value="user">
-                Macmiil (Waxaan raadinayaa guri / dhul)
-              </option>
-
-              <option value="agent">
-                Dilaal / Iibiye (Waxaan soo gelinayaa guryo / dhulal)
-              </option>
-            </select>
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 rounded-xl shadow-sm transition disabled:bg-slate-400"
-          >
-            {loading ? "Waa la diiwaangelinayaa..." : "Is-diiwaangeli"}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-slate-600 mt-6">
-          Horay akoon ma u lahayd?{" "}
-          <Link
-            to="/login"
-            className="text-emerald-700 font-bold hover:underline"
-          >
-            Soo Gal
-          </Link>
+        <p className="mt-5 text-center text-xs text-slate-400">
+          HantiRaad · Real Estate Marketplace
         </p>
       </div>
-    </div>
+    </main>
   );
 }

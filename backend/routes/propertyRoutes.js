@@ -1,9 +1,11 @@
 const express = require("express");
 const mongoose = require("mongoose");
 
+const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, upload } = require("../config/cloudinary");
+const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
 const router = express.Router();
 
@@ -14,10 +16,8 @@ const ALLOWED_STATUSES = ["pending", "approved", "rejected"];
 
 const MAX_IMAGES = 5;
 
-// Escape user-provided text before using it in a regular expression.
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Parse JSON fields sent through multipart/form-data.
 const parseObjectField = (value, fieldName) => {
   if (typeof value === "string") {
     try {
@@ -43,11 +43,9 @@ const parseObjectField = (value, fieldName) => {
   return value;
 };
 
-// Check actual image bytes instead of trusting MIME metadata.
 const isValidImageSignature = (buffer, mimeType) => {
   if (!Buffer.isBuffer(buffer)) return false;
 
-  // JPEG
   if (mimeType === "image/jpeg") {
     return (
       buffer.length >= 3 &&
@@ -57,7 +55,6 @@ const isValidImageSignature = (buffer, mimeType) => {
     );
   }
 
-  // PNG
   if (mimeType === "image/png") {
     const signature = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -66,7 +63,6 @@ const isValidImageSignature = (buffer, mimeType) => {
     return buffer.length >= 8 && buffer.subarray(0, 8).equals(signature);
   }
 
-  // WebP
   if (mimeType === "image/webp") {
     return (
       buffer.length >= 12 &&
@@ -78,7 +74,6 @@ const isValidImageSignature = (buffer, mimeType) => {
   return false;
 };
 
-// Upload an image and retain its Cloudinary public ID.
 const uploadToCloudinary = (buffer) =>
   new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
@@ -88,9 +83,7 @@ const uploadToCloudinary = (buffer) =>
         allowed_formats: ["jpg", "jpeg", "png", "webp"],
       },
       (error, result) => {
-        if (error) {
-          return reject(error);
-        }
+        if (error) return reject(error);
 
         if (!result?.secure_url || !result?.public_id) {
           return reject(
@@ -109,22 +102,18 @@ const uploadToCloudinary = (buffer) =>
     stream.end(buffer);
   });
 
-// Delete Cloudinary assets and detect failures.
-// Cloudinary's "not found" response is accepted because it means
-// the asset is already absent.
-const deleteCloudinaryImages = async (publicIds = []) => {
-  const uniquePublicIds = [
-    ...new Set(
-      publicIds.filter(
-        (publicId) =>
-          typeof publicId === "string" && publicId.trim().length > 0,
-      ),
+const normalizePublicIds = (publicIds = []) => [
+  ...new Set(
+    publicIds.filter(
+      (publicId) => typeof publicId === "string" && publicId.trim().length > 0,
     ),
-  ];
+  ),
+];
 
-  if (uniquePublicIds.length === 0) {
-    return;
-  }
+const deleteCloudinaryImages = async (publicIds = []) => {
+  const uniquePublicIds = normalizePublicIds(publicIds);
+
+  if (uniquePublicIds.length === 0) return;
 
   const results = await Promise.allSettled(
     uniquePublicIds.map((publicId) =>
@@ -143,7 +132,6 @@ const deleteCloudinaryImages = async (publicIds = []) => {
         publicId: uniquePublicIds[index],
         reason: result.reason?.message || "Cloudinary deletion failed.",
       });
-
       return;
     }
 
@@ -164,19 +152,221 @@ const deleteCloudinaryImages = async (publicIds = []) => {
 
     error.status = 502;
     error.cleanupFailures = failures;
-
     throw error;
   }
 };
 
+/*
+ * Save a cleanup job before deleting Cloudinary assets.
+ *
+ * deleteOnlyIfPropertyMissing:
+ * - true: used when a property is being deleted.
+ * - false: used for orphaned uploads and images removed during editing.
+ *
+ * If MongoDB cannot save the job, attempt direct cleanup as a fallback.
+ */
+const queueCloudinaryCleanup = async (
+  publicIds,
+  { propertyId = null, deleteOnlyIfPropertyMissing = false } = {},
+) => {
+  const uniquePublicIds = normalizePublicIds(publicIds);
+
+  if (uniquePublicIds.length === 0) {
+    return {
+      status: "not_required",
+      cleanupJobId: null,
+      cleanupFailures: [],
+    };
+  }
+
+  try {
+    const cleanupJob = await CloudinaryCleanup.create({
+      propertyId,
+      publicIds: uniquePublicIds,
+      deleteOnlyIfPropertyMissing,
+    });
+
+    return {
+      status: "queued",
+      cleanupJobId: cleanupJob._id,
+      cleanupFailures: [],
+    };
+  } catch (queueError) {
+    console.error(
+      "Could not save Cloudinary cleanup job. Attempting direct cleanup:",
+      queueError.message,
+    );
+
+    try {
+      await deleteCloudinaryImages(uniquePublicIds);
+
+      return {
+        status: "completed",
+        cleanupJobId: null,
+        cleanupFailures: [],
+      };
+    } catch (cleanupError) {
+      const cleanupFailures = cleanupError.cleanupFailures || [
+        {
+          publicId: uniquePublicIds.join(", "),
+          reason: cleanupError.message,
+        },
+      ];
+
+      console.error(
+        "Cloudinary fallback cleanup also failed:",
+        cleanupFailures,
+      );
+
+      return {
+        status: "failed",
+        cleanupJobId: null,
+        cleanupFailures,
+      };
+    }
+  }
+};
+
+const reportCleanupFailure = (error, cleanupResult, context) => {
+  if (cleanupResult?.status !== "failed") return;
+
+  console.error(
+    `${context}: Cloudinary cleanup could not be completed:`,
+    cleanupResult.cleanupFailures,
+  );
+
+  error.cleanupWarning =
+    "Some uploaded images could not be cleaned up. Please contact support if the problem continues.";
+};
+
 const validateObjectId = (id) => mongoose.isValidObjectId(id);
+
+const validatePropertyInput = (body) => {
+  const errors = [];
+
+  const { title, description, listingType, propertyCategory } = body;
+
+  if (
+    typeof title !== "string" ||
+    title.trim().length < 5 ||
+    title.trim().length > 120
+  ) {
+    errors.push("Title must contain between 5 and 120 characters.");
+  }
+
+  if (
+    typeof description !== "string" ||
+    description.trim().length < 15 ||
+    description.trim().length > 5000
+  ) {
+    errors.push("Description must contain between 15 and 5000 characters.");
+  }
+
+  const price = Number(body.price);
+
+  if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
+    errors.push("Enter a valid property price.");
+  }
+
+  if (
+    !ALLOWED_LISTING_TYPES.includes(listingType) ||
+    !ALLOWED_CATEGORIES.includes(propertyCategory)
+  ) {
+    errors.push("Invalid property category or listing type.");
+  }
+
+  if (propertyCategory === "land" && listingType !== "sale") {
+    errors.push("Land properties can only be listed for sale.");
+  }
+
+  let location;
+  let specifications;
+
+  try {
+    location = parseObjectField(body.location, "Location");
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  try {
+    specifications = parseObjectField(
+      body.specifications ?? {},
+      "Specifications",
+    );
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  if (location) {
+    if (
+      typeof location.district !== "string" ||
+      location.district.trim().length < 2 ||
+      location.district.trim().length > 100
+    ) {
+      errors.push("Enter a valid property district.");
+    }
+
+    const landmark = location.landmark ?? "";
+
+    if (typeof landmark !== "string" || landmark.trim().length > 200) {
+      errors.push("Landmark must not exceed 200 characters.");
+    }
+  }
+
+  let bedrooms = 0;
+  let bathrooms = 0;
+  let areaSize = "";
+
+  if (specifications) {
+    bedrooms = Number(specifications.bedrooms ?? 0);
+    bathrooms = Number(specifications.bathrooms ?? 0);
+    areaSize = specifications.areaSize ?? "";
+
+    if (
+      !Number.isInteger(bedrooms) ||
+      bedrooms < 0 ||
+      bedrooms > 100 ||
+      !Number.isInteger(bathrooms) ||
+      bathrooms < 0 ||
+      bathrooms > 100
+    ) {
+      errors.push(
+        "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
+      );
+    }
+
+    if (typeof areaSize !== "string" || areaSize.trim().length > 100) {
+      errors.push("Area size must not exceed 100 characters.");
+    }
+  }
+
+  if (errors.length > 0) return { errors };
+
+  return {
+    errors: [],
+    data: {
+      title: title.trim(),
+      description: description.trim(),
+      price,
+      listingType,
+      propertyCategory,
+      location: {
+        district: location.district.trim(),
+        landmark: (location.landmark ?? "").trim(),
+      },
+      specifications: {
+        bedrooms,
+        bathrooms,
+        areaSize: areaSize.trim(),
+      },
+    },
+  };
+};
 
 // --------------------------------------------------
 // PUBLIC ROUTES
 // --------------------------------------------------
 
-// GET /api/properties
-// Public property search and filtering.
 router.get("/", async (req, res, next) => {
   try {
     const {
@@ -198,9 +388,7 @@ router.get("/", async (req, res, next) => {
 
     if (listingType) {
       if (!ALLOWED_LISTING_TYPES.includes(listingType)) {
-        return res.status(400).json({
-          message: "Invalid listing type.",
-        });
+        return res.status(400).json({ message: "Invalid listing type." });
       }
 
       query.listingType = listingType;
@@ -208,9 +396,7 @@ router.get("/", async (req, res, next) => {
 
     if (propertyCategory) {
       if (!ALLOWED_CATEGORIES.includes(propertyCategory)) {
-        return res.status(400).json({
-          message: "Invalid property category.",
-        });
+        return res.status(400).json({ message: "Invalid property category." });
       }
 
       query.propertyCategory = propertyCategory;
@@ -222,9 +408,7 @@ router.get("/", async (req, res, next) => {
         district.trim().length === 0 ||
         district.length > 100
       ) {
-        return res.status(400).json({
-          message: "Invalid district filter.",
-        });
+        return res.status(400).json({ message: "Invalid district filter." });
       }
 
       query["location.district"] = new RegExp(
@@ -235,9 +419,7 @@ router.get("/", async (req, res, next) => {
 
     if (keyword) {
       if (typeof keyword !== "string" || keyword.length > 100) {
-        return res.status(400).json({
-          message: "Invalid search keyword.",
-        });
+        return res.status(400).json({ message: "Invalid search keyword." });
       }
 
       const safeKeyword = escapeRegex(keyword.trim());
@@ -299,7 +481,7 @@ router.get("/", async (req, res, next) => {
     }
 
     if (Object.keys(priceFilter).length > 0) {
-      query.price = priceFilter;
+      query.price = mongoose.trusted(priceFilter);
     }
 
     const pageNumber = Number(page);
@@ -312,9 +494,7 @@ router.get("/", async (req, res, next) => {
       pageSize < 1 ||
       pageSize > 50
     ) {
-      return res.status(400).json({
-        message: "Invalid pagination values.",
-      });
+      return res.status(400).json({ message: "Invalid pagination values." });
     }
 
     const sortOptions = {
@@ -325,9 +505,7 @@ router.get("/", async (req, res, next) => {
     };
 
     if (!sortOptions[sort]) {
-      return res.status(400).json({
-        message: "Invalid sorting option.",
-      });
+      return res.status(400).json({ message: "Invalid sorting option." });
     }
 
     const skip = (pageNumber - 1) * pageSize;
@@ -340,11 +518,9 @@ router.get("/", async (req, res, next) => {
         .skip(skip)
         .limit(pageSize)
         .lean(),
-
       Property.countDocuments(query),
     ]);
 
-    // Keep the existing frontend-compatible array response.
     res.set("X-Total-Count", String(total));
     res.set("X-Current-Page", String(pageNumber));
     res.set("X-Total-Pages", String(Math.ceil(total / pageSize)));
@@ -355,14 +531,10 @@ router.get("/", async (req, res, next) => {
   }
 });
 
-// GET /api/properties/:id
-// Only approved and available properties are public.
 router.get("/:id", async (req, res, next) => {
   try {
     if (!validateObjectId(req.params.id)) {
-      return res.status(400).json({
-        message: "Invalid property ID.",
-      });
+      return res.status(400).json({ message: "Invalid property ID." });
     }
 
     const property = await Property.findOne({
@@ -374,9 +546,7 @@ router.get("/:id", async (req, res, next) => {
       .populate("agent", "name phone email");
 
     if (!property) {
-      return res.status(404).json({
-        message: "Property not found.",
-      });
+      return res.status(404).json({ message: "Property not found." });
     }
 
     return res.json(property);
@@ -389,7 +559,6 @@ router.get("/:id", async (req, res, next) => {
 // AGENT AND ADMIN ROUTES
 // --------------------------------------------------
 
-// GET /api/properties/agent/my-properties
 router.get(
   "/agent/my-properties",
   protect,
@@ -407,8 +576,10 @@ router.get(
   },
 );
 
-// POST /api/properties
-// Create a property with secure image validation and cleanup.
+// --------------------------------------------------
+// CREATE PROPERTY
+// --------------------------------------------------
+
 router.post(
   "/",
   protect,
@@ -433,50 +604,25 @@ router.post(
         }
       }
 
-      const location = parseObjectField(req.body.location, "Location");
+      const validation = validatePropertyInput(req.body);
 
-      const specifications = parseObjectField(
-        req.body.specifications || {},
-        "Specifications",
-      );
-
-      const price = Number(req.body.price);
-
-      if (!Number.isFinite(price) || price <= 0) {
+      if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: "Enter a valid property price.",
+          message: validation.errors[0],
+          errors: validation.errors,
         });
       }
 
-      if (
-        typeof req.body.title !== "string" ||
-        typeof req.body.description !== "string"
-      ) {
-        return res.status(400).json({
-          message: "Title and description are required.",
-        });
-      }
+      const {
+        title,
+        description,
+        price,
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
+      } = validation.data;
 
-      if (
-        !ALLOWED_LISTING_TYPES.includes(req.body.listingType) ||
-        !ALLOWED_CATEGORIES.includes(req.body.propertyCategory)
-      ) {
-        return res.status(400).json({
-          message: "Invalid property category or listing type.",
-        });
-      }
-
-      if (
-        req.body.propertyCategory === "land" &&
-        req.body.listingType !== "sale"
-      ) {
-        return res.status(400).json({
-          message: "Land properties can only be listed for sale.",
-        });
-      }
-
-      // allSettled waits for every upload, so successful uploads
-      // are collected even if another upload fails.
       const uploadResults = await Promise.allSettled(
         files.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -490,40 +636,33 @@ router.post(
       );
 
       if (uploadFailures.length > 0) {
-        const cleanupIds = uploadedImages.map((image) => image.publicId);
-
-        try {
-          await deleteCloudinaryImages(cleanupIds);
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after an incomplete upload:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+        );
 
         const error = new Error(
           "One or more images could not be uploaded. Please try again.",
         );
 
         error.status = 502;
+
+        reportCleanupFailure(
+          error,
+          cleanupResult,
+          "Partial property image upload",
+        );
+
         return next(error);
       }
 
       const property = await Property.create({
-        title: req.body.title,
-        description: req.body.description,
+        title,
+        description,
         price,
-        listingType: req.body.listingType,
-        propertyCategory: req.body.propertyCategory,
-        location: {
-          district: location.district,
-          landmark: location.landmark || "",
-        },
-        specifications: {
-          bedrooms: Number(specifications.bedrooms) || 0,
-          bathrooms: Number(specifications.bathrooms) || 0,
-          areaSize: specifications.areaSize || "",
-        },
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
         images: uploadedImages.map((image) => image.url),
         imagePublicIds: uploadedImages.map((image) => image.publicId),
         agent: req.user._id,
@@ -536,18 +675,12 @@ router.post(
         property,
       });
     } catch (error) {
-      // If database creation fails, remove uploaded Cloudinary assets.
       if (uploadedImages.length > 0) {
-        try {
-          await deleteCloudinaryImages(
-            uploadedImages.map((image) => image.publicId),
-          );
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after property creation error:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+        );
+
+        reportCleanupFailure(error, cleanupResult, "Property creation failure");
       }
 
       return next(error);
@@ -557,8 +690,6 @@ router.post(
 
 // --------------------------------------------------
 // EDIT PROPERTY
-// PUT /api/properties/:id
-// Only the property owner or an admin can edit it.
 // --------------------------------------------------
 
 router.put(
@@ -572,17 +703,13 @@ router.put(
 
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -593,7 +720,6 @@ router.put(
         });
       }
 
-      // Parse and validate the image IDs that the user wants to keep.
       let keepImagePublicIds;
 
       try {
@@ -629,8 +755,6 @@ router.put(
         ? property.imagePublicIds
         : [];
 
-      // Prevent unsafe image mapping when stored arrays are inconsistent.
-      // An empty public ID array is allowed for legacy properties.
       if (
         existingPublicIds.length > 0 &&
         existingPublicIds.length !== existingImages.length
@@ -643,7 +767,6 @@ router.put(
 
       const existingPublicIdSet = new Set(existingPublicIds);
 
-      // Never allow a client to retain an image belonging to another property.
       const unknownPublicIds = keepImagePublicIds.filter(
         (id) => !existingPublicIdSet.has(id),
       );
@@ -663,14 +786,12 @@ router.put(
       existingImages.forEach((url, index) => {
         const publicId = existingPublicIds[index];
 
-        // Keep legacy images in their original positions.
         if (!publicId) {
           retainedImages.push(url);
           retainedPublicIds.push(null);
           return;
         }
 
-        // Keep Cloudinary images only when requested.
         if (keepSet.has(publicId)) {
           retainedImages.push(url);
           retainedPublicIds.push(publicId);
@@ -707,104 +828,25 @@ router.put(
         });
       }
 
-      // Validate property details.
-      const { title, description } = req.body;
-      const price = Number(req.body.price);
+      const validation = validatePropertyInput(req.body);
 
-      if (
-        typeof title !== "string" ||
-        title.trim().length < 5 ||
-        title.trim().length > 120
-      ) {
+      if (validation.errors.length > 0) {
         return res.status(400).json({
-          message: "Title must contain between 5 and 120 characters.",
+          message: validation.errors[0],
+          errors: validation.errors,
         });
       }
 
-      if (
-        typeof description !== "string" ||
-        description.trim().length < 15 ||
-        description.trim().length > 5000
-      ) {
-        return res.status(400).json({
-          message: "Description must contain between 15 and 5000 characters.",
-        });
-      }
+      const {
+        title,
+        description,
+        price,
+        listingType,
+        propertyCategory,
+        location,
+        specifications,
+      } = validation.data;
 
-      if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
-        return res.status(400).json({
-          message: "Enter a valid property price.",
-        });
-      }
-
-      if (
-        !ALLOWED_LISTING_TYPES.includes(req.body.listingType) ||
-        !ALLOWED_CATEGORIES.includes(req.body.propertyCategory)
-      ) {
-        return res.status(400).json({
-          message: "Invalid property category or listing type.",
-        });
-      }
-
-      if (
-        req.body.propertyCategory === "land" &&
-        req.body.listingType !== "sale"
-      ) {
-        return res.status(400).json({
-          message: "Land properties can only be listed for sale.",
-        });
-      }
-
-      const location = parseObjectField(req.body.location, "Location");
-
-      const specifications = parseObjectField(
-        req.body.specifications,
-        "Specifications",
-      );
-
-      if (
-        typeof location.district !== "string" ||
-        location.district.trim().length < 2 ||
-        location.district.trim().length > 100
-      ) {
-        return res.status(400).json({
-          message: "Enter a valid property district.",
-        });
-      }
-
-      const landmark = location.landmark ?? "";
-
-      if (typeof landmark !== "string" || landmark.length > 200) {
-        return res.status(400).json({
-          message: "Landmark must not exceed 200 characters.",
-        });
-      }
-
-      const bedrooms = Number(specifications.bedrooms ?? 0);
-      const bathrooms = Number(specifications.bathrooms ?? 0);
-      const areaSize = specifications.areaSize ?? "";
-
-      if (
-        !Number.isInteger(bedrooms) ||
-        bedrooms < 0 ||
-        bedrooms > 100 ||
-        !Number.isInteger(bathrooms) ||
-        bathrooms < 0 ||
-        bathrooms > 100
-      ) {
-        return res.status(400).json({
-          message:
-            "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
-        });
-      }
-
-      if (typeof areaSize !== "string" || areaSize.length > 100) {
-        return res.status(400).json({
-          message: "Area size must not exceed 100 characters.",
-        });
-      }
-
-      // Upload new images only after all input validation succeeds.
       const uploadResults = await Promise.allSettled(
         files.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -826,8 +868,6 @@ router.put(
         throw error;
       }
 
-      // Build the final image arrays from trusted database records
-      // and successful Cloudinary upload results.
       const finalImages = [
         ...retainedImages,
         ...uploadedImages.map((image) => image.url),
@@ -838,29 +878,16 @@ router.put(
         ...uploadedImages.map((image) => image.publicId),
       ];
 
-      // Update only explicitly permitted fields.
-      property.title = title.trim();
-      property.description = description.trim();
+      property.title = title;
+      property.description = description;
       property.price = price;
-      property.listingType = req.body.listingType;
-      property.propertyCategory = req.body.propertyCategory;
-
-      property.location = {
-        district: location.district.trim(),
-        landmark: landmark.trim(),
-      };
-
-      property.specifications = {
-        bedrooms,
-        bathrooms,
-        areaSize: areaSize.trim(),
-      };
-
+      property.listingType = listingType;
+      property.propertyCategory = propertyCategory;
+      property.location = location;
+      property.specifications = specifications;
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
 
-      // Availability remains unchanged.
-      // Agent edits require fresh admin moderation.
       if (req.user.role === "agent") {
         property.status = "pending";
         property.rejectionReason = "";
@@ -869,27 +896,14 @@ router.put(
       await property.save();
       databaseUpdated = true;
 
-      // Delete removed Cloudinary assets only after the database save.
       const removedPublicIds = existingPublicIds.filter(
         (id) => id && !keepSet.has(id),
       );
 
-      let cleanupStatus = "completed";
-      let cleanupFailures = [];
-
-      if (removedPublicIds.length > 0) {
-        try {
-          await deleteCloudinaryImages(removedPublicIds);
-        } catch (cleanupError) {
-          cleanupStatus = "partial";
-          cleanupFailures = cleanupError.cleanupFailures || [];
-
-          console.error(
-            "Cloudinary cleanup failed after property edit:",
-            cleanupFailures,
-          );
-        }
-      }
+      const cleanupResult = await queueCloudinaryCleanup(removedPublicIds, {
+        propertyId: property._id,
+        deleteOnlyIfPropertyMissing: false,
+      });
 
       return res.json({
         message:
@@ -897,23 +911,24 @@ router.put(
             ? "Property updated successfully and submitted for admin approval."
             : "Property updated successfully.",
         property,
-        cloudinaryCleanup: cleanupStatus,
-        cleanupFailures,
+        cloudinaryCleanup:
+          cleanupResult.status === "not_required"
+            ? "completed"
+            : cleanupResult.status,
+        cleanupJobId: cleanupResult.cleanupJobId,
+        cleanupFailures: cleanupResult.cleanupFailures,
       });
     } catch (error) {
-      // Remove newly uploaded images if the database update failed.
-      // Do not delete them after a successful database save.
       if (!databaseUpdated && uploadedImages.length > 0) {
-        try {
-          await deleteCloudinaryImages(
-            uploadedImages.map((image) => image.publicId),
-          );
-        } catch (cleanupError) {
-          console.error(
-            "Cloudinary cleanup failed after property edit error:",
-            cleanupError.cleanupFailures || cleanupError.message,
-          );
-        }
+        const cleanupResult = await queueCloudinaryCleanup(
+          uploadedImages.map((image) => image.publicId),
+          {
+            propertyId: req.params.id,
+            deleteOnlyIfPropertyMissing: false,
+          },
+        );
+
+        reportCleanupFailure(error, cleanupResult, "Property editing failure");
       }
 
       return next(error);
@@ -921,26 +936,26 @@ router.put(
   },
 );
 
-// DELETE /api/properties/:id
-// Only the property owner or an admin can delete it.
+// --------------------------------------------------
+// DELETE PROPERTY
+// --------------------------------------------------
+
 router.delete(
   "/:id",
   protect,
   authorize("agent", "admin"),
   async (req, res, next) => {
+    let cleanupJob = null;
+
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -951,27 +966,56 @@ router.delete(
         });
       }
 
-      // New records contain Cloudinary public IDs.
-      // Legacy records without IDs remain deletable, but their
-      // Cloudinary assets cannot safely be identified from URLs alone.
-      const publicIds = Array.isArray(property.imagePublicIds)
-        ? property.imagePublicIds
-        : [];
+      const publicIds = normalizePublicIds(
+        Array.isArray(property.imagePublicIds) ? property.imagePublicIds : [],
+      );
 
-      // Clean Cloudinary first. If deletion fails, keep the database
-      // record so the remaining image references are not lost.
       if (publicIds.length > 0) {
-        await deleteCloudinaryImages(publicIds);
+        cleanupJob = await CloudinaryCleanup.create({
+          propertyId: property._id,
+          publicIds,
+        });
       }
 
-      await property.deleteOne();
+      try {
+        await property.deleteOne();
+      } catch (deletionError) {
+        if (cleanupJob) {
+          try {
+            await CloudinaryCleanup.deleteOne({ _id: cleanupJob._id });
+          } catch (cleanupRecordError) {
+            console.error(
+              "Could not remove unused Cloudinary cleanup job:",
+              cleanupRecordError,
+            );
+          }
+        }
+
+        throw deletionError;
+      }
+
+      let favoritesCleanup = "completed";
+
+      try {
+        await User.updateMany(
+          { favorites: property._id },
+          { $pull: { favorites: property._id } },
+        );
+      } catch (cleanupError) {
+        favoritesCleanup = "failed";
+
+        console.error(
+          "Favorites cleanup failed after property deletion:",
+          cleanupError,
+        );
+      }
 
       return res.json({
         message: "Property deleted successfully.",
         cloudinaryCleanup:
-          publicIds.length > 0
-            ? "completed"
-            : "not_available_for_legacy_images",
+          publicIds.length > 0 ? "queued" : "not_available_for_legacy_images",
+        cleanupJobId: cleanupJob?._id || null,
+        favoritesCleanup,
       });
     } catch (error) {
       return next(error);
@@ -979,8 +1023,10 @@ router.delete(
   },
 );
 
-// PATCH /api/properties/:id/availability
-// Availability is separate from admin moderation.
+// --------------------------------------------------
+// PROPERTY AVAILABILITY
+// --------------------------------------------------
+
 router.patch(
   "/:id/availability",
   protect,
@@ -988,25 +1034,19 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const { availability } = req.body;
 
       if (!ALLOWED_AVAILABILITY.includes(availability)) {
-        return res.status(400).json({
-          message: "Invalid availability value.",
-        });
+        return res.status(400).json({ message: "Invalid availability value." });
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       const isOwner = property.agent.toString() === req.user._id.toString();
@@ -1014,6 +1054,12 @@ router.patch(
       if (!isOwner && req.user.role !== "admin") {
         return res.status(403).json({
           message: "You cannot update another user's property.",
+        });
+      }
+
+      if (property.propertyCategory === "land" && availability === "rented") {
+        return res.status(400).json({
+          message: "Land properties cannot have rented availability.",
         });
       }
 
@@ -1034,7 +1080,6 @@ router.patch(
 // ADMIN ROUTES
 // --------------------------------------------------
 
-// GET /api/properties/admin/all
 router.get(
   "/admin/all",
   protect,
@@ -1052,8 +1097,6 @@ router.get(
   },
 );
 
-// PATCH /api/properties/:id/status
-// Admin moderation with a required reason for rejection.
 router.patch(
   "/:id/status",
   protect,
@@ -1061,36 +1104,32 @@ router.patch(
   async (req, res, next) => {
     try {
       if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({
-          message: "Invalid property ID.",
-        });
+        return res.status(400).json({ message: "Invalid property ID." });
       }
 
       const { status, rejectionReason } = req.body;
 
       if (!ALLOWED_STATUSES.includes(status)) {
-        return res.status(400).json({
-          message: "Invalid moderation status.",
-        });
+        return res.status(400).json({ message: "Invalid moderation status." });
       }
 
-      if (
-        status === "rejected" &&
-        (typeof rejectionReason !== "string" ||
-          rejectionReason.trim().length < 5)
-      ) {
-        return res.status(400).json({
-          message:
-            "Please provide a rejection reason of at least 5 characters.",
-        });
+      if (status === "rejected") {
+        if (
+          typeof rejectionReason !== "string" ||
+          rejectionReason.trim().length < 5 ||
+          rejectionReason.trim().length > 1000
+        ) {
+          return res.status(400).json({
+            message:
+              "Rejection reason must contain between 5 and 1000 characters.",
+          });
+        }
       }
 
       const property = await Property.findById(req.params.id);
 
       if (!property) {
-        return res.status(404).json({
-          message: "Property not found.",
-        });
+        return res.status(404).json({ message: "Property not found." });
       }
 
       property.status = status;

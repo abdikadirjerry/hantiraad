@@ -28,10 +28,20 @@ const userSchema = new mongoose.Schema(
       required: [true, "Password is required."],
       select: false,
     },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     role: {
       type: String,
       enum: ["user", "agent", "admin"],
       default: "user",
+    },
+    agentApprovalStatus: {
+      type: String,
+      enum: ["pending", "approved", "rejected", null],
+      default: null,
     },
     isVerified: {
       type: Boolean,
@@ -41,6 +51,12 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    favorites: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Property",
+      },
+    ],
   },
   { timestamps: true },
 );

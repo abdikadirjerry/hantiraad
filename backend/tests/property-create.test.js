@@ -1,0 +1,340 @@
+const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const jwt = require("jsonwebtoken");
+const { Writable } = require("node:stream");
+const request = require("supertest");
+const { MongoMemoryServer } = require("mongodb-memory-server");
+
+process.env.NODE_ENV = "test";
+process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
+
+const { app } = require("../server");
+const User = require("../models/User");
+const Property = require("../models/Property");
+const { cloudinary } = require("../config/cloudinary");
+const CloudinaryCleanup = require("../models/CloudinaryCleanup");
+
+let mongoServer;
+let agent;
+let admin;
+let customer;
+let uploadCount = 0;
+let failUploadNumber = null;
+let failCleanupQueue = false;
+let failCloudinaryDelete = false;
+
+const originalCleanupCreate = CloudinaryCleanup.create;
+
+const createToken = (user) =>
+  jwt.sign({ id: user._id.toString() }, process.env.JWT_SECRET, {
+    expiresIn: "1h",
+  });
+
+const createUser = (overrides = {}) =>
+  User.create({
+    name: "Test User",
+    email: `user-${new mongoose.Types.ObjectId()}@example.com`,
+    phone: "+252610000000",
+    password: "test-password-not-used-for-login",
+    role: "agent",
+    isActive: true,
+    ...overrides,
+  });
+
+const validFields = (overrides = {}) => ({
+  title: "Modern Family House",
+  description:
+    "A comfortable family property with spacious rooms and excellent location.",
+  price: "85000",
+  listingType: "sale",
+  propertyCategory: "house",
+  location: JSON.stringify({
+    district: "Hodan",
+    landmark: "Near main road",
+  }),
+  specifications: JSON.stringify({
+    bedrooms: 3,
+    bathrooms: 2,
+    areaSize: "180 sqm",
+  }),
+  ...overrides,
+});
+
+const createRequest = (token, fields = {}, image = true, imageCount = 1) => {
+  let req = request(app).post("/api/properties");
+
+  if (token) {
+    req = req.set("Authorization", `Bearer ${token}`);
+  }
+
+  for (const [key, value] of Object.entries(validFields(fields))) {
+    req = req.field(key, value);
+  }
+
+  if (image) {
+    for (let index = 0; index < imageCount; index += 1) {
+      req = req.attach("images", Buffer.from([0xff, 0xd8, 0xff, 0x00]), {
+        filename: `property-${index + 1}.jpg`,
+        contentType: "image/jpeg",
+      });
+    }
+  }
+
+  return req;
+};
+
+cloudinary.uploader.upload_stream = (options, callback) => {
+  const currentUpload = ++uploadCount;
+
+  return new Writable({
+    write(chunk, encoding, done) {
+      done();
+    },
+    final(done) {
+      done();
+
+      if (currentUpload === failUploadNumber) {
+        callback(new Error("Simulated Cloudinary upload failure."));
+        return;
+      }
+
+      callback(null, {
+        secure_url: `https://example.com/property-${currentUpload}.jpg`,
+        public_id: `hantiraad_properties/property-${currentUpload}`,
+      });
+    },
+  });
+};
+
+cloudinary.uploader.destroy = async () => {
+  if (failCloudinaryDelete) {
+    throw new Error("Simulated Cloudinary deletion failure.");
+  }
+
+  return { result: "ok" };
+};
+
+CloudinaryCleanup.create = async function (...args) {
+  if (failCleanupQueue) {
+    throw new Error("Simulated cleanup queue database failure.");
+  }
+
+  return originalCleanupCreate.apply(this, args);
+};
+
+cloudinary.uploader.destroy = async () => ({ result: "ok" });
+
+before(async () => {
+  mongoServer = await MongoMemoryServer.create();
+  await mongoose.connect(mongoServer.getUri(), {
+    dbName: "hantiraad_property_create_tests",
+  });
+});
+
+beforeEach(async () => {
+  await Promise.all([
+    User.deleteMany({}),
+    Property.deleteMany({}),
+    CloudinaryCleanup.deleteMany({}),
+  ]);
+
+  uploadCount = 0;
+  failUploadNumber = null;
+  failCleanupQueue = false;
+  failCloudinaryDelete = false;
+
+  agent = await createUser({
+    name: "Test Agent",
+    role: "agent",
+  });
+
+  admin = await createUser({
+    name: "Test Administrator",
+    role: "admin",
+  });
+
+  customer = await createUser({
+    name: "Test Customer",
+    role: "user",
+  });
+});
+
+after(async () => {
+  await mongoose.disconnect();
+
+  if (mongoServer) {
+    await mongoServer.stop();
+  }
+});
+
+test("rejects property creation without authentication", async () => {
+  const response = await request(app).post("/api/properties");
+
+  assert.equal(response.status, 401);
+});
+
+test("prevents customers from creating properties", async () => {
+  const response = await createRequest(createToken(customer));
+
+  assert.equal(response.status, 403);
+  assert.equal(await Property.countDocuments(), 0);
+});
+
+test("rejects property creation without an image", async () => {
+  const response = await createRequest(createToken(agent), {}, false);
+
+  assert.equal(response.status, 400);
+  assert.equal(
+    response.body.message,
+    "At least one property image is required.",
+  );
+  assert.equal(await Property.countDocuments(), 0);
+});
+
+test("rejects invalid bedroom values", async () => {
+  const response = await createRequest(createToken(agent), {
+    specifications: JSON.stringify({
+      bedrooms: 2.5,
+      bathrooms: 2,
+      areaSize: "180 sqm",
+    }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.match(response.body.message, /whole numbers/);
+  assert.equal(uploadCount, 0);
+  assert.equal(await Property.countDocuments(), 0);
+});
+
+test("rejects invalid bathroom values", async () => {
+  const response = await createRequest(createToken(agent), {
+    specifications: JSON.stringify({
+      bedrooms: 3,
+      bathrooms: 101,
+      areaSize: "180 sqm",
+    }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.match(response.body.message, /whole numbers/);
+  assert.equal(uploadCount, 0);
+});
+
+test("rejects an area size longer than 100 characters", async () => {
+  const response = await createRequest(createToken(agent), {
+    specifications: JSON.stringify({
+      bedrooms: 3,
+      bathrooms: 2,
+      areaSize: "A".repeat(101),
+    }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.match(response.body.message, /Area size/);
+  assert.equal(uploadCount, 0);
+});
+
+test("rejects a price below the minimum", async () => {
+  const response = await createRequest(createToken(agent), {
+    price: "0",
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(uploadCount, 0);
+});
+
+test("rejects a price above the maximum", async () => {
+  const response = await createRequest(createToken(agent), {
+    price: "100000000001",
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(uploadCount, 0);
+});
+
+test("rejects land properties listed for rent", async () => {
+  const response = await createRequest(createToken(agent), {
+    propertyCategory: "land",
+    listingType: "rent",
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(
+    response.body.message,
+    "Land properties can only be listed for sale.",
+  );
+  assert.equal(uploadCount, 0);
+});
+
+test("creates an agent property as pending and available", async () => {
+  const response = await createRequest(createToken(agent));
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.message, "Property created successfully.");
+
+  const property = await Property.findById(response.body.property._id);
+
+  assert.ok(property);
+  assert.equal(property.title, "Modern Family House");
+  assert.equal(property.price, 85000);
+  assert.equal(property.status, "pending");
+  assert.equal(property.availability, "available");
+  assert.equal(property.agent.toString(), agent._id.toString());
+  assert.equal(property.specifications.bedrooms, 3);
+  assert.equal(property.specifications.bathrooms, 2);
+  assert.equal(property.specifications.areaSize, "180 sqm");
+  assert.equal(property.images.length, 1);
+  assert.equal(property.imagePublicIds.length, 1);
+});
+
+test("creates an administrator property as approved", async () => {
+  const response = await createRequest(createToken(admin));
+
+  assert.equal(response.status, 201);
+
+  const property = await Property.findById(response.body.property._id);
+
+  assert.ok(property);
+  assert.equal(property.status, "approved");
+  assert.equal(property.availability, "available");
+  assert.equal(property.agent.toString(), admin._id.toString());
+});
+
+test("reports a cleanup warning when partial upload, cleanup queue, and Cloudinary deletion all fail", async () => {
+  const originalDestroy = cloudinary.uploader.destroy;
+  const originalCreate = CloudinaryCleanup.create;
+
+  try {
+    failUploadNumber = 2;
+
+    CloudinaryCleanup.create = async () => {
+      throw new Error("Simulated cleanup queue database failure.");
+    };
+
+    cloudinary.uploader.destroy = async () => {
+      throw new Error("Simulated Cloudinary deletion failure.");
+    };
+
+    const response = await createRequest(createToken(agent), {}, true, 2);
+
+    assert.equal(response.status, 502);
+
+    assert.match(response.body.message, /images could not be uploaded/i);
+
+    assert.equal(typeof response.body.cleanupWarning, "string");
+
+    assert.match(response.body.cleanupWarning, /could not be cleaned up/i);
+
+    assert.equal(
+      JSON.stringify(response.body).includes("hantiraad_properties/"),
+      false,
+    );
+
+    assert.equal(await Property.countDocuments(), 0);
+    assert.equal(await CloudinaryCleanup.countDocuments(), 0);
+  } finally {
+    CloudinaryCleanup.create = originalCreate;
+    cloudinary.uploader.destroy = originalDestroy;
+  }
+});

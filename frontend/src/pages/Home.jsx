@@ -1,6 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import API from "../api/axios";
 import PropertyCard from "../components/PropertyCard";
+import { useLanguage } from "../context/useLanguage";
+
 import {
   Search,
   Home as HomeIcon,
@@ -10,86 +12,211 @@ import {
   RotateCcw,
   MapPin,
   DollarSign,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
+const ITEMS_PER_PAGE = 12;
+
+const EMPTY_FILTERS = {
+  district: "",
+  listingType: "",
+  propertyCategory: "",
+  minPrice: "",
+  maxPrice: "",
+};
+
 export default function Home() {
+  const { t, language } = useLanguage();
+  const isEnglish = language === "en";
+
   const [properties, setProperties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeQuickTab, setActiveQuickTab] = useState("all");
+  const [searchError, setSearchError] = useState("");
 
-  const [filters, setFilters] = useState({
-    district: "",
-    listingType: "",
-    propertyCategory: "",
-    maxPrice: "",
-  });
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
 
-  const fetchProperties = async (customFilters = filters) => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (customFilters.district)
-        params.append("district", customFilters.district);
-      if (customFilters.listingType)
-        params.append("listingType", customFilters.listingType);
-      if (customFilters.propertyCategory)
-        params.append("propertyCategory", customFilters.propertyCategory);
-      if (customFilters.maxPrice)
-        params.append("maxPrice", customFilters.maxPrice);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
 
-      const { data } = await API.get(`/properties?${params.toString()}`);
-      setProperties(data);
-    } catch (error) {
-      console.error("Khalad ayaa dhacay:", error);
-    } finally {
-      setLoading(false);
-    }
+  const requestIdRef = useRef(0);
+
+  const updateFilter = (name, value) => {
+    setFilters((current) => ({
+      ...current,
+      [name]: value,
+    }));
   };
 
-  useEffect(() => {
-    let isActive = true;
+  const fetchProperties = useCallback(
+    async (customFilters, page = 1) => {
+      const requestId = ++requestIdRef.current;
 
-    const fetchInitialProperties = async () => {
+      setLoading(true);
+      setSearchError("");
+
       try {
-        const { data } = await API.get("/properties");
+        const params = new URLSearchParams();
 
-        if (!isActive) return;
+        Object.entries(customFilters).forEach(([key, value]) => {
+          const normalizedValue = String(value).trim();
 
-        setProperties(data);
+          if (normalizedValue !== "") {
+            params.append(key, normalizedValue);
+          }
+        });
+
+        params.set("page", String(page));
+        params.set("limit", String(ITEMS_PER_PAGE));
+
+        const { data, headers } = await API.get(
+          `/properties?${params.toString()}`,
+        );
+
+        if (requestId !== requestIdRef.current) return;
+
+        const results = Array.isArray(data) ? data : [];
+
+        const responseTotalCount = Number(headers["x-total-count"]);
+        const responseCurrentPage = Number(headers["x-current-page"]);
+        const responseTotalPages = Number(headers["x-total-pages"]);
+
+        setProperties(results);
+
+        setTotalCount(
+          Number.isFinite(responseTotalCount) && responseTotalCount >= 0
+            ? responseTotalCount
+            : results.length,
+        );
+
+        setCurrentPage(
+          Number.isInteger(responseCurrentPage) && responseCurrentPage > 0
+            ? responseCurrentPage
+            : page,
+        );
+
+        setTotalPages(
+          Number.isInteger(responseTotalPages) && responseTotalPages > 0
+            ? responseTotalPages
+            : 1,
+        );
       } catch (error) {
-        console.error("Khalad ayaa dhacay:", error);
+        if (requestId !== requestIdRef.current) return;
+
+        console.error("Could not fetch properties:", error);
+
+        setSearchError(
+          isEnglish
+            ? "Unable to load properties. Please try again."
+            : "Hantida lama soo rari karin. Fadlan mar kale isku day.",
+        );
+
+        setProperties([]);
+        setTotalCount(0);
+        setTotalPages(1);
       } finally {
-        if (isActive) {
+        if (requestId === requestIdRef.current) {
           setLoading(false);
         }
       }
-    };
+    },
+    [isEnglish],
+  );
 
-    fetchInitialProperties();
+  // Initial API request.
+  useEffect(() => {
+    let active = true;
+    const requestId = ++requestIdRef.current;
+
+    const params = new URLSearchParams({
+      page: "1",
+      limit: String(ITEMS_PER_PAGE),
+    });
+
+    API.get(`/properties?${params.toString()}`)
+      .then(({ data, headers }) => {
+        if (!active || requestId !== requestIdRef.current) return;
+
+        const results = Array.isArray(data) ? data : [];
+
+        const count = Number(headers["x-total-count"]);
+        const pages = Number(headers["x-total-pages"]);
+
+        setProperties(results);
+
+        setTotalCount(
+          Number.isFinite(count) && count >= 0 ? count : results.length,
+        );
+
+        setCurrentPage(1);
+        setTotalPages(Number.isInteger(pages) && pages > 0 ? pages : 1);
+        setSearchError("");
+      })
+      .catch((error) => {
+        if (!active || requestId !== requestIdRef.current) return;
+
+        console.error("Could not fetch properties:", error);
+
+        setSearchError(
+          isEnglish
+            ? "Unable to load properties. Please try again."
+            : "Hantida lama soo rari karin. Fadlan mar kale isku day.",
+        );
+      })
+      .finally(() => {
+        if (active && requestId === requestIdRef.current) {
+          setLoading(false);
+        }
+      });
 
     return () => {
-      isActive = false;
+      active = false;
+      requestIdRef.current += 1;
     };
-  }, []);
+  }, [isEnglish]);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
+  const handleSearch = (event) => {
+    event.preventDefault();
+
+    const minimum = filters.minPrice === "" ? null : Number(filters.minPrice);
+    const maximum = filters.maxPrice === "" ? null : Number(filters.maxPrice);
+
+    if (
+      (minimum !== null && (!Number.isFinite(minimum) || minimum < 0)) ||
+      (maximum !== null && (!Number.isFinite(maximum) || maximum < 0))
+    ) {
+      setSearchError(
+        isEnglish
+          ? "Please enter valid non-negative prices."
+          : "Fadlan geli qiime sax ah oo aan ka yarayn eber.",
+      );
+      return;
+    }
+
+    if (minimum !== null && maximum !== null && minimum > maximum) {
+      setSearchError(
+        isEnglish
+          ? "Minimum price cannot be greater than maximum price."
+          : "Qiimaha ugu yar kama badnaan karo qiimaha ugu badan.",
+      );
+      return;
+    }
+
     setActiveQuickTab("custom");
-    fetchProperties(filters);
+    setCurrentPage(1);
+    fetchProperties(filters, 1);
   };
 
-  // Quick Category Filter Handler (Hal gujis ku kala saar)
   const handleQuickTab = (tab) => {
     setActiveQuickTab(tab);
-    let updated = {
-      district: "",
-      listingType: "",
-      propertyCategory: "",
-      maxPrice: "",
-    };
 
-    if (tab === "rent") updated.listingType = "rent";
-    else if (tab === "sale_house") {
+    const updated = { ...EMPTY_FILTERS };
+
+    if (tab === "rent") {
+      updated.listingType = "rent";
+    } else if (tab === "sale_house") {
       updated.listingType = "sale";
       updated.propertyCategory = "house";
     } else if (tab === "land") {
@@ -97,270 +224,388 @@ export default function Home() {
     }
 
     setFilters(updated);
-    fetchProperties(updated);
+    setCurrentPage(1);
+    fetchProperties(updated, 1);
   };
 
   const resetFilters = () => {
-    const empty = {
-      district: "",
-      listingType: "",
-      propertyCategory: "",
-      maxPrice: "",
-    };
-    setFilters(empty);
+    setFilters(EMPTY_FILTERS);
     setActiveQuickTab("all");
-    fetchProperties(empty);
+    setCurrentPage(1);
+    setSearchError("");
+    fetchProperties(EMPTY_FILTERS, 1);
   };
 
+  const handlePageChange = (page) => {
+    if (page < 1 || page > totalPages || page === currentPage || loading) {
+      return;
+    }
+
+    fetchProperties(filters, page);
+
+    document
+      .querySelector("#properties-section")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const selectClassName =
+    "block w-full min-w-0 max-w-full appearance-none truncate rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-brand-navy outline-none transition duration-200 focus:border-brand-gold focus:bg-white focus:ring-2 focus:ring-brand-gold/20";
+
+  const inputClassName =
+    "block w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-slate-50 py-3 pr-3 pl-10 text-sm text-brand-navy outline-none transition duration-200 placeholder:text-slate-400 focus:border-brand-gold focus:bg-white focus:ring-2 focus:ring-brand-gold/20";
+
+  const quickTabClass = (tab, activeColor = "bg-brand-navy") =>
+    `inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition duration-200 sm:text-sm ${
+      activeQuickTab === tab
+        ? `${activeColor} text-white shadow-md`
+        : "border border-slate-200 bg-white text-slate-600 hover:border-brand-gold/50 hover:bg-brand-silver hover:text-brand-navy"
+    }`;
+
   return (
-    <div className="bg-slate-50">
-      {/* 1. HERO SECTION */}
-      <section className="relative bg-slate-900 text-white overflow-hidden">
-        {/* Background Image Overlay */}
+    <main className="min-h-screen bg-brand-silver">
+      {/* Hero section */}
+      <section className="relative isolate overflow-hidden bg-brand-navy text-white">
         <div
-          className="absolute inset-0 bg-cover bg-center opacity-25"
+          className="absolute inset-0 -z-20 bg-cover bg-center opacity-30"
           style={{
             backgroundImage:
               "url('https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?auto=format&fit=crop&w=1600&q=80')",
           }}
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-900/80 via-slate-900/85 to-slate-900" />
 
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-24 text-center">
-          <div className="inline-flex items-center gap-2 bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold mb-6">
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <span>Madasha 1-aad ee Guryaha & Dhulalka La Hubiyay</span>
+        <div className="absolute inset-0 -z-10 bg-gradient-to-br from-brand-navy/95 via-brand-navy/90 to-slate-900/95" />
+
+        <div className="pointer-events-none absolute -top-32 -right-20 h-96 w-96 rounded-full border border-brand-gold/15" />
+        <div className="pointer-events-none absolute -top-20 -right-8 h-72 w-72 rounded-full border border-brand-gold/10" />
+
+        <div className="relative mx-auto max-w-7xl px-4 pt-16 pb-24 sm:px-6 sm:pt-20 lg:px-8 lg:pt-24">
+          <div className="mx-auto max-w-4xl text-center">
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-brand-gold/35 bg-brand-gold/10 px-4 py-2 text-xs font-semibold tracking-wide text-brand-gold sm:text-sm">
+              <Sparkles className="h-4 w-4" />
+              <span>{t("home.badge")}</span>
+            </div>
+
+            <h1 className="mb-6 text-3xl leading-tight font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
+              {isEnglish
+                ? "Find Your Future Home or Land with"
+                : "Ka Hel Hantiraad Hoygaaga ama Dhulkaaga"}{" "}
+              <span className="text-brand-gold">Hantiraad</span>
+            </h1>
+
+            <p className="mx-auto mb-10 max-w-2xl text-base leading-7 text-slate-300 sm:text-lg">
+              {t("home.description")}
+            </p>
           </div>
 
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-tight mb-5">
-            Ka Hel <span className="text-emerald-400">Hantiraad</span> Hoygaaga{" "}
-            <br className="hidden sm:inline" />
-            ama Dhulkaaga Mustaqbalka
-          </h1>
-
-          <p className="text-slate-300 text-base sm:text-lg max-w-2xl mx-auto mb-10">
-            Si fudud u baar guryo kiro ah, guryo iib ah, iyo dhulal cabbiran oo
-            ku yaalla xaafadaha ugu fiican, adigoo toos ula xiriiraya dilaaliin
-            la xaqiijiyay.
-          </p>
-
-          {/* SEARCH FILTER CARD */}
+          {/* Property search */}
           <form
             onSubmit={handleSearch}
-            className="bg-white p-3 sm:p-4 rounded-2xl shadow-2xl max-w-5xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-slate-800 border border-slate-200"
+            className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-3 rounded-2xl border border-white/70 bg-white p-4 text-brand-navy shadow-2xl shadow-black/20 sm:grid-cols-2 sm:p-5 lg:grid-cols-6"
           >
-            {/* Xaafadda */}
-            <div className="relative">
-              <MapPin className="w-4 h-4 text-emerald-600 absolute left-3.5 top-3.5" />
+            <div className="relative min-w-0">
+              <MapPin className="absolute top-3.5 left-3.5 h-4 w-4 text-brand-gold" />
+
               <input
                 type="text"
-                placeholder="Xaafadda (tusaale: Jigjiga Yar)"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-3 py-2.5 text-sm outline-none focus:border-emerald-600 focus:bg-white transition"
+                placeholder={t("home.district")}
+                aria-label={t("home.district")}
+                className={inputClassName}
                 value={filters.district}
-                onChange={(e) =>
-                  setFilters({ ...filters, district: e.target.value })
+                onChange={(event) =>
+                  updateFilter("district", event.target.value)
                 }
               />
             </div>
 
-            {/* Kiro vs Iib */}
             <select
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 focus:bg-white transition"
+              aria-label={t("home.allTypes")}
+              className={selectClassName}
               value={filters.listingType}
-              onChange={(e) =>
-                setFilters({ ...filters, listingType: e.target.value })
+              onChange={(event) =>
+                updateFilter("listingType", event.target.value)
               }
             >
-              <option value="">Kiro & Iib (Dhammaan)</option>
-              <option value="rent">Guri Kiro ah</option>
-              <option value="sale">Iib (Guri / Dhul)</option>
+              <option value="">{t("home.allTypes")}</option>
+              <option value="rent">{t("home.rent")}</option>
+              <option value="sale">{t("home.sale")}</option>
             </select>
 
-            {/* Nooca Hantida */}
             <select
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm outline-none focus:border-emerald-600 focus:bg-white transition"
+              aria-label={t("home.category")}
+              className={selectClassName}
               value={filters.propertyCategory}
-              onChange={(e) =>
-                setFilters({ ...filters, propertyCategory: e.target.value })
+              onChange={(event) =>
+                updateFilter("propertyCategory", event.target.value)
               }
             >
-              <option value="">Nooca Hantida</option>
-              <option value="house">Guri (House)</option>
-              <option value="land">Dhul (Land)</option>
-              <option value="apartment">Apartment</option>
+              <option value="">{t("home.category")}</option>
+              <option value="house">{t("home.house")}</option>
+              <option value="land">{t("home.land")}</option>
+              <option value="apartment">{t("home.apartment")}</option>
             </select>
 
-            {/* Qiimaha ugu badan */}
-            <div className="relative">
-              <DollarSign className="w-4 h-4 text-emerald-600 absolute left-3.5 top-3.5" />
+            <div className="relative min-w-0">
+              <DollarSign className="absolute top-3.5 left-3.5 h-4 w-4 text-brand-gold" />
+
               <input
                 type="number"
-                placeholder="Qiimaha ugu badan"
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-sm outline-none focus:border-emerald-600 focus:bg-white transition"
-                value={filters.maxPrice}
-                onChange={(e) =>
-                  setFilters({ ...filters, maxPrice: e.target.value })
+                min="0"
+                max="100000000000"
+                step="any"
+                placeholder={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
+                aria-label={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
+                className={inputClassName}
+                value={filters.minPrice}
+                onChange={(event) =>
+                  updateFilter("minPrice", event.target.value)
                 }
               />
             </div>
 
-            {/* Search Button */}
+            <div className="relative min-w-0">
+              <DollarSign className="absolute top-3.5 left-3.5 h-4 w-4 text-brand-gold" />
+
+              <input
+                type="number"
+                min="0"
+                max="100000000000"
+                step="any"
+                placeholder={t("home.maxPrice")}
+                aria-label={t("home.maxPrice")}
+                className={inputClassName}
+                value={filters.maxPrice}
+                onChange={(event) =>
+                  updateFilter("maxPrice", event.target.value)
+                }
+              />
+            </div>
+
             <button
               type="submit"
-              className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl px-5 py-2.5 flex items-center justify-center gap-2 shadow-md shadow-emerald-900/20 transition cursor-pointer"
+              disabled={loading}
+              className="flex min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand-navy px-4 py-3 text-sm font-bold text-white shadow-md transition duration-200 hover:bg-slate-800 hover:shadow-lg focus-visible:outline-brand-gold disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Search className="w-4 h-4" />
-              <span>Raadi Hadda</span>
+              <Search className="h-4 w-4 shrink-0 text-brand-gold" />
+              <span>{t("home.search")}</span>
             </button>
           </form>
+
+          {searchError && (
+            <p
+              className="mx-auto mt-4 max-w-6xl rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm font-medium text-red-700"
+              role="alert"
+            >
+              {searchError}
+            </p>
+          )}
         </div>
       </section>
 
-      {/* 2. STATS BANNER (Ka dul boodaya Hero-ga) */}
-      <section className="max-w-5xl mx-auto px-4 -mt-10 relative z-10">
-        <div className="bg-white rounded-2xl shadow-lg border border-slate-200/80 p-6 grid grid-cols-1 sm:grid-cols-3 gap-6 text-center divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
-          <div className="flex flex-col items-center justify-center pt-2 sm:pt-0">
-            <div className="flex items-center gap-2 text-emerald-700 font-extrabold text-2xl sm:text-3xl">
-              <ShieldCheck className="w-6 h-6 text-amber-500" />
-              <span>100% La Hubiyay</span>
+      {/* Trust and platform statistics */}
+      <section className="relative z-10 mx-auto -mt-10 max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl shadow-slate-900/5 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:p-8">
+          <div className="flex flex-col items-center justify-center py-3 sm:py-0">
+            <div className="flex items-center gap-2 text-2xl font-extrabold text-brand-navy sm:text-3xl">
+              <ShieldCheck className="h-6 w-6 text-brand-gold" />
+              <span>{t("home.verified")}</span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Maamulka ayaa xaqiijiya hanti kasta
+
+            <p className="mt-2 text-xs leading-5 text-slate-500 sm:text-sm">
+              {t("home.verifiedDescription")}
             </p>
           </div>
 
-          <div className="flex flex-col items-center justify-center pt-4 sm:pt-0">
-            <div className="text-slate-900 font-extrabold text-2xl sm:text-3xl">
-              {properties.length}+ Hanti
+          <div className="flex flex-col items-center justify-center py-5 sm:py-0">
+            <div className="text-2xl font-extrabold text-brand-navy sm:text-3xl">
+              {totalCount}+ {t("home.properties")}
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Guryo kiro ah, iib ah iyo dhulal diyaar ah
+
+            <p className="mt-2 text-xs leading-5 text-slate-500 sm:text-sm">
+              {t("home.propertiesDescription")}
             </p>
           </div>
 
-          <div className="flex flex-col items-center justify-center pt-4 sm:pt-0">
-            <div className="text-emerald-700 font-extrabold text-2xl sm:text-3xl">
-              Xiriir Toos ah
+          <div className="flex flex-col items-center justify-center py-5 sm:py-0">
+            <div className="text-2xl font-extrabold text-brand-navy sm:text-3xl">
+              {t("home.directContact")}
             </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              WhatsApp & Dalab toos ah oo dilaalka ah
+
+            <p className="mt-2 text-xs leading-5 text-slate-500 sm:text-sm">
+              {t("home.contactDescription")}
             </p>
           </div>
         </div>
       </section>
 
-      {/* 3. QUICK CATEGORY TABS & LISTINGS */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      {/* Properties section */}
+      <section
+        id="properties-section"
+        className="mx-auto max-w-7xl scroll-mt-24 px-4 py-16 sm:px-6 lg:px-8"
+      >
+        <div className="mb-8 flex flex-col justify-between gap-5 md:flex-row md:items-end">
           <div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-              Guryaha & Dhulalka Ugu Dambeeyay
+            <div className="mb-2 flex items-center gap-2">
+              <span className="h-1 w-8 rounded-full bg-brand-gold" />
+              <span className="text-xs font-bold tracking-widest text-brand-gold uppercase">
+                HantiRaad
+              </span>
+            </div>
+
+            <h2 className="text-2xl font-extrabold tracking-tight text-brand-navy sm:text-3xl">
+              {t("home.latest")}
             </h2>
-            <p className="text-sm text-slate-500 mt-1">
-              Dooro qaybta aad rabto si aad dhakhso ugu hesho xogta ku habboon.
+
+            <p className="mt-2 text-sm leading-6 text-slate-500">
+              {t("home.chooseCategory")}
             </p>
           </div>
 
-          {/* Quick Filter Pills */}
+          {/* Quick filters */}
           <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => handleQuickTab("all")}
-              className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
-                activeQuickTab === "all"
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-              }`}
+              className={quickTabClass("all")}
             >
-              Dhammaan
+              {t("home.all")}
             </button>
 
             <button
+              type="button"
               onClick={() => handleQuickTab("rent")}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
-                activeQuickTab === "rent"
-                  ? "bg-emerald-700 text-white shadow-sm"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-              }`}
+              className={quickTabClass("rent", "bg-blue-600")}
             >
-              <HomeIcon className="w-4 h-4" /> Guryo Kiro ah
+              <HomeIcon className="h-4 w-4" />
+              {t("home.rentProperties")}
             </button>
 
             <button
+              type="button"
               onClick={() => handleQuickTab("sale_house")}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
-                activeQuickTab === "sale_house"
-                  ? "bg-emerald-700 text-white shadow-sm"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-              }`}
+              className={quickTabClass("sale_house")}
             >
-              <Building2 className="w-4 h-4" /> Guryo Iib ah
+              <Building2 className="h-4 w-4" />
+              {t("home.saleProperties")}
             </button>
 
             <button
+              type="button"
               onClick={() => handleQuickTab("land")}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
-                activeQuickTab === "land"
-                  ? "bg-amber-600 text-white shadow-sm"
-                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-              }`}
+              className={quickTabClass("land", "bg-brand-gold")}
             >
-              Dhulal Iib ah
+              {t("home.landProperties")}
             </button>
 
             {activeQuickTab !== "all" && (
               <button
+                type="button"
                 onClick={resetFilters}
-                title="Dib u celi"
-                className="p-2 bg-red-50 text-red-600 hover:bg-red-100 rounded-xl border border-red-200 transition"
+                title={t("home.reset")}
+                aria-label={t("home.reset")}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-200 bg-red-50 text-red-600 transition duration-200 hover:bg-red-100"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="h-4 w-4" />
               </button>
             )}
           </div>
         </div>
 
-        {/* LISTINGS GRID */}
+        {/* Loading state */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
+          <div
+            className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
+            aria-label={
+              isEnglish ? "Loading properties" : "Hantida ayaa la soo rarayaa"
+            }
+            aria-busy="true"
+          >
+            {[1, 2, 3, 4, 5, 6].map((number) => (
               <div
-                key={n}
-                className="bg-white rounded-2xl border border-slate-200 overflow-hidden animate-pulse"
+                key={number}
+                className="animate-pulse overflow-hidden rounded-2xl border border-slate-200 bg-white"
               >
                 <div className="h-52 bg-slate-200" />
-                <div className="p-5 space-y-3">
-                  <div className="h-5 bg-slate-200 rounded w-3/4" />
-                  <div className="h-6 bg-slate-200 rounded w-1/3" />
-                  <div className="h-4 bg-slate-200 rounded w-1/2" />
-                  <div className="h-10 bg-slate-200 rounded-xl mt-4" />
+
+                <div className="space-y-3 p-5">
+                  <div className="h-5 w-3/4 rounded bg-slate-200" />
+                  <div className="h-6 w-1/3 rounded bg-slate-200" />
+                  <div className="h-4 w-1/2 rounded bg-slate-200" />
+                  <div className="mt-4 h-10 rounded-xl bg-slate-200" />
                 </div>
               </div>
             ))}
           </div>
         ) : properties.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center max-w-lg mx-auto">
-            <p className="text-slate-700 font-bold text-lg mb-1">
-              Wax hanti ah lama helin
+          /* Empty state */
+          <div className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-sm sm:px-12">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-silver text-brand-navy">
+              <Search className="h-7 w-7" />
+            </div>
+
+            <p className="mb-2 text-lg font-bold text-brand-navy">
+              {t("home.notFound")}
             </p>
-            <p className="text-slate-500 text-sm mb-5">
-              Ma jiraan guryo ama dhulal u dhigma raadintaada hadda. Isku day
-              inaad beddesho xaafadda ama qiimaha.
+
+            <p className="mb-6 text-sm leading-6 text-slate-500">
+              {t("home.notFoundDescription")}
             </p>
+
             <button
+              type="button"
               onClick={resetFilters}
-              className="inline-flex items-center gap-2 bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm hover:bg-emerald-800 transition"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-navy px-5 py-3 text-sm font-bold text-white shadow-sm transition duration-200 hover:bg-slate-800"
             >
-              <RotateCcw className="w-4 h-4" /> Soo Saari Dhammaan Hantida
+              <RotateCcw className="h-4 w-4 text-brand-gold" />
+              {t("home.showAll")}
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {properties.map((item) => (
-              <PropertyCard key={item._id} property={item} />
-            ))}
-          </div>
+          <>
+            {/* Property cards */}
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {properties.map((property) => (
+                <PropertyCard key={property._id} property={property} />
+              ))}
+            </div>
+
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <nav
+                className="mt-12 flex flex-wrap items-center justify-center gap-2"
+                aria-label={isEnglish ? "Property pages" : "Bogagga hantida"}
+              >
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(currentPage - 1)}
+                  disabled={currentPage === 1 || loading}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition duration-200 hover:border-brand-gold/50 hover:bg-brand-silver disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  {isEnglish ? "Previous" : "Hore"}
+                </button>
+
+                <span
+                  className="rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white"
+                  aria-current="page"
+                >
+                  {isEnglish ? "Page" : "Bogga"} {currentPage}{" "}
+                  {isEnglish ? "of" : "ee"} {totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(currentPage + 1)}
+                  disabled={currentPage >= totalPages || loading}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition duration-200 hover:border-brand-gold/50 hover:bg-brand-silver disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isEnglish ? "Next" : "Xiga"}
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </nav>
+            )}
+          </>
         )}
       </section>
-    </div>
+    </main>
   );
 }
