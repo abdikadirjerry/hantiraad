@@ -1,3 +1,4 @@
+
 import { Link } from "react-router-dom";
 import { Home, Phone, Mail, MapPin } from "lucide-react";
 import { useLanguage } from "../context/useLanguage";
@@ -31,39 +32,47 @@ export default function Footer() {
   const t = content[language] || content.so;
 
   return (
-    <footer className="bg-slate-900 text-slate-300 border-t border-slate-800 mt-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 grid grid-cols-1 md:grid-cols-3 gap-8">
+    <footer className="mt-16 border-t border-white/10 bg-brand-navy text-slate-300">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-12 sm:px-6 md:grid-cols-3 lg:px-8">
         <div>
           <Link
             to="/"
-            className="flex items-center gap-2 text-2xl font-extrabold text-white mb-3"
+            className="mb-3 flex items-center gap-2 text-2xl font-extrabold text-white"
           >
-            <div className="bg-emerald-600 p-1.5 rounded-lg">
-              <Home className="w-5 h-5 text-white" />
+            <div className="rounded-lg bg-brand-gold p-1.5">
+              <Home className="h-5 w-5 text-brand-navy" />
             </div>
 
             <span>
-              Hanti<span className="text-emerald-400">raad</span>
+              Hanti<span className="text-brand-gold">raad</span>
             </span>
           </Link>
 
-          <p className="text-sm text-slate-400 leading-relaxed">
+          <p className="text-sm leading-relaxed text-slate-300/80">
             {t.description}
           </p>
         </div>
 
         <div>
-          <h4 className="text-white font-bold mb-3">{t.importantLinks}</h4>
+          <h4 className="mb-3 font-bold text-white">
+            {t.importantLinks}
+          </h4>
 
           <ul className="space-y-2 text-sm">
             <li>
-              <Link to="/" className="hover:text-emerald-400 transition">
+              <Link
+                to="/"
+                className="transition hover:text-brand-gold"
+              >
                 {t.properties}
               </Link>
             </li>
 
             <li>
-              <Link to="/login" className="hover:text-emerald-400 transition">
+              <Link
+                to="/login"
+                className="transition hover:text-brand-gold"
+              >
                 {t.login}
               </Link>
             </li>
@@ -71,7 +80,7 @@ export default function Footer() {
             <li>
               <Link
                 to="/register"
-                className="hover:text-emerald-400 transition"
+                className="transition hover:text-brand-gold"
               >
                 {t.register}
               </Link>
@@ -80,28 +89,30 @@ export default function Footer() {
         </div>
 
         <div>
-          <h4 className="text-white font-bold mb-3">{t.contact}</h4>
+          <h4 className="mb-3 font-bold text-white">
+            {t.contact}
+          </h4>
 
-          <ul className="space-y-2 text-sm text-slate-400">
+          <ul className="space-y-2 text-sm text-slate-300/80">
             <li className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-emerald-500 shrink-0" />
+              <MapPin className="h-4 w-4 shrink-0 text-brand-gold" />
               Hargeisa, Somaliland
             </li>
 
             <li className="flex items-center gap-2">
-              <Phone className="w-4 h-4 text-emerald-500 shrink-0" />
+              <Phone className="h-4 w-4 shrink-0 text-brand-gold" />
               +252 63 4000000
             </li>
 
             <li className="flex items-center gap-2">
-              <Mail className="w-4 h-4 text-emerald-500 shrink-0" />
+              <Mail className="h-4 w-4 shrink-0 text-brand-gold" />
               info@hantiraad.com
             </li>
           </ul>
         </div>
       </div>
 
-      <div className="border-t border-slate-800 py-4 text-center text-xs text-slate-500">
+      <div className="border-t border-white/10 py-4 text-center text-xs text-slate-400">
         © {new Date().getFullYear()} Hantiraad Real Estate System. {t.copyright}
       </div>
     </footer>
