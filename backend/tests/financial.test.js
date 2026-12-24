@@ -386,6 +386,194 @@ test("exports transactions as CSV", async () => {
   assert.match(response.text, /USD/);
 });
 
+test("neutralizes CSV formula injection in exported transactions", async () => {
+  const formulaPayer = await createUser({
+    name: '=HYPERLINK("https://evil.example","Click")',
+  });
+
+  await createTransaction({
+    payer: formulaPayer._id,
+    reference: "+1+1",
+    description: '-2+3; @SUM(A1:A2) "quoted"',
+  });
+
+  // Insert raw records bypassing Mongoose `trim: true` so leading control
+  // characters, newlines, NBSP, and spaces are verified end-to-end.
+  await FinancialTransaction.collection.insertMany([
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\t=cmd|'/C calc'!A0",
+      description: "   @cmd|'/C calc'!A0",
+    },
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\r=1+1",
+      description: "Normal rent payment - January",
+    },
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\n=1+1",
+      description: "\v=1+1",
+    },
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\f=1+1",
+      description: "\u00a0=1+1",
+    },
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\u0000=1+1",
+      description: "\t =1+1",
+    },
+    {
+      type: "platform_commission",
+      amount: 100,
+      currency: "USD",
+      status: "pending",
+      paymentDate: new Date("2026-01-15T10:00:00.000Z"),
+      recordedBy: admin._id,
+      reference: "\nleading-newline",
+      description: "Clean printable description",
+    },
+  ]);
+
+  const response = await adminRequest().get("/api/financial/export");
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers["content-type"], /text\/csv/);
+
+  // Leading formula triggers and control characters must be prefixed with `'`.
+  assert.ok(
+    response.text.includes('"\'=HYPERLINK(""https://evil.example"",""Click"")"'),
+    "Expected payer name formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'+1+1"'),
+    "Expected leading + formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'-2+3; @SUM(A1:A2) ""quoted"""'),
+    "Expected leading - formula and inner quotes to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\t=cmd|\'/C calc\'!A0"'),
+    "Expected leading tab formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'   @cmd|\'/C calc\'!A0"'),
+    "Expected leading whitespace + @ formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\r=1+1"'),
+    "Expected leading CR formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\n=1+1"'),
+    "Expected leading LF formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\v=1+1"'),
+    "Expected leading vertical tab formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\f=1+1"'),
+    "Expected leading form feed formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\u00a0=1+1"'),
+    "Expected leading non-breaking space + formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\u0000=1+1"'),
+    "Expected leading NUL + formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\t =1+1"'),
+    "Expected leading tab + space + formula to be neutralized.",
+  );
+  assert.ok(
+    response.text.includes('"\'\nleading-newline"'),
+    "Expected leading newline control character to be neutralized.",
+  );
+  // Benign printable values must remain untouched.
+  assert.ok(
+    response.text.includes('"Normal rent payment - January"'),
+    "Expected benign inner hyphen to remain untouched.",
+  );
+  assert.ok(
+    response.text.includes('"Clean printable description"'),
+    "Expected clean description to remain untouched.",
+  );
+});
+
+test("exports headers-only CSV when no transactions match", async () => {
+  const response = await adminRequest().get("/api/financial/export");
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers["content-type"], /text\/csv/);
+
+  const lines = response.text.replace(/^\uFEFF/, "").trim().split("\n");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^"Date","Type","Amount"/);
+});
+
+test("filters exported CSV transactions by date range", async () => {
+  await createTransaction({
+    paymentDate: new Date("2026-01-10T10:00:00.000Z"),
+    reference: "IN-RANGE-REF",
+    description: "January in-range payment",
+  });
+
+  await createTransaction({
+    paymentDate: new Date("2026-03-10T10:00:00.000Z"),
+    reference: "OUT-RANGE-REF",
+    description: "March out-of-range payment",
+  });
+
+  const response = await adminRequest().get(
+    "/api/financial/export?from=2026-01-01&to=2026-01-31",
+  );
+
+  assert.equal(response.status, 200);
+  assert.ok(response.text.includes("IN-RANGE-REF"));
+  assert.ok(!response.text.includes("OUT-RANGE-REF"));
+});
+
+test("rejects unauthenticated and non-admin CSV export requests", async () => {
+  const unauthResponse = await request(app).get("/api/financial/export");
+  assert.equal(unauthResponse.status, 401);
+
+  const userResponse = await request(app)
+    .get("/api/financial/export")
+    .set("Authorization", `Bearer ${createToken(customer)}`);
+  assert.equal(userResponse.status, 403);
+});
+
 // Concurrent refund verification must never exceed the original amount.
 test("prevents concurrent refunds from exceeding the original transaction amount", async () => {
   const original = await createTransaction({

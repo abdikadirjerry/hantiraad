@@ -804,8 +804,15 @@ router.get("/export", async (req, res, next) => {
       .lean();
 
     const escapeCsv = (value) => {
-      const safeValue = String(value ?? "").replace(/"/g, '""');
-      return `"${safeValue}"`;
+      let safeValue = String(value ?? "");
+
+      // Neutralize spreadsheet formula injection (CWE-1236), including raw
+      // untrimmed values with leading control characters or whitespace.
+      if (/^(?:[\u0000-\u001f]|[\s\u0000-\u001f]*[=+\-@])/.test(safeValue)) {
+        safeValue = `'${safeValue}`;
+      }
+
+      return `"${safeValue.replace(/"/g, '""')}"`;
     };
 
     const headers = [

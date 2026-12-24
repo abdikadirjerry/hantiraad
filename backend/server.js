@@ -1,5 +1,6 @@
 require("dotenv").config();
 
+const net = require("node:net");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -21,6 +22,102 @@ const favoriteRoutes = require("./routes/favoriteRoutes");
 const financialRoutes = require("./routes/financialRoutes");
 
 const app = express();
+
+// Safely configure Express trust proxy from environment.
+// Default false prevents trusting spoofed X-Forwarded-For headers when not
+// running behind a reverse proxy. Permissive `true` is rejected so IP-based
+// rate limiting cannot be bypassed.
+const TRUST_PROXY_KEYWORDS = new Set([
+  "loopback",
+  "linklocal",
+  "uniquelocal",
+]);
+
+const normalizeProxyToken = (token) => {
+  const lower = token.toLowerCase();
+
+  if (TRUST_PROXY_KEYWORDS.has(lower)) {
+    return lower;
+  }
+
+  const slashIndex = token.indexOf("/");
+  const hasCidr = slashIndex !== -1;
+
+  if (hasCidr && token.indexOf("/", slashIndex + 1) !== -1) {
+    return null;
+  }
+
+  const ip = hasCidr ? token.slice(0, slashIndex) : token;
+  const ipVersion = net.isIP(ip);
+
+  if (ipVersion === 0) {
+    return null;
+  }
+
+  if (hasCidr) {
+    const prefix = token.slice(slashIndex + 1);
+
+    if (!/^\d+$/.test(prefix)) {
+      return null;
+    }
+
+    const prefixLength = Number.parseInt(prefix, 10);
+    const maxPrefix = ipVersion === 4 ? 32 : 128;
+
+    if (prefixLength < 0 || prefixLength > maxPrefix) {
+      return null;
+    }
+  }
+
+  return token;
+};
+
+const parseTrustProxy = (rawValue) => {
+  if (rawValue === undefined || rawValue === null) return false;
+
+  const trimmed = String(rawValue).trim();
+
+  if (trimmed === "" || trimmed.toLowerCase() === "false" || trimmed === "0") {
+    return false;
+  }
+
+  if (trimmed.toLowerCase() === "true") {
+    throw new Error(
+      "TRUST_PROXY=true is unsafe for rate limiting. Set a hop count (e.g. 1) or trusted proxy IPs/subnets (e.g. loopback).",
+    );
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const hops = Number.parseInt(trimmed, 10);
+
+    if (hops < 1 || hops > 10) {
+      throw new Error("TRUST_PROXY hop count must be between 1 and 10.");
+    }
+
+    return hops;
+  }
+
+  const rawTokens = trimmed.split(",").map((entry) => entry.trim());
+
+  if (rawTokens.length === 0 || rawTokens.some((entry) => entry.length === 0)) {
+    throw new Error(
+      "Invalid TRUST_PROXY value. Use false, 0, a hop count (1-10), or trusted IP/CIDR/subnet values.",
+    );
+  }
+
+  const normalizedTokens = rawTokens.map(normalizeProxyToken);
+
+  if (normalizedTokens.some((token) => token === null)) {
+    throw new Error(
+      "Invalid TRUST_PROXY value. Use false, 0, a hop count (1-10), or trusted IP/CIDR/subnet values.",
+    );
+  }
+
+  return normalizedTokens.length === 1 ? normalizedTokens[0] : normalizedTokens;
+};
+
+const trustProxySetting = parseTrustProxy(process.env.TRUST_PROXY);
+app.set("trust proxy", trustProxySetting);
 
 const allowedOrigins = (process.env.CLIENT_URLS || "http://localhost:5173")
   .split(",")
@@ -51,6 +148,19 @@ app.use(
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 
+// Health check (mounted before rate limiting so uptime monitors are not throttled)
+app.get("/api/health", (req, res) => {
+  const databaseConnected = mongoose.connection.readyState === 1;
+
+  return res.status(databaseConnected ? 200 : 503).json({
+    success: databaseConnected,
+    message: databaseConnected
+      ? "HantiRaad API is running."
+      : "Database connection is unavailable.",
+    database: databaseConnected ? "connected" : "disconnected",
+  });
+});
+
 // General API rate limiting
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -63,19 +173,6 @@ const apiLimiter = rateLimit({
 });
 
 app.use("/api", apiLimiter);
-
-// Health check
-app.get("/api/health", (req, res) => {
-  const databaseConnected = mongoose.connection.readyState === 1;
-
-  return res.status(databaseConnected ? 200 : 503).json({
-    success: databaseConnected,
-    message: databaseConnected
-      ? "HantiRaad API is running."
-      : "Database connection is unavailable.",
-    database: databaseConnected ? "connected" : "disconnected",
-  });
-});
 
 // API routes
 app.use("/api/auth", authRoutes);
@@ -204,4 +301,5 @@ if (require.main === module) {
 module.exports = {
   app,
   startServer,
+  parseTrustProxy,
 };

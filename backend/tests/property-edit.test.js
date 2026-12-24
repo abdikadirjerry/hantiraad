@@ -220,6 +220,46 @@ test("prevents another agent from editing the property", async () => {
   assert.equal(unchanged.status, "approved");
 });
 
+test("authorizes ownership before Multer processes uploaded files", async () => {
+  // Attach an invalid MIME file that Multer would reject with 400 if it ran first.
+  const nonOwnerResponse = await editRequest(
+    property._id.toString(),
+    createToken(anotherAgent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(nonOwnerResponse.status, 403);
+  assert.equal(
+    nonOwnerResponse.body.message,
+    "You cannot edit another user's property.",
+  );
+  assert.equal(uploadCount, 0);
+
+  const missingPropertyResponse = await editRequest(
+    new mongoose.Types.ObjectId().toString(),
+    createToken(agent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(missingPropertyResponse.status, 404);
+  assert.equal(missingPropertyResponse.body.message, "Property not found.");
+
+  const invalidIdResponse = await editRequest(
+    "not-a-valid-id",
+    createToken(agent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(invalidIdResponse.status, 400);
+  assert.equal(invalidIdResponse.body.message, "Invalid property ID.");
+});
+
 test("allows the owner to retain one image and queues the removed image", async () => {
   const response = await editRequest(
     property._id.toString(),

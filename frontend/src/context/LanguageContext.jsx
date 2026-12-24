@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import translations from "../translations/translations";
 import { LanguageContext } from "./language-context";
@@ -19,6 +19,10 @@ const getInitialLanguage = () => {
 
 export function LanguageProvider({ children }) {
   const [language, setLanguageState] = useState(getInitialLanguage);
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   const setLanguage = useCallback((newLanguage) => {
     if (newLanguage !== "so" && newLanguage !== "en") return;

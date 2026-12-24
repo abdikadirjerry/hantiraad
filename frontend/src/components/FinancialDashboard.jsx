@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowDownToLine,
@@ -98,15 +98,29 @@ export default function FinancialDashboard({ language = "so" }) {
   const [filters, setFilters] = useState({
     type: "",
     status: "",
-    from: "",
-    to: "",
     search: "",
   });
 
-  const [summaryDates, setSummaryDates] = useState({
+  const [appliedFilters, setAppliedFilters] = useState({
+    type: "",
+    status: "",
+  });
+
+  const [dateInputs, setDateInputs] = useState({
     from: "",
     to: "",
   });
+
+  const [appliedDates, setAppliedDates] = useState({
+    from: "",
+    to: "",
+  });
+
+  const trRef = useRef(tr);
+
+  useEffect(() => {
+    trRef.current = tr;
+  }, [tr]);
 
   const [form, setForm] = useState(initialForm);
   const [showForm, setShowForm] = useState(false);
@@ -135,40 +149,67 @@ export default function FinancialDashboard({ language = "so" }) {
     return params.toString();
   }, []);
 
-  const loadSummary = useCallback(async () => {
-    const query = queryString(summaryDates);
-    const response = await API.get(
-      `/financial/summary${query ? `?${query}` : ""}`,
-    );
-
-    setSummary(response.data);
-  }, [queryString, summaryDates]);
-
   const loadTransactions = useCallback(
-    async (page = 1) => {
-      const apiFilters = Object.fromEntries(
-        Object.entries(filters).filter(([key]) => key !== "search"),
-      );
+    async (page = 1, dates = appliedDates, activeFilters = appliedFilters) => {
+      const apiFilters = {
+        type: activeFilters.type,
+        status: activeFilters.status,
+        from: dates.from,
+        to: dates.to,
+      };
       const query = queryString({
         ...apiFilters,
         page,
         limit: pagination.limit,
       });
 
-      const response = await API.get(`/financial/transactions?${query}`);
+      try {
+        const response = await API.get(`/financial/transactions?${query}`);
 
-      setTransactions(response.data.transactions || []);
-      setPagination(response.data.pagination);
+        setTransactions(response.data.transactions || []);
+        setPagination(response.data.pagination);
+        setError("");
+        return true;
+      } catch (requestError) {
+        setError(
+          getErrorMessage(
+            requestError,
+            tr(
+              "Transactions lama soo gelin karin.",
+              "Transactions could not be loaded.",
+            ),
+          ),
+        );
+        return false;
+      }
     },
-    [filters, pagination.limit, queryString],
+    [appliedDates, appliedFilters, pagination.limit, queryString, tr],
   );
 
   const loadDashboard = useCallback(
-    async (page = 1) => {
+    async (page = 1, dates = appliedDates, activeFilters = appliedFilters) => {
       setError("");
 
       try {
-        await Promise.all([loadSummary(), loadTransactions(page)]);
+        const summaryQuery = queryString(dates);
+        const transactionsQuery = queryString({
+          type: activeFilters.type,
+          status: activeFilters.status,
+          from: dates.from,
+          to: dates.to,
+          page,
+          limit: pagination.limit,
+        });
+
+        const [summaryResponse, transactionResponse] = await Promise.all([
+          API.get(`/financial/summary${summaryQuery ? `?${summaryQuery}` : ""}`),
+          API.get(`/financial/transactions?${transactionsQuery}`),
+        ]);
+
+        setSummary(summaryResponse.data);
+        setTransactions(transactionResponse.data.transactions || []);
+        setPagination(transactionResponse.data.pagination);
+        return true;
       } catch (requestError) {
         setError(
           getErrorMessage(
@@ -179,9 +220,10 @@ export default function FinancialDashboard({ language = "so" }) {
             ),
           ),
         );
+        return false;
       }
     },
-    [loadSummary, loadTransactions, tr],
+    [appliedDates, appliedFilters, pagination.limit, queryString, tr],
   );
 
   useEffect(() => {
@@ -191,24 +233,22 @@ export default function FinancialDashboard({ language = "so" }) {
       setLoading(true);
 
       try {
-        await Promise.all([
-          API.get(
-            `/financial/summary${queryString(summaryDates) ? `?${queryString(summaryDates)}` : ""}`,
-          ),
-          API.get(`/financial/transactions?page=1&limit=10`),
-        ]).then(([summaryResponse, transactionResponse]) => {
-          if (!active) return;
+        const [summaryResponse, transactionResponse] = await Promise.all([
+          API.get("/financial/summary"),
+          API.get("/financial/transactions?page=1&limit=10"),
+        ]);
 
-          setSummary(summaryResponse.data);
-          setTransactions(transactionResponse.data.transactions || []);
-          setPagination(transactionResponse.data.pagination);
-        });
+        if (!active) return;
+
+        setSummary(summaryResponse.data);
+        setTransactions(transactionResponse.data.transactions || []);
+        setPagination(transactionResponse.data.pagination);
       } catch (requestError) {
         if (active) {
           setError(
             getErrorMessage(
               requestError,
-              tr(
+              trRef.current(
                 "Xogta lama soo gelin karin.",
                 "Could not load financial data.",
               ),
@@ -225,7 +265,7 @@ export default function FinancialDashboard({ language = "so" }) {
     return () => {
       active = false;
     };
-  }, [queryString, summaryDates, tr]);
+  }, []);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -420,9 +460,12 @@ export default function FinancialDashboard({ language = "so" }) {
 
   const exportCsv = async () => {
     try {
-      const apiFilters = Object.fromEntries(
-        Object.entries(filters).filter(([key]) => key !== "search"),
-      );
+      const apiFilters = {
+        type: appliedFilters.type,
+        status: appliedFilters.status,
+        from: appliedDates.from,
+        to: appliedDates.to,
+      };
       const query = queryString(apiFilters);
 
       const response = await API.get(
@@ -461,32 +504,73 @@ export default function FinancialDashboard({ language = "so" }) {
 
   const applyDateRange = async (event) => {
     event.preventDefault();
+
+    const nextDates = {
+      from: dateInputs.from,
+      to: dateInputs.to,
+    };
+
+    if (nextDates.from && nextDates.to && nextDates.from > nextDates.to) {
+      setError(
+        tr(
+          "Taariikhda bilowga kama dambayn karto taariikhda dhammaadka.",
+          "Start date cannot be after end date.",
+        ),
+      );
+      return;
+    }
+
     setLoading(true);
-    await loadDashboard(1);
+    const loaded = await loadDashboard(1, nextDates, appliedFilters);
+
+    if (loaded) {
+      setAppliedDates(nextDates);
+    }
+
     setLoading(false);
   };
 
+  const applyTransactionFilters = async () => {
+    const nextFilters = {
+      type: filters.type,
+      status: filters.status,
+    };
+
+    const loaded = await loadTransactions(1, appliedDates, nextFilters);
+
+    if (loaded) {
+      setAppliedFilters(nextFilters);
+    }
+  };
+
   const resetFilters = async () => {
-    setFilters({
+    const emptyFilters = {
       type: "",
       status: "",
-      from: "",
-      to: "",
       search: "",
-    });
+    };
+    const emptyAppliedFilters = {
+      type: "",
+      status: "",
+    };
+    const emptyDates = { from: "", to: "" };
 
-    setSummaryDates({ from: "", to: "" });
+    setError("");
     setLoading(true);
 
     try {
       const [summaryResponse, transactionResponse] = await Promise.all([
         API.get("/financial/summary"),
-        API.get("/financial/transactions?page=1&limit=10"),
+        API.get(`/financial/transactions?page=1&limit=${pagination.limit}`),
       ]);
 
       setSummary(summaryResponse.data);
       setTransactions(transactionResponse.data.transactions || []);
       setPagination(transactionResponse.data.pagination);
+      setFilters(emptyFilters);
+      setAppliedFilters(emptyAppliedFilters);
+      setDateInputs(emptyDates);
+      setAppliedDates(emptyDates);
     } catch (requestError) {
       setError(
         getErrorMessage(
@@ -672,9 +756,9 @@ export default function FinancialDashboard({ language = "so" }) {
           </label>
           <input
             type="date"
-            value={summaryDates.from}
+            value={dateInputs.from}
             onChange={(event) =>
-              setSummaryDates((previous) => ({
+              setDateInputs((previous) => ({
                 ...previous,
                 from: event.target.value,
               }))
@@ -688,10 +772,10 @@ export default function FinancialDashboard({ language = "so" }) {
           </label>
           <input
             type="date"
-            value={summaryDates.to}
-            min={summaryDates.from || undefined}
+            value={dateInputs.to}
+            min={dateInputs.from || undefined}
             onChange={(event) =>
-              setSummaryDates((previous) => ({
+              setDateInputs((previous) => ({
                 ...previous,
                 to: event.target.value,
               }))
@@ -707,10 +791,7 @@ export default function FinancialDashboard({ language = "so" }) {
         </button>
         <button
           type="button"
-          onClick={() => {
-            setSummaryDates({ from: "", to: "" });
-            resetFilters();
-          }}
+          onClick={resetFilters}
           className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
         >
           {tr("Nadiifi", "Reset")}
@@ -967,9 +1048,7 @@ export default function FinancialDashboard({ language = "so" }) {
 
           <button
             type="button"
-            onClick={() => {
-              loadTransactions(1);
-            }}
+            onClick={applyTransactionFilters}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <Filter className="h-4 w-4" />

@@ -692,33 +692,46 @@ router.post(
 // EDIT PROPERTY
 // --------------------------------------------------
 
+// Verify ID validity, existence, and ownership BEFORE Multer buffers uploads.
+const authorizePropertyModification = async (req, res, next) => {
+  try {
+    if (!validateObjectId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid property ID." });
+    }
+
+    const property = await Property.findById(req.params.id);
+
+    if (!property) {
+      return res.status(404).json({ message: "Property not found." });
+    }
+
+    const isOwner = property.agent.toString() === req.user._id.toString();
+
+    if (!isOwner && req.user.role !== "admin") {
+      return res.status(403).json({
+        message: "You cannot edit another user's property.",
+      });
+    }
+
+    req.propertyToEdit = property;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+};
+
 router.put(
   "/:id",
   protect,
   authorize("agent", "admin"),
+  authorizePropertyModification,
   upload.array("images", MAX_IMAGES),
   async (req, res, next) => {
     let uploadedImages = [];
     let databaseUpdated = false;
 
     try {
-      if (!validateObjectId(req.params.id)) {
-        return res.status(400).json({ message: "Invalid property ID." });
-      }
-
-      const property = await Property.findById(req.params.id);
-
-      if (!property) {
-        return res.status(404).json({ message: "Property not found." });
-      }
-
-      const isOwner = property.agent.toString() === req.user._id.toString();
-
-      if (!isOwner && req.user.role !== "admin") {
-        return res.status(403).json({
-          message: "You cannot edit another user's property.",
-        });
-      }
+      const property = req.propertyToEdit;
 
       let keepImagePublicIds;
 
