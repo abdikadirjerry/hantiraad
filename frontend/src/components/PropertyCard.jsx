@@ -6,6 +6,9 @@ import { useAuth } from "../context/useAuth";
 import { useFavorites } from "../context/useFavorites";
 import { useLanguage } from "../context/useLanguage";
 
+const DEFAULT_IMAGE =
+  "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
+
 export default function PropertyCard({ property }) {
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -15,9 +18,6 @@ export default function PropertyCard({ property }) {
 
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-
-  const defaultImg =
-    "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
 
   const saved = isFavorite(property._id);
   const isCustomer = user?.role === "user";
@@ -31,9 +31,16 @@ export default function PropertyCard({ property }) {
       ? t("propertyCard.sold")
       : property.availability === "rented"
         ? t("propertyCard.rented")
-        : !isApproved
-          ? t("propertyCard.pending")
-          : "";
+        : property.status === "rejected"
+          ? t("agentApproval.rejectedBadge")
+          : !isApproved
+            ? t("propertyCard.pending")
+            : "";
+
+  const handleImageError = (event) => {
+    event.currentTarget.onerror = null;
+    event.currentTarget.src = DEFAULT_IMAGE;
+  };
 
   const handleFavorite = async () => {
     if (!user) {
@@ -42,6 +49,10 @@ export default function PropertyCard({ property }) {
     }
 
     if (!isCustomer || saving) return;
+
+    // Existing favorites can still be removed when unavailable.
+    // New favorites can only be added when the property is available.
+    if (!saved && !canOpenDetails) return;
 
     setSaving(true);
     setErrorMessage("");
@@ -58,17 +69,19 @@ export default function PropertyCard({ property }) {
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm transition hover:shadow-md">
-      <div className="relative h-52">
+    <article className="group overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-brand-gold/40 hover:shadow-xl">
+      <div className="relative h-52 overflow-hidden bg-brand-silver">
         <img
-          src={property.images?.[0] || defaultImg}
+          src={property.images?.[0] || DEFAULT_IMAGE}
           alt={property.title || "Property"}
-          className="h-full w-full object-cover"
+          onError={handleImageError}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
         />
 
         <span
-          className={`absolute top-3 left-3 rounded-full px-3 py-1 text-xs font-bold text-white uppercase ${
-            property.listingType === "rent" ? "bg-blue-600" : "bg-emerald-600"
+          className={`absolute left-3 top-3 rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-white shadow-sm ${
+            property.listingType === "rent" ? "bg-blue-600" : "bg-brand-navy"
           }`}
         >
           {property.listingType === "rent"
@@ -76,7 +89,7 @@ export default function PropertyCard({ property }) {
             : t("propertyCard.sale")}
         </span>
 
-        <span className="absolute top-3 right-3 rounded-md bg-gray-900/75 px-2.5 py-1 text-xs text-white capitalize">
+        <span className="absolute right-3 top-3 rounded-md bg-slate-950/75 px-2.5 py-1 text-xs font-medium capitalize text-white backdrop-blur-sm">
           {property.propertyCategory === "house"
             ? t("propertyCard.house")
             : property.propertyCategory === "land"
@@ -91,14 +104,16 @@ export default function PropertyCard({ property }) {
                 ? "bg-red-600"
                 : property.availability === "rented"
                   ? "bg-amber-600"
-                  : "bg-slate-700"
+                  : property.status === "rejected"
+                    ? "bg-red-700"
+                    : "bg-slate-700"
             }`}
           >
             {availabilityLabel}
           </span>
         )}
 
-        {isCustomer && (
+        {isCustomer && (canOpenDetails || saved) && (
           <button
             type="button"
             onClick={handleFavorite}
@@ -114,10 +129,10 @@ export default function PropertyCard({ property }) {
                 ? t("propertyCard.removeFavorite")
                 : t("propertyCard.addFavorite")
             }
-            className={`absolute right-3 bottom-3 flex h-10 w-10 items-center justify-center rounded-full shadow-md transition disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full shadow-md transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 ${
               saved
                 ? "bg-rose-600 text-white hover:bg-rose-700"
-                : "bg-white/95 text-gray-700 hover:bg-white hover:text-rose-600"
+                : "bg-white/95 text-slate-700 hover:bg-white hover:text-rose-600"
             }`}
           >
             <Heart className={`h-5 w-5 ${saved ? "fill-current" : ""}`} />
@@ -125,45 +140,45 @@ export default function PropertyCard({ property }) {
         )}
       </div>
 
-      <div className="p-4">
-        <h3 className="mb-1 line-clamp-1 text-lg font-bold text-gray-800">
+      <div className="p-5">
+        <h3 className="mb-1 line-clamp-1 text-lg font-bold text-brand-navy transition-colors group-hover:text-brand-gold">
           {property.title}
         </h3>
 
-        <p className="mb-2 text-xl font-extrabold text-emerald-700">
-          ${Number(property.price || 0).toLocaleString()}{" "}
+        <p className="mb-3 text-xl font-extrabold text-brand-navy">
+          ${Number(property.price || 0).toLocaleString()}
           {property.listingType === "rent" && (
-            <span className="text-xs font-normal text-gray-500">
+            <span className="ml-1 text-xs font-medium text-slate-500">
               {t("propertyCard.monthly")}
             </span>
           )}
         </p>
 
-        <div className="mb-3 flex items-center text-sm text-gray-500">
-          <MapPin className="mr-1 h-4 w-4 text-emerald-600" />
-          <span>
+        <div className="mb-4 flex items-center gap-1.5 text-sm text-slate-500">
+          <MapPin className="h-4 w-4 shrink-0 text-brand-gold" />
+          <span className="truncate">
             {property.location?.district || t("propertyCard.locationUnknown")}
           </span>
         </div>
 
-        <div className="mb-4 flex items-center justify-between border-t pt-3 text-xs text-gray-600">
+        <div className="mb-4 flex items-center justify-between border-t border-slate-100 pt-4 text-xs font-medium text-slate-600">
           {property.propertyCategory !== "land" ? (
             <>
-              <span className="flex items-center gap-1">
-                <BedDouble className="h-4 w-4" />
+              <span className="flex items-center gap-1.5">
+                <BedDouble className="h-4 w-4 text-brand-gold" />
                 {property.specifications?.bedrooms || 0}{" "}
                 {t("propertyCard.rooms")}
               </span>
 
-              <span className="flex items-center gap-1">
-                <Bath className="h-4 w-4" />
+              <span className="flex items-center gap-1.5">
+                <Bath className="h-4 w-4 text-brand-gold" />
                 {property.specifications?.bathrooms || 0}{" "}
                 {t("propertyCard.bathrooms")}
               </span>
             </>
           ) : (
-            <span className="flex items-center gap-1">
-              <Maximize className="h-4 w-4" />
+            <span className="flex items-center gap-1.5">
+              <Maximize className="h-4 w-4 text-brand-gold" />
               {t("propertyCard.area")}:{" "}
               {property.specifications?.areaSize || "N/A"}
             </span>
@@ -179,16 +194,16 @@ export default function PropertyCard({ property }) {
         {canOpenDetails ? (
           <Link
             to={`/property/${property._id}`}
-            className="block w-full rounded-lg bg-gray-900 py-2 text-center font-medium text-white transition hover:bg-emerald-700"
+            className="block w-full rounded-lg bg-brand-navy px-4 py-2.5 text-center text-sm font-semibold text-white transition-all duration-200 hover:bg-slate-800 hover:shadow-md focus-visible:outline-brand-gold"
           >
             {t("propertyCard.details")}
           </Link>
         ) : (
-          <div className="rounded-lg bg-slate-100 px-3 py-2 text-center text-sm font-semibold text-slate-600">
+          <div className="rounded-lg border border-slate-200 bg-brand-silver px-3 py-2.5 text-center text-sm font-semibold text-slate-600">
             {availabilityLabel || t("propertyCard.unavailable")}
           </div>
         )}
       </div>
-    </div>
+    </article>
   );
 }
