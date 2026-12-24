@@ -2,11 +2,34 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
+const { rateLimit } = require("express-rate-limit");
 
 const User = require("../models/User");
 const { protect, authorize } = require("../middleware/authMiddleware");
 
 const router = express.Router();
+
+// Authentication rate limiters
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: {
+    message: "Too many login attempts. Please try again in 15 minutes.",
+  },
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    message: "Too many registration attempts. Please try again later.",
+  },
+});
 
 const createToken = (user) => {
   return jwt.sign(
@@ -16,6 +39,7 @@ const createToken = (user) => {
     },
     process.env.JWT_SECRET,
     {
+      algorithm: "HS256",
       expiresIn: "7d",
     },
   );
@@ -27,6 +51,7 @@ const getSafeUser = (user) => ({
   email: user.email,
   phone: user.phone,
   role: user.role,
+  agentApprovalStatus: user.agentApprovalStatus ?? null,
 });
 
 const normalizeEmail = (email) => {
@@ -46,7 +71,7 @@ const validatePhone = (phone) => {
 };
 
 // Register
-router.post("/register", async (req, res, next) => {
+router.post("/register", registerLimiter, async (req, res, next) => {
   try {
     const { name, phone, password } = req.body;
     const email = normalizeEmail(req.body.email);
@@ -104,6 +129,7 @@ router.post("/register", async (req, res, next) => {
       phone: phone.trim(),
       password: hashedPassword,
       role: safeRole,
+      agentApprovalStatus: safeRole === "agent" ? "pending" : null,
     });
 
     return res.status(201).json({
@@ -122,7 +148,7 @@ router.post("/register", async (req, res, next) => {
 });
 
 // Login
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginLimiter, async (req, res, next) => {
   try {
     const email = normalizeEmail(req.body.email);
     const { password } = req.body;
@@ -276,7 +302,7 @@ router.patch("/me/password", protect, async (req, res, next) => {
   }
 });
 
-// Logout current session and invalidate its token
+// Logout current user and invalidate all their existing tokens
 router.post("/logout", protect, async (req, res, next) => {
   try {
     await User.findByIdAndUpdate(req.user._id, {
@@ -294,13 +320,76 @@ router.post("/logout", protect, async (req, res, next) => {
 // Admin: View all users
 router.get("/users", protect, authorize("admin"), async (req, res, next) => {
   try {
-    const users = await User.find().select("-password").sort({ createdAt: -1 });
+    const users = await User.find()
+      .select(
+        "_id name email phone role isActive agentApprovalStatus createdAt",
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
     return res.json(users);
   } catch (error) {
     return next(error);
   }
 });
+
+// Admin: Approve or reject an Agent application
+router.patch(
+  "/users/:id/agent-approval",
+  protect,
+  authorize("admin"),
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+      const { status } = req.body;
+
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({
+          message: "Invalid user ID.",
+        });
+      }
+
+      if (!["approved", "rejected"].includes(status)) {
+        return res.status(400).json({
+          message: "Status must be either approved or rejected.",
+        });
+      }
+
+      const targetUser = await User.findById(id);
+
+      if (!targetUser) {
+        return res.status(404).json({
+          message: "User not found.",
+        });
+      }
+
+      if (targetUser.role !== "agent") {
+        return res.status(400).json({
+          message: "Only Agent accounts can receive approval decisions.",
+        });
+      }
+
+      if (targetUser.agentApprovalStatus !== "pending") {
+        return res.status(400).json({
+          message: "This Agent application is not pending approval.",
+        });
+      }
+
+      targetUser.agentApprovalStatus = status;
+      await targetUser.save();
+
+      return res.json({
+        message:
+          status === "approved"
+            ? "Agent application approved successfully."
+            : "Agent application rejected successfully.",
+        user: getSafeUser(targetUser),
+      });
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
 
 // Admin: Activate or deactivate a user account
 router.patch(
@@ -365,6 +454,7 @@ router.patch(
           phone: targetUser.phone,
           role: targetUser.role,
           isActive: targetUser.isActive,
+          agentApprovalStatus: targetUser.agentApprovalStatus ?? null,
         },
       });
     } catch (error) {

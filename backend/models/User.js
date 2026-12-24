@@ -38,6 +38,11 @@ const userSchema = new mongoose.Schema(
       enum: ["user", "agent", "admin"],
       default: "user",
     },
+    agentApprovalStatus: {
+      type: String,
+      enum: ["pending", "approved", "rejected", null],
+      default: null,
+    },
     isVerified: {
       type: Boolean,
       default: false,

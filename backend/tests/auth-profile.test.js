@@ -237,11 +237,7 @@ test("logout invalidates existing tokens", async () => {
 });
 
 test("logout rejects unauthenticated requests", async () => {
-  const response = await authenticatedRequest(
-    "post",
-    "/api/auth/logout",
-    null,
-  );
+  const response = await authenticatedRequest("post", "/api/auth/logout", null);
 
   assert.equal(response.status, 401);
 });
@@ -260,4 +256,323 @@ test("old tokens without tokenVersion remain compatible with existing accounts",
   );
 
   assert.equal(response.status, 200);
+});
+
+test("Agent registration creates a pending application", async () => {
+  const response = await request(app).post("/api/auth/register").send({
+    name: "Test Agent",
+    email: "agent-registration@example.com",
+    phone: "+252610000001",
+    password: "SecurePassword123",
+    role: "agent",
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.role, "agent");
+  assert.equal(response.body.agentApprovalStatus, "pending");
+  assert.ok(response.body.token);
+
+  const savedUser = await User.findOne({
+    email: "agent-registration@example.com",
+  });
+
+  assert.equal(savedUser.agentApprovalStatus, "pending");
+});
+
+test("Customer registration does not create an Agent application", async () => {
+  const response = await request(app).post("/api/auth/register").send({
+    name: "New Customer",
+    email: "new-customer@example.com",
+    phone: "+252610000002",
+    password: "SecurePassword123",
+    role: "user",
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.role, "user");
+  assert.equal(response.body.agentApprovalStatus, null);
+});
+
+test("Pending Agent can log in and access their profile", async () => {
+  const agent = await User.create({
+    name: "Pending Agent",
+    email: "pending-agent@example.com",
+    phone: "+252610000003",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const loginResponse = await request(app).post("/api/auth/login").send({
+    email: agent.email,
+    password: "SecurePassword123",
+  });
+
+  assert.equal(loginResponse.status, 200);
+  assert.equal(loginResponse.body.agentApprovalStatus, "pending");
+  assert.ok(loginResponse.body.token);
+
+  const profileResponse = await authenticatedRequest(
+    "get",
+    "/api/auth/me",
+    loginResponse.body.token,
+  );
+
+  assert.equal(profileResponse.status, 200);
+  assert.equal(profileResponse.body.agentApprovalStatus, "pending");
+});
+
+test("Pending Agent cannot access Agent property API", async () => {
+  const agent = await User.create({
+    name: "Pending Agent",
+    email: "pending-property@example.com",
+    phone: "+252610000004",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const response = await authenticatedRequest(
+    "get",
+    "/api/properties/agent/my-properties",
+    createToken(agent),
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal(response.body.code, "AGENT_APPROVAL_REQUIRED");
+  assert.equal(response.body.agentApprovalStatus, "pending");
+});
+
+test("Rejected Agent cannot access Agent inquiry API", async () => {
+  const agent = await User.create({
+    name: "Rejected Agent",
+    email: "rejected-agent@example.com",
+    phone: "+252610000005",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "rejected",
+  });
+
+  const response = await authenticatedRequest(
+    "get",
+    "/api/inquiries/agent",
+    createToken(agent),
+  );
+
+  assert.equal(response.status, 403);
+  assert.equal(response.body.code, "AGENT_APPROVAL_REQUIRED");
+  assert.equal(response.body.agentApprovalStatus, "rejected");
+});
+
+test("Previously existing Agent without approval status remains compatible", async () => {
+  const agent = await User.create({
+    name: "Legacy Agent",
+    email: "legacy-agent@example.com",
+    phone: "+252610000006",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+  });
+
+  const response = await authenticatedRequest(
+    "get",
+    "/api/properties/agent/my-properties",
+    createToken(agent),
+  );
+
+  assert.equal(response.status, 200);
+});
+
+test("Admin can approve a pending Agent application", async () => {
+  const admin = await User.create({
+    name: "Test Administrator",
+    email: "approval-admin@example.com",
+    phone: "+252610000007",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "admin",
+  });
+
+  const agent = await User.create({
+    name: "Agent Applicant",
+    email: "applicant@example.com",
+    phone: "+252610000008",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const response = await authenticatedRequest(
+    "patch",
+    `/api/auth/users/${agent._id}/agent-approval`,
+    createToken(admin),
+  ).send({
+    status: "approved",
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.user.agentApprovalStatus, "approved");
+
+  const savedAgent = await User.findById(agent._id);
+
+  assert.equal(savedAgent.agentApprovalStatus, "approved");
+});
+
+test("Admin can reject a pending Agent application", async () => {
+  const admin = await User.create({
+    name: "Test Administrator",
+    email: "rejection-admin@example.com",
+    phone: "+252610000009",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "admin",
+  });
+
+  const agent = await User.create({
+    name: "Agent Applicant",
+    email: "rejection-applicant@example.com",
+    phone: "+252610000010",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const response = await authenticatedRequest(
+    "patch",
+    `/api/auth/users/${agent._id}/agent-approval`,
+    createToken(admin),
+  ).send({
+    status: "rejected",
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.user.agentApprovalStatus, "rejected");
+});
+
+test("Non-admin users cannot approve Agent applications", async () => {
+  const agent = await User.create({
+    name: "Another Agent",
+    email: "another-agent@example.com",
+    phone: "+252610000011",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const response = await authenticatedRequest(
+    "patch",
+    `/api/auth/users/${agent._id}/agent-approval`,
+  ).send({
+    status: "approved",
+  });
+
+  assert.equal(response.status, 403);
+});
+
+test("Admin approval endpoint rejects invalid approval statuses", async () => {
+  const admin = await User.create({
+    name: "Test Administrator",
+    email: "invalid-status-admin@example.com",
+    phone: "+252610000012",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "admin",
+  });
+
+  const agent = await User.create({
+    name: "Agent Applicant",
+    email: "invalid-status-agent@example.com",
+    phone: "+252610000013",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "pending",
+  });
+
+  const response = await authenticatedRequest(
+    "patch",
+    `/api/auth/users/${agent._id}/agent-approval`,
+    createToken(admin),
+  ).send({
+    status: "active",
+  });
+
+  assert.equal(response.status, 400);
+});
+
+test("Approved Agent can access Agent property API", async () => {
+  const agent = await User.create({
+    name: "Approved Agent",
+    email: "approved-agent@example.com",
+    phone: "+252610000014",
+    password: await bcrypt.hash("SecurePassword123", 12),
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+
+  const response = await authenticatedRequest(
+    "get",
+    "/api/properties/agent/my-properties",
+    createToken(agent),
+  );
+
+  assert.equal(response.status, 200);
+});
+
+test("login rate limiter ignores successful logins and blocks the 11th failed attempt", async () => {
+  // First 9 failed login attempts.
+  for (let i = 0; i < 9; i += 1) {
+    const response = await request(app).post("/api/auth/login").send({
+      email: "customer@example.com",
+      password: "WrongPassword123!",
+    });
+
+    assert.equal(response.status, 401);
+  }
+
+  // A successful login should not count toward the failed attempts.
+  const successfulLogin = await request(app).post("/api/auth/login").send({
+    email: "customer@example.com",
+    password: "OriginalPassword123",
+  });
+  assert.equal(successfulLogin.status, 200);
+
+  // The 10th failed attempt should still be allowed.
+  const tenthFailedAttempt = await request(app).post("/api/auth/login").send({
+    email: "customer@example.com",
+    password: "WrongPassword123!",
+  });
+
+  assert.equal(tenthFailedAttempt.status, 401);
+
+  // The 11th failed attempt should be blocked.
+  const eleventhFailedAttempt = await request(app)
+    .post("/api/auth/login")
+    .send({
+      email: "customer@example.com",
+      password: "WrongPassword123!",
+    });
+
+  assert.equal(eleventhFailedAttempt.status, 429);
+});
+
+test("registration rate limiter blocks attempts exceeding its limit", async () => {
+  // Two registration requests already occurred in earlier tests.
+  // Three additional requests reach the limit of five.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const response = await request(app).post("/api/auth/register").send({
+      name: "Invalid Registration",
+      email: "invalid-email",
+      phone: "+252610000099",
+      password: "SecurePassword123",
+    });
+
+    assert.equal(response.status, 400);
+  }
+
+  // The sixth registration request should be blocked.
+  const blockedResponse = await request(app).post("/api/auth/register").send({
+    name: "Another Customer",
+    email: "another-customer@example.com",
+    phone: "+252610000098",
+    password: "SecurePassword123",
+  });
+
+  assert.equal(blockedResponse.status, 429);
+  assert.match(blockedResponse.body.message, /too many registration attempts/i);
 });

@@ -19,7 +19,9 @@ const protect = async (req, res, next) => {
       });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ["HS256"],
+    });
 
     const user = await User.findById(decoded.id).select("-password");
 
@@ -35,7 +37,7 @@ const protect = async (req, res, next) => {
       });
     }
 
-    // Tokens created before tokenVersion was introduced are treated as version 0.
+    // Tokens created before tokenVersion was introduced are version 0.
     const currentTokenVersion = user.tokenVersion ?? 0;
     const tokenVersion = decoded.tokenVersion ?? 0;
 
@@ -74,6 +76,25 @@ const authorize = (...roles) => {
     if (!roles.includes(req.user.role)) {
       return res.status(403).json({
         message: "You do not have permission to access this resource.",
+      });
+    }
+
+    // Admins are not subject to Agent approval restrictions.
+    // Existing Agents with null/missing status remain compatible.
+    if (
+      req.user.role === "agent" &&
+      roles.includes("agent") &&
+      req.user.agentApprovalStatus != null &&
+      req.user.agentApprovalStatus !== "approved"
+    ) {
+      const isRejected = req.user.agentApprovalStatus === "rejected";
+
+      return res.status(403).json({
+        code: "AGENT_APPROVAL_REQUIRED",
+        agentApprovalStatus: req.user.agentApprovalStatus,
+        message: isRejected
+          ? "Your Agent application has been rejected. Contact the administrator."
+          : "Your Agent account is awaiting administrator approval.",
       });
     }
 
