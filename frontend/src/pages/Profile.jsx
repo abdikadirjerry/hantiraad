@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   User,
@@ -11,6 +11,9 @@ import {
   CheckCircle,
   Loader2,
   KeyRound,
+  Eye,
+  EyeOff,
+  UserRound,
 } from "lucide-react";
 
 import API from "../api/axios";
@@ -24,6 +27,14 @@ export default function Profile() {
   const { updateUser, logout } = useAuth();
   const { language } = useLanguage();
   const navigate = useNavigate();
+
+  const languageRef = useRef(language);
+  const profileSubmitLock = useRef(false);
+  const passwordSubmitLock = useRef(false);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   const tr = (somali, english) => translate(language, somali, english);
 
@@ -44,6 +55,12 @@ export default function Profile() {
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
 
+  const [showPasswords, setShowPasswords] = useState({
+    current: false,
+    new: false,
+    confirm: false,
+  });
+
   const [passwordData, setPasswordData] = useState({
     currentPassword: "",
     newPassword: "",
@@ -57,25 +74,25 @@ export default function Profile() {
       try {
         const { data } = await API.get("/auth/me");
 
-        if (isMounted) {
-          setProfile({
-            name: data.name || "",
-            email: data.email || "",
-            phone: data.phone || "",
-            role: data.role || "",
-          });
-        }
+        if (!isMounted) return;
+
+        setProfile({
+          name: data.name || "",
+          email: data.email || "",
+          phone: data.phone || "",
+          role: data.role || "",
+        });
       } catch (error) {
-        if (isMounted) {
-          setProfileError(
-            error.response?.data?.message ||
-              translate(
-                language,
-                "Profile-ka lama soo akhrin karin.",
-                "Unable to load your profile.",
-              ),
-          );
-        }
+        if (!isMounted) return;
+
+        setProfileError(
+          error.response?.data?.message ||
+            translate(
+              languageRef.current,
+              "Profile-ka lama soo akhrin karin.",
+              "Unable to load your profile.",
+            ),
+        );
       } finally {
         if (isMounted) {
           setProfileLoading(false);
@@ -88,7 +105,7 @@ export default function Profile() {
     return () => {
       isMounted = false;
     };
-  }, [language]);
+  }, []);
 
   const handleProfileChange = (event) => {
     const { name, value } = event.target;
@@ -104,6 +121,8 @@ export default function Profile() {
 
   const handleProfileSubmit = async (event) => {
     event.preventDefault();
+
+    if (profileSubmitLock.current) return;
 
     setProfileError("");
     setProfileSuccess("");
@@ -131,6 +150,7 @@ export default function Profile() {
       return;
     }
 
+    profileSubmitLock.current = true;
     setProfileSaving(true);
 
     try {
@@ -163,6 +183,7 @@ export default function Profile() {
           ),
       );
     } finally {
+      profileSubmitLock.current = false;
       setProfileSaving(false);
     }
   };
@@ -181,6 +202,8 @@ export default function Profile() {
 
   const handlePasswordSubmit = async (event) => {
     event.preventDefault();
+
+    if (passwordSubmitLock.current) return;
 
     setPasswordError("");
     setPasswordSuccess("");
@@ -222,6 +245,7 @@ export default function Profile() {
       return;
     }
 
+    passwordSubmitLock.current = true;
     setPasswordSaving(true);
 
     try {
@@ -244,7 +268,13 @@ export default function Profile() {
         confirmPassword: "",
       });
 
-      // Backend-ku wuxuu invalid-gareeyey token-kii hore.
+      setShowPasswords({
+        current: false,
+        new: false,
+        confirm: false,
+      });
+
+      // The backend invalidates the previous authentication token.
       logout();
 
       navigate("/login", {
@@ -265,8 +295,16 @@ export default function Profile() {
           ),
       );
     } finally {
+      passwordSubmitLock.current = false;
       setPasswordSaving(false);
     }
+  };
+
+  const togglePassword = (field) => {
+    setShowPasswords((current) => ({
+      ...current,
+      [field]: !current[field],
+    }));
   };
 
   const roleLabels = {
@@ -275,311 +313,415 @@ export default function Profile() {
     admin: tr("Maamule", "Administrator"),
   };
 
+  const passwordFields = [
+    {
+      id: "current-password",
+      name: "currentPassword",
+      label: tr("Password-ka hadda", "Current Password"),
+      field: "current",
+      placeholder: tr("Geli password-ka hadda", "Enter current password"),
+      autoComplete: "current-password",
+    },
+    {
+      id: "new-password",
+      name: "newPassword",
+      label: tr("Password-ka cusub", "New Password"),
+      field: "new",
+      placeholder: tr("Geli password cusub", "Enter new password"),
+      autoComplete: "new-password",
+      minLength: 8,
+      maxLength: 128,
+    },
+    {
+      id: "confirm-password",
+      name: "confirmPassword",
+      label: tr("Xaqiiji password-ka cusub", "Confirm New Password"),
+      field: "confirm",
+      placeholder: tr("Mar kale geli password-ka", "Enter password again"),
+      autoComplete: "new-password",
+    },
+  ];
+
   if (profileLoading) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="flex items-center gap-3 text-emerald-700">
-          <Loader2 className="w-6 h-6 animate-spin" />
-          <span className="font-medium">
+      <main className="flex min-h-[60vh] items-center justify-center bg-brand-silver px-4">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
+          <Loader2 className="h-6 w-6 animate-spin text-brand-gold" />
+          <span className="text-sm font-medium text-brand-navy">
             {tr(
               "Profile-ka waa la soo akhrinayaa...",
               "Loading your profile...",
             )}
           </span>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-10">
-      <div className="mb-8">
-        <p className="text-sm font-semibold text-emerald-700 mb-2">
-          {tr("DEJINTA AKOONKA", "ACCOUNT SETTINGS")}
-        </p>
-
-        <h1 className="text-3xl font-extrabold text-slate-900">
-          {tr("Profile-kayga", "My Profile")}
-        </h1>
-
-        <p className="text-slate-500 mt-2">
-          {tr(
-            "Maamul xogtaada gaarka ah iyo amniga akoonkaaga.",
-            "Manage your personal information and account security.",
-          )}
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <aside className="bg-white border border-slate-200 rounded-2xl p-6 h-fit shadow-sm">
-          <div className="w-20 h-20 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-3xl font-bold mb-4">
-            {profile.name.charAt(0).toUpperCase()}
+    <main className="min-h-screen bg-brand-silver px-4 py-8 sm:py-12">
+      <div className="mx-auto max-w-6xl">
+        {/* Page heading */}
+        <header className="mb-8">
+          <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-brand-gold">
+            <ShieldCheck className="h-4 w-4" />
+            {tr("Dejinta Akoonka", "Account Settings")}
           </div>
 
-          <h2 className="text-xl font-bold text-slate-900 break-words">
-            {profile.name}
-          </h2>
+          <h1 className="text-3xl font-extrabold tracking-tight text-brand-navy sm:text-4xl">
+            {tr("Profile-kayga", "My Profile")}
+          </h1>
 
-          <p className="text-sm text-slate-500 mt-1 break-all">
-            {profile.email}
-          </p>
-
-          <div className="mt-5 flex items-center gap-2 rounded-xl bg-emerald-50 text-emerald-800 px-3 py-2 text-sm font-semibold">
-            <ShieldCheck className="w-4 h-4" />
-            {roleLabels[profile.role] || profile.role}
-          </div>
-
-          <p className="text-xs text-slate-400 mt-5">
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500 sm:text-base">
             {tr(
-              "Akoonkaaga iyo doorkaaga waxaa maamula Hantiraad.",
-              "Your account and role are managed by Hantiraad.",
+              "Maamul xogtaada gaarka ah iyo amniga akoonkaaga.",
+              "Manage your personal information and account security.",
             )}
           </p>
-        </aside>
 
-        <div className="lg:col-span-2 space-y-6">
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                <User className="w-5 h-5" />
+          <div className="mt-5 h-1 w-16 rounded-full bg-brand-gold" />
+        </header>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Account summary */}
+          <aside className="h-fit overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-6 lg:col-span-4">
+            <div className="relative overflow-hidden bg-brand-navy px-6 pb-7 pt-8">
+              <div className="pointer-events-none absolute -right-10 -top-12 h-36 w-36 rounded-full border border-white/10" />
+              <div className="pointer-events-none absolute -bottom-16 -left-8 h-36 w-36 rounded-full border border-brand-gold/20" />
+
+              <div
+                className="relative flex h-20 w-20 items-center justify-center rounded-2xl border border-brand-gold/30 bg-brand-gold/15 text-3xl font-extrabold text-brand-gold shadow-lg"
+                aria-hidden="true"
+              >
+                {profile.name.charAt(0).toUpperCase() || (
+                  <UserRound className="h-9 w-9" />
+                )}
               </div>
 
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {tr("Xogta Profile-ka", "Profile Information")}
-                </h2>
+              <h2 className="relative mt-5 break-words text-xl font-bold text-white">
+                {profile.name}
+              </h2>
 
-                <p className="text-sm text-slate-500">
+              <p className="relative mt-1 break-all text-sm text-slate-300">
+                {profile.email}
+              </p>
+            </div>
+
+            <div className="p-6">
+              <div className="flex items-center gap-2 rounded-xl border border-brand-gold/25 bg-brand-gold/10 px-4 py-3 text-sm font-bold text-brand-navy">
+                <ShieldCheck className="h-5 w-5 shrink-0 text-brand-gold" />
+                <span>{roleLabels[profile.role] || profile.role}</span>
+              </div>
+
+              <div className="mt-5 space-y-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    {tr("Email-ka", "Email Address")}
+                  </p>
+                  <p className="mt-1 break-all text-sm font-medium text-brand-navy">
+                    {profile.email || "—"}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    {tr("Telefoonka", "Phone Number")}
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-brand-navy">
+                    {profile.phone || "—"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 border-t border-slate-100 pt-5">
+                <p className="text-xs leading-5 text-slate-500">
                   {tr(
-                    "Cusboonaysii magacaaga iyo telefoonkaaga.",
-                    "Update your name and phone number.",
+                    "Akoonkaaga iyo doorkaaga waxaa maamula HantiRaad.",
+                    "Your account and role are managed by HantiRaad.",
                   )}
                 </p>
               </div>
             </div>
+          </aside>
 
-            {profileError && (
-              <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                <AlertCircle className="w-5 h-5 shrink-0" />
-                {profileError}
-              </div>
-            )}
+          {/* Main settings */}
+          <div className="space-y-6 lg:col-span-8">
+            {/* Profile information */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <div className="mb-6 flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-navy text-brand-gold">
+                  <User className="h-5 w-5" />
+                </div>
 
-            {profileSuccess && (
-              <div className="mb-5 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-                <CheckCircle className="w-5 h-5 shrink-0" />
-                {profileSuccess}
-              </div>
-            )}
-
-            <form onSubmit={handleProfileSubmit} className="space-y-5">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Magaca oo buuxa", "Full Name")}
-                </label>
-
-                <div className="relative">
-                  <User className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-
-                  <input
-                    type="text"
-                    name="name"
-                    value={profile.name}
-                    onChange={handleProfileChange}
-                    maxLength={80}
-                    autoComplete="name"
-                    // required
-                    className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                  />
+                <div>
+                  <h2 className="text-lg font-bold text-brand-navy">
+                    {tr("Xogta Profile-ka", "Profile Information")}
+                  </h2>
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    {tr(
+                      "Cusboonaysii magacaaga iyo telefoonkaaga.",
+                      "Update your name and phone number.",
+                    )}
+                  </p>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Email-ka", "Email Address")}
-                </label>
+              {profileError && (
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
+                >
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>{profileError}</span>
+                </div>
+              )}
 
-                <div className="relative">
-                  <Mail className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+              {profileSuccess && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-700"
+                >
+                  <CheckCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>{profileSuccess}</span>
+                </div>
+              )}
 
-                  <input
-                    type="email"
-                    value={profile.email}
-                    readOnly
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-3 text-sm text-slate-500 cursor-not-allowed"
-                  />
+              <form onSubmit={handleProfileSubmit} className="space-y-5">
+                <div>
+                  <label
+                    htmlFor="profile-name"
+                    className="mb-2 block text-sm font-semibold text-brand-navy"
+                  >
+                    {tr("Magaca oo buuxa", "Full Name")}
+                  </label>
+
+                  <div className="relative">
+                    <User className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                    <input
+                      id="profile-name"
+                      type="text"
+                      name="name"
+                      value={profile.name}
+                      onChange={handleProfileChange}
+                      minLength={3}
+                      maxLength={80}
+                      autoComplete="name"
+                      required
+                      className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-sm text-brand-navy outline-none transition hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+                    />
+                  </div>
                 </div>
 
-                <p className="text-xs text-slate-400 mt-2">
-                  {tr(
-                    "Email-ka lagama beddeli karo qaybtaan.",
-                    "Your email address cannot be changed here.",
-                  )}
-                </p>
-              </div>
+                <div>
+                  <label
+                    htmlFor="profile-email"
+                    className="mb-2 block text-sm font-semibold text-brand-navy"
+                  >
+                    {tr("Email-ka", "Email Address")}
+                  </label>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Lambarka telefoonka", "Phone Number")}
-                </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
 
-                <div className="relative">
-                  <Phone className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                    <input
+                      id="profile-email"
+                      type="email"
+                      value={profile.email}
+                      readOnly
+                      aria-readonly="true"
+                      className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-500"
+                    />
+                  </div>
 
-                  <input
-                    type="tel"
-                    name="phone"
-                    value={profile.phone}
-                    onChange={handleProfileChange}
-                    maxLength={20}
-                    autoComplete="tel"
-                    // required
-                    className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={profileSaving}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-400 text-white px-6 py-3 text-sm font-bold transition"
-              >
-                {profileSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
-                )}
-
-                {profileSaving
-                  ? tr("Waa la kaydinayaa...", "Saving...")
-                  : tr("Kaydi isbeddellada", "Save Changes")}
-              </button>
-            </form>
-          </section>
-
-          <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                <KeyRound className="w-5 h-5" />
-              </div>
-
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {tr("Amniga Password-ka", "Password Security")}
-                </h2>
-
-                <p className="text-sm text-slate-500">
-                  {tr(
-                    "Beddel password-ka si aad u ilaaliso akoonkaaga.",
-                    "Change your password to keep your account secure.",
-                  )}
-                </p>
-              </div>
-            </div>
-
-            {passwordError && (
-              <div className="mb-5 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                <AlertCircle className="w-5 h-5 shrink-0" />
-                {passwordError}
-              </div>
-            )}
-
-            {passwordSuccess && (
-              <div className="mb-5 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
-                <CheckCircle className="w-5 h-5 shrink-0" />
-                {passwordSuccess}
-              </div>
-            )}
-
-            <form onSubmit={handlePasswordSubmit} className="space-y-5">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Password-ka hadda", "Current Password")}
-                </label>
-
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-
-                  <input
-                    type="password"
-                    name="currentPassword"
-                    value={passwordData.currentPassword}
-                    onChange={handlePasswordChange}
-                    autoComplete="current-password"
-                    // required
-                    className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Password-ka cusub", "New Password")}
-                </label>
-
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
-
-                  <input
-                    type="password"
-                    name="newPassword"
-                    value={passwordData.newPassword}
-                    onChange={handlePasswordChange}
-                    minLength={8}
-                    maxLength={128}
-                    autoComplete="new-password"
-                    // required
-                    className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                  />
+                  <p className="mt-2 text-xs text-slate-400">
+                    {tr(
+                      "Email-ka lagama beddeli karo qaybtaan.",
+                      "Your email address cannot be changed here.",
+                    )}
+                  </p>
                 </div>
 
-                <p className="text-xs text-slate-400 mt-2">
-                  {tr(
-                    "Waa inuu ka koobnaadaa 8 ilaa 128 xaraf.",
-                    "Must contain between 8 and 128 characters.",
-                  )}
-                </p>
-              </div>
+                <div>
+                  <label
+                    htmlFor="profile-phone"
+                    className="mb-2 block text-sm font-semibold text-brand-navy"
+                  >
+                    {tr("Lambarka telefoonka", "Phone Number")}
+                  </label>
 
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  {tr("Xaqiiji password-ka cusub", "Confirm New Password")}
-                </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
 
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3.5 w-4 h-4 text-slate-400" />
+                    <input
+                      id="profile-phone"
+                      type="tel"
+                      name="phone"
+                      value={profile.phone}
+                      onChange={handleProfileChange}
+                      maxLength={20}
+                      autoComplete="tel"
+                      required
+                      className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-4 text-sm text-brand-navy outline-none transition hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+                    />
+                  </div>
+                </div>
 
-                  <input
-                    type="password"
-                    name="confirmPassword"
-                    value={passwordData.confirmPassword}
-                    onChange={handlePasswordChange}
-                    autoComplete="new-password"
-                    // required
-                    className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                  />
+                <div className="border-t border-slate-100 pt-5">
+                  <button
+                    type="submit"
+                    disabled={profileSaving}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-6 py-3 text-sm font-bold text-white shadow-lg shadow-brand-navy/10 transition hover:bg-[#223653] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                  >
+                    {profileSaving ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4" />
+                    )}
+
+                    {profileSaving
+                      ? tr("Waa la kaydinayaa...", "Saving...")
+                      : tr("Kaydi isbeddellada", "Save Changes")}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Password security */}
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+              <div className="mb-6 flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-gold/15 text-brand-gold">
+                  <KeyRound className="h-5 w-5" />
+                </div>
+
+                <div>
+                  <h2 className="text-lg font-bold text-brand-navy">
+                    {tr("Amniga Password-ka", "Password Security")}
+                  </h2>
+                  <p className="mt-0.5 text-sm text-slate-500">
+                    {tr(
+                      "Beddel password-ka si aad u ilaaliso akoonkaaga.",
+                      "Change your password to keep your account secure.",
+                    )}
+                  </p>
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={passwordSaving}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white px-6 py-3 text-sm font-bold transition"
-              >
-                {passwordSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Lock className="w-4 h-4" />
-                )}
+              {passwordError && (
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="mb-5 flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700"
+                >
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>{passwordError}</span>
+                </div>
+              )}
 
-                {passwordSaving
-                  ? tr("Waa la beddelayaa...", "Changing...")
-                  : tr("Beddel password-ka", "Change Password")}
-              </button>
-            </form>
-          </section>
+              {passwordSuccess && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-5 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-700"
+                >
+                  <CheckCircle className="mt-0.5 h-5 w-5 shrink-0" />
+                  <span>{passwordSuccess}</span>
+                </div>
+              )}
+
+              <form onSubmit={handlePasswordSubmit} className="space-y-5">
+                {passwordFields.map((field) => (
+                  <div key={field.id}>
+                    <label
+                      htmlFor={field.id}
+                      className="mb-2 block text-sm font-semibold text-brand-navy"
+                    >
+                      {field.label}
+                    </label>
+
+                    <div className="relative">
+                      <Lock className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                      <input
+                        id={field.id}
+                        type={showPasswords[field.field] ? "text" : "password"}
+                        name={field.name}
+                        value={passwordData[field.name]}
+                        onChange={handlePasswordChange}
+                        placeholder={field.placeholder}
+                        autoComplete={field.autoComplete}
+                        minLength={field.minLength}
+                        maxLength={field.maxLength}
+                        required
+                        className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-11 pr-12 text-sm text-brand-navy outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-gold focus:ring-4 focus:ring-brand-gold/15"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => togglePassword(field.field)}
+                        aria-label={
+                          showPasswords[field.field]
+                            ? tr("Qari password-ka", "Hide password")
+                            : tr("Muuji password-ka", "Show password")
+                        }
+                        aria-pressed={showPasswords[field.field]}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-brand-navy focus-visible:outline-2 focus-visible:outline-brand-gold"
+                      >
+                        {showPasswords[field.field] ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+
+                    {field.name === "newPassword" && (
+                      <p className="mt-2 text-xs text-slate-400">
+                        {tr(
+                          "Waa inuu ka koobnaadaa 8 ilaa 128 xaraf.",
+                          "Must contain between 8 and 128 characters.",
+                        )}
+                      </p>
+                    )}
+                  </div>
+                ))}
+
+                <div className="rounded-xl border border-brand-gold/20 bg-brand-gold/5 p-3.5">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-gold" />
+                    <p className="text-xs leading-5 text-slate-600">
+                      {tr(
+                        "Markaad beddesho password-ka, waxaa lagaa saarayaa akoonka si aad mar kale ugu soo gasho password-ka cusub.",
+                        "Changing your password will sign you out. You will need to log in again using your new password.",
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-100 pt-5">
+                  <button
+                    type="submit"
+                    disabled={passwordSaving}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-navy px-6 py-3 text-sm font-bold text-white shadow-lg shadow-brand-navy/10 transition hover:bg-[#223653] disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                  >
+                    {passwordSaving ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Lock className="h-4 w-4" />
+                    )}
+
+                    {passwordSaving
+                      ? tr("Waa la beddelayaa...", "Changing...")
+                      : tr("Beddel password-ka", "Change Password")}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
