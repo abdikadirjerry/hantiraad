@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 
 import API from "../api/axios";
 import { useAuth } from "./useAuth";
@@ -9,127 +9,213 @@ export function FavoritesProvider({ children }) {
   const { user } = useAuth();
   const { language } = useLanguage();
 
-  const [favorites, setFavorites] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [favoritesState, setFavoritesState] = useState({
+    token: null,
+    items: [],
+  });
+
+  const [requestState, setRequestState] = useState({
+    token: null,
+    status: "idle",
+    error: "",
+  });
 
   const isCustomer = user?.role === "user";
-  const token = user?.token;
+  const token = isCustomer ? user?.token : null;
 
-  const errorMessage =
-    language === "en"
-      ? "Unable to load favorites. Please try again."
-      : "Favorites lama soo rari karin. Fadlan mar kale isku day.";
+  const requestIdRef = useRef(0);
+  const accountRef = useRef(token);
+
+  const favorites = useMemo(
+    () => (token && favoritesState.token === token ? favoritesState.items : []),
+    [token, favoritesState],
+  );
+
+  const loading = Boolean(
+    token &&
+    (requestState.token !== token || requestState.status === "loading"),
+  );
+
+  const error =
+    requestState.token === token && requestState.error === "load-failed"
+      ? language === "en"
+        ? "Unable to load favorites. Please try again."
+        : "Liiska hantida aad kaydsatay lama soo rari karin. Fadlan mar kale isku day."
+      : "";
 
   const fetchFavorites = useCallback(async () => {
-    if (!isCustomer || !token) {
-      return false;
-    }
+    if (!token) return false;
 
-    setLoading(true);
-    setError("");
+    const requestToken = token;
+    const requestId = ++requestIdRef.current;
+
+    setRequestState({
+      token: requestToken,
+      status: "loading",
+      error: "",
+    });
 
     try {
       const { data } = await API.get("/favorites");
 
-      setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
+      if (
+        requestId !== requestIdRef.current ||
+        accountRef.current !== requestToken
+      ) {
+        return false;
+      }
+
+      setFavoritesState({
+        token: requestToken,
+        items: Array.isArray(data.favorites) ? data.favorites : [],
+      });
+
+      setRequestState({
+        token: requestToken,
+        status: "success",
+        error: "",
+      });
 
       return true;
     } catch (requestError) {
+      if (
+        requestId !== requestIdRef.current ||
+        accountRef.current !== requestToken
+      ) {
+        return false;
+      }
+
       console.error(
         "Unable to load favorites:",
         requestError.response?.data?.message || requestError.message,
       );
 
-      setError(errorMessage);
+      setRequestState({
+        token: requestToken,
+        status: "error",
+        error: "load-failed",
+      });
 
       return false;
-    } finally {
-      setLoading(false);
     }
-  }, [isCustomer, token, errorMessage]);
+  }, [token]);
 
   useEffect(() => {
-    let cancelled = false;
+    accountRef.current = token;
 
-    const loadFavorites = async () => {
-      if (!isCustomer || !token) {
-        setFavorites([]);
-        setError("");
-        setLoading(false);
-        return;
-      }
+    const requestId = ++requestIdRef.current;
 
-      setLoading(true);
-      setError("");
+    if (!token) {
+      return undefined;
+    }
 
-      try {
-        const { data } = await API.get("/favorites");
+    let active = true;
 
-        if (!cancelled) {
-          setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
-        }
-      } catch (requestError) {
+    API.get("/favorites")
+      .then(({ data }) => {
+        if (!active || requestId !== requestIdRef.current) return;
+
+        setFavoritesState({
+          token,
+          items: Array.isArray(data.favorites) ? data.favorites : [],
+        });
+
+        setRequestState({
+          token,
+          status: "success",
+          error: "",
+        });
+      })
+      .catch((requestError) => {
+        if (!active || requestId !== requestIdRef.current) return;
+
         console.error(
           "Unable to load favorites:",
           requestError.response?.data?.message || requestError.message,
         );
 
-        if (!cancelled) {
-          setError(errorMessage);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadFavorites();
+        setRequestState({
+          token,
+          status: "error",
+          error: "load-failed",
+        });
+      });
 
     return () => {
-      cancelled = true;
+      active = false;
+      requestIdRef.current += 1;
     };
-  }, [isCustomer, token, errorMessage]);
+  }, [token]);
 
   const isFavorite = useCallback(
     (propertyId) => favorites.some((property) => property._id === propertyId),
     [favorites],
   );
 
-  const addFavorite = useCallback(async (property) => {
-    const propertyId = property?._id;
+  const addFavorite = useCallback(
+    async (property) => {
+      const propertyId = property?._id;
 
-    if (!propertyId) {
-      throw new Error("Property ID is missing.");
-    }
-
-    await API.post(`/favorites/${propertyId}`);
-
-    setFavorites((currentFavorites) => {
-      const alreadyExists = currentFavorites.some(
-        (item) => item._id === propertyId,
-      );
-
-      if (alreadyExists) {
-        return currentFavorites;
+      if (!propertyId) {
+        throw new Error("Property ID is missing.");
       }
 
-      return [...currentFavorites, property];
-    });
-  }, []);
+      if (!token) {
+        throw new Error("Customer authentication required.");
+      }
 
-  const removeFavorite = useCallback(async (propertyId) => {
-    if (!propertyId) {
-      throw new Error("Property ID is missing.");
-    }
+      const requestToken = token;
 
-    await API.delete(`/favorites/${propertyId}`);
+      await API.post(`/favorites/${propertyId}`);
 
-    setFavorites((currentFavorites) =>
-      currentFavorites.filter((property) => property._id !== propertyId),
-    );
-  }, []);
+      if (accountRef.current !== requestToken) return;
+
+      setFavoritesState((current) => {
+        const currentItems =
+          current.token === requestToken ? current.items : [];
+
+        if (currentItems.some((item) => item._id === propertyId)) {
+          return current;
+        }
+
+        return {
+          token: requestToken,
+          items: [...currentItems, property],
+        };
+      });
+    },
+    [token],
+  );
+
+  const removeFavorite = useCallback(
+    async (propertyId) => {
+      if (!propertyId) {
+        throw new Error("Property ID is missing.");
+      }
+
+      if (!token) {
+        throw new Error("Customer authentication required.");
+      }
+
+      const requestToken = token;
+
+      await API.delete(`/favorites/${propertyId}`);
+
+      if (accountRef.current !== requestToken) return;
+
+      setFavoritesState((current) => {
+        if (current.token !== requestToken) return current;
+
+        return {
+          token: requestToken,
+          items: current.items.filter(
+            (property) => property._id !== propertyId,
+          ),
+        };
+      });
+    },
+    [token],
+  );
 
   const toggleFavorite = useCallback(
     async (property) => {

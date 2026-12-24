@@ -147,6 +147,54 @@ const translations = {
         "Si aad u dalbato gurigan ama dhulkan, fadlan soo gal akoonkaaga.",
       loginNow: "Soo Gal Hadda",
     },
+
+    agentApproval: {
+      title: "Codsigaaga Dilaalnimo",
+      description:
+        "Waad ku mahadsan tahay inaad dooratay inaad ka mid noqoto dilaaliinta Hantiraad.",
+      pendingTitle: "Codsigaaga Weli Waa La Sugayaa",
+      pendingDescription:
+        "Akoonkaaga dilaalnimo waxaa dib u eegaya maamulka Hantiraad. Waxaad heli doontaa awoodda isticmaalka xarunta dilaalka marka Admin-ku ansixiyo codsigaaga.",
+      approvedTitle: "Codsigaaga Waa La Ansixiyay!",
+      approvedDescription:
+        "Hambalyo! Maamulka ayaa ansixiyay codsigaaga. Hadda waxaad isticmaali kartaa xarunta dilaalka oo aad soo gelin kartaa hantidaada.",
+      rejectedTitle: "Codsigaaga Lama Ansixin",
+      rejectedDescription:
+        "Waan ka xunnahay, maamulka Hantiraad ma uusan ansixin codsigaaga dilaalnimo. Fadlan la xiriir maamulka si aad u hesho faahfaahin dheeraad ah.",
+      pendingBadge: "Ansixin ayaa la sugayaa",
+      approvedBadge: "Waa la ansixiyay",
+      rejectedBadge: "Waa la diiday",
+      refresh: "Dib u cusboonaysii",
+      dashboard: "Gal Xarunta Dilaalka",
+      home: "Ku noqo Bogga Hore",
+      profile: "Profile-kayga",
+      loading: "Xogta codsiga waa la soo rarayaa...",
+      loadError: "Xogta codsiga lama soo heli karin. Fadlan mar kale isku day.",
+      logout: "Ka Bax",
+      supportMessage:
+        "Haddii aad qabto su'aalo ku saabsan codsigaaga, fadlan la xiriir maamulka Hantiraad.",
+    },
+
+    adminAgentApproval: {
+      title: "Codsiyada Dilaaliinta",
+      description:
+        "Maamul codsiyada dadka doonaya inay noqdaan dilaaliinta Hantiraad.",
+      pending: "Sugaya Ansixinta",
+      approved: "La Ansixiyay",
+      rejected: "La Diiday",
+      status: "Xaaladda Codsiga",
+      approve: "Ansixi",
+      reject: "Diid",
+      approving: "Waa la ansixinayaa...",
+      rejecting: "Waa la diidayaa...",
+      confirmApprove: "Ma hubtaa inaad ansixinayso codsigan?",
+      confirmReject: "Ma hubtaa inaad diidayso codsigan?",
+      approveSuccess: "Codsiga dilaalka si guul leh ayaa loo ansixiyay.",
+      rejectSuccess: "Codsiga dilaalka waa la diiday.",
+      actionError: "Hawsha lama dhammaystiri karin. Fadlan mar kale isku day.",
+      noApplications: "Ma jiraan codsiyo dilaalnimo oo hadda jira.",
+      noPending: "Ma jiraan codsiyo sugaya ansixinta.",
+    },
   },
 
   en: {
@@ -292,6 +340,54 @@ const translations = {
       customerOnly: "Only registered customers can submit inquiries.",
       loginRequired: "Please log in to inquire about this property.",
       loginNow: "Login Now",
+    },
+
+    agentApproval: {
+      title: "Your Agent Application",
+      description:
+        "Thank you for choosing to become part of the Hantiraad agent network.",
+      pendingTitle: "Your Application Is Under Review",
+      pendingDescription:
+        "Your agent account is being reviewed by the Hantiraad administration. You will be able to access the Agent Dashboard once an administrator approves your application.",
+      approvedTitle: "Your Application Has Been Approved!",
+      approvedDescription:
+        "Congratulations! Your application has been approved. You can now access the Agent Dashboard and list your properties.",
+      rejectedTitle: "Your Application Was Not Approved",
+      rejectedDescription:
+        "Unfortunately, the Hantiraad administration did not approve your agent application. Please contact the administration for more information.",
+      pendingBadge: "Approval Pending",
+      approvedBadge: "Approved",
+      rejectedBadge: "Rejected",
+      refresh: "Refresh",
+      dashboard: "Open Agent Dashboard",
+      home: "Back to Home",
+      profile: "My Profile",
+      loading: "Loading application status...",
+      loadError: "Could not load your application status. Please try again.",
+      logout: "Logout",
+      supportMessage:
+        "If you have questions about your application, please contact the Hantiraad administration.",
+    },
+
+    adminAgentApproval: {
+      title: "Agent Applications",
+      description:
+        "Manage applications from people who want to become Hantiraad agents.",
+      pending: "Pending",
+      approved: "Approved",
+      rejected: "Rejected",
+      status: "Application Status",
+      approve: "Approve",
+      reject: "Reject",
+      approving: "Approving...",
+      rejecting: "Rejecting...",
+      confirmApprove: "Are you sure you want to approve this application?",
+      confirmReject: "Are you sure you want to reject this application?",
+      approveSuccess: "Agent application approved successfully.",
+      rejectSuccess: "Agent application rejected.",
+      actionError: "The action could not be completed. Please try again.",
+      noApplications: "There are no agent applications.",
+      noPending: "There are no pending applications.",
     },
   },
 };
