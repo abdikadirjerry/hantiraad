@@ -6,6 +6,10 @@ import { getApiErrorKey } from "../utils/localizedError";
 import { parseAgentDashboardData } from "../utils/agentDashboardData";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
+  MAX_PROPERTY_DOCUMENTS,
+  validatePropertyDocumentSelection,
+} from "../utils/propertyDocuments";
+import {
   PlusCircle,
   Building2,
   MessageSquare,
@@ -157,6 +161,9 @@ export default function AgentDashboard() {
   const [editingPropertyId, setEditingPropertyId] = useState(null);
   const [existingImages, setExistingImages] = useState([]);
   const [newImages, setNewImages] = useState([]);
+  const [existingDocuments, setExistingDocuments] = useState([]);
+  const [newDocuments, setNewDocuments] = useState([]);
+  const [removedDocumentIds, setRemovedDocumentIds] = useState([]);
 
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
@@ -311,6 +318,9 @@ export default function AgentDashboard() {
     setEditingPropertyId(null);
     setExistingImages([]);
     setNewImages([]);
+    setExistingDocuments([]);
+    setNewDocuments([]);
+    setRemovedDocumentIds([]);
     setErrors({});
   };
 
@@ -539,6 +549,31 @@ export default function AgentDashboard() {
     setErrors((current) => ({ ...current, images: null }));
   };
 
+  const handleDocumentChange = (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!selectedFiles.length) return;
+    const result = validatePropertyDocumentSelection(
+      selectedFiles,
+      existingDocuments.length + newDocuments.length,
+    );
+    if (result.files.length) setNewDocuments((current) => [...current, ...result.files]);
+    const messages = [];
+    if (result.invalidTypes.length) messages.push(tr("Dukumentiyada waa inay noqdaan PDF, JPG ama PNG.", "Documents must be PDF, JPG or PNG files."));
+    if (result.oversized.length) messages.push(tr("Dukumenti kasta waa inuu ka yar yahay 10MB.", "Each document must be 10MB or smaller."));
+    if (result.exceededLimit) messages.push(tr("Ugu badnaan 5 dukumenti ayaa la oggol yahay.", "A maximum of 5 documents is allowed."));
+    setErrors((current) => ({ ...current, documents: messages.length ? messages.join(" ") : null }));
+  };
+
+  const removeNewDocument = (index) => {
+    setNewDocuments((current) => current.filter((_, currentIndex) => currentIndex !== index));
+  };
+
+  const removeExistingDocument = (document) => {
+    setExistingDocuments((current) => current.filter((item) => item.documentId !== document.documentId));
+    setRemovedDocumentIds((current) => [...current, document.documentId]);
+  };
+
   // EDIT PROPERTY
 
   const startEditing = (property) => {
@@ -555,6 +590,9 @@ export default function AgentDashboard() {
 
     setExistingImages(mappedImages);
     setNewImages([]);
+    setExistingDocuments(Array.isArray(property.documents) ? property.documents : []);
+    setNewDocuments([]);
+    setRemovedDocumentIds([]);
 
     const isLand = property.propertyCategory === "land";
 
@@ -627,11 +665,13 @@ export default function AgentDashboard() {
           "keepImagePublicIds",
           JSON.stringify(retainedPublicIds),
         );
+        if (removedDocumentIds.length) formData.append("removeDocumentIds", JSON.stringify(removedDocumentIds));
       }
 
       newImages.forEach((file) => {
         formData.append("images", file);
       });
+      newDocuments.forEach((file) => formData.append("documents", file));
 
       if (isEditing) {
         await API.put(`/properties/${editingPropertyId}`, formData);
@@ -1525,6 +1565,31 @@ export default function AgentDashboard() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold text-brand-navy">{tr("Dukumentiyada Taageerada", "Supporting Documents")}</h3>
+                  <span className="text-xs font-semibold text-slate-500">{existingDocuments.length + newDocuments.length}/{MAX_PROPERTY_DOCUMENTS}</span>
+                </div>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
+                  <Upload className="mb-2 h-5 w-5 text-brand-navy" />
+                  <span className="text-sm font-bold text-brand-navy">{tr("Dooro dukumentiyo", "Select documents")}</span>
+                  <span className="mt-1 text-xs text-slate-500">PDF, JPG, PNG · {tr(`Ugu badnaan ${MAX_PROPERTY_DOCUMENTS} fayl, 10MB midkiiba`, `Up to ${MAX_PROPERTY_DOCUMENTS} files, 10MB each`)}</span>
+                  <input type="file" multiple accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={handleDocumentChange} disabled={existingDocuments.length + newDocuments.length >= MAX_PROPERTY_DOCUMENTS || uploading} />
+                </label>
+                {errors.documents && <p role="alert" className="mt-2 text-xs text-red-600">{errors.documents}</p>}
+                {(existingDocuments.length > 0 || newDocuments.length > 0) && <ul className="mt-3 space-y-2">
+                  {existingDocuments.map((document) => <li key={document.documentId} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                    <span className="truncate">{document.filename} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                    <button type="button" disabled={uploading} onClick={() => removeExistingDocument(document)} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </li>)}
+                  {newDocuments.map((document, index) => <li key={`${document.name}-${document.lastModified}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                    <span className="truncate">{document.name} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                    <button type="button" disabled={uploading} onClick={() => removeNewDocument(index)} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </li>)}
+                </ul>}
+                <p className="mt-2 text-xs text-slate-500">{tr("Dukumentiyada waxaa arki kara adiga iyo maamulka oo keliya.", "Documents are visible only to you and administrators.")}</p>
               </div>
 
               <div className="h-px bg-slate-100" />

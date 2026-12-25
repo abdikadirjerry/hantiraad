@@ -18,9 +18,10 @@ const getRetryDelay = (attempts) => {
   return Math.min(delay, MAX_RETRY_DELAY_MS);
 };
 
-const deleteSingleImage = async (publicId) => {
+const deleteSingleAsset = async (publicId, resourceType = "image") => {
   const result = await cloudinary.uploader.destroy(publicId, {
-    resource_type: "image",
+    resource_type: resourceType,
+    ...(resourceType === "raw" ? { type: "authenticated" } : {}),
     invalidate: true,
   });
 
@@ -73,7 +74,7 @@ const processCleanupJob = async (job) => {
 
   for (const publicId of job.publicIds) {
     try {
-      await deleteSingleImage(publicId);
+      await deleteSingleAsset(publicId, job.resourceType || "image");
     } catch (error) {
       failedIds.push(publicId);
 

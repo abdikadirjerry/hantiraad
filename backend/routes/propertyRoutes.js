@@ -1,10 +1,12 @@
 const express = require("express");
 const mongoose = require("mongoose");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 
 const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
-const { cloudinary, upload } = require("../config/cloudinary");
+const { cloudinary, propertyUpload } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { isValidObjectId } = require("../utils/validators");
 
@@ -16,6 +18,9 @@ const ALLOWED_AVAILABILITY = ["available", "rented", "sold"];
 const ALLOWED_STATUSES = ["pending", "approved", "rejected"];
 
 const MAX_IMAGES = 5;
+const MAX_DOCUMENTS = 5;
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -103,6 +108,75 @@ const uploadToCloudinary = (buffer) =>
     stream.end(buffer);
   });
 
+const cleanDisplayFilename = (filename) => {
+  const base = path.basename(String(filename || "document").replace(/\\/g, "/"));
+  const safe = base.replace(/[\u0000-\u001f\u007f]/g, "_").trim().slice(0, 180);
+  return safe || "document";
+};
+
+const propertyResponse = (property) => {
+  const value = property.toObject ? property.toObject() : { ...property };
+  value.documents = (value.documents || []).map(({ documentId, filename, mimeType, size }) => ({ documentId, filename, mimeType, size }));
+  return value;
+};
+
+const isValidDocumentSignature = (buffer, mimeType) => {
+  if (!Buffer.isBuffer(buffer)) return false;
+  if (mimeType === "application/pdf") return buffer.length >= 5 && buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+  if (mimeType === "image/jpeg") return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (mimeType === "image/png") return buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return false;
+};
+
+const uploadPrivateDocument = (file) => new Promise((resolve, reject) => {
+  const storageId = `hantiraad_private_documents/${randomUUID()}`;
+  const stream = cloudinary.uploader.upload_stream({
+    resource_type: "raw",
+    type: "authenticated",
+    public_id: storageId,
+    overwrite: false,
+  }, (error, result) => {
+    if (error) return reject(error);
+    if (!result?.public_id) return reject(new Error("Cloudinary returned an invalid private document result."));
+    resolve({
+      documentId: randomUUID(),
+      storageId: result.public_id,
+      filename: cleanDisplayFilename(file.originalname),
+      mimeType: file.mimetype,
+      size: file.size,
+    });
+  });
+  stream.on("error", reject);
+  stream.end(file.buffer);
+});
+
+const deletePrivateDocuments = async (storageIds = []) => {
+  const results = await Promise.allSettled([...new Set(storageIds)].map((storageId) =>
+    cloudinary.uploader.destroy(storageId, { resource_type: "raw", type: "authenticated", invalidate: true }),
+  ));
+  const failures = results.filter((result) => result.status === "rejected" || !["ok", "not found"].includes(result.value?.result));
+  if (failures.length) throw new Error("One or more private documents could not be deleted from storage.");
+};
+
+const validateDocuments = (files) => files.every((file) =>
+  file.size <= MAX_DOCUMENT_SIZE && isValidDocumentSignature(file.buffer, file.mimetype),
+);
+
+const authorizeDocumentProperty = async (req, res, next) => {
+  try {
+    if (!validateObjectId(req.params.propertyId)) {
+      return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
+    }
+    const property = await Property.findById(req.params.propertyId).select("+documents.storageId");
+    if (!property) return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
+    if (req.user.role !== "admin" && property.agent.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ code: "FORBIDDEN", message: "You cannot access documents for another user's property." });
+    }
+    req.documentProperty = property;
+    next();
+  } catch (error) { next(error); }
+};
+
 const normalizePublicIds = (publicIds = []) => [
   ...new Set(
     publicIds.filter(
@@ -168,7 +242,7 @@ const deleteCloudinaryImages = async (publicIds = []) => {
  */
 const queueCloudinaryCleanup = async (
   publicIds,
-  { propertyId = null, deleteOnlyIfPropertyMissing = false } = {},
+  { propertyId = null, deleteOnlyIfPropertyMissing = false, resourceType = "image" } = {},
 ) => {
   const uniquePublicIds = normalizePublicIds(publicIds);
 
@@ -185,6 +259,7 @@ const queueCloudinaryCleanup = async (
       propertyId,
       publicIds: uniquePublicIds,
       deleteOnlyIfPropertyMissing,
+      resourceType,
     });
 
     return {
@@ -199,7 +274,8 @@ const queueCloudinaryCleanup = async (
     );
 
     try {
-      await deleteCloudinaryImages(uniquePublicIds);
+      if (resourceType === "raw") await deletePrivateDocuments(uniquePublicIds);
+      else await deleteCloudinaryImages(uniquePublicIds);
 
       return {
         status: "completed",
@@ -518,7 +594,7 @@ router.get("/", async (req, res, next) => {
 
     const [properties, total] = await Promise.all([
       Property.find(query)
-        .select("-imagePublicIds -rejectionReason -__v")
+        .select("-imagePublicIds -documents -rejectionReason -__v")
         .populate("agent", "name phone email")
         .sort(sortOptions[sort])
         .skip(skip)
@@ -548,7 +624,7 @@ router.get("/:id", async (req, res, next) => {
       status: "approved",
       availability: "available",
     })
-      .select("-imagePublicIds -rejectionReason -__v")
+      .select("-imagePublicIds -documents -rejectionReason -__v")
       .populate("agent", "name phone email");
 
     if (!property) {
@@ -559,6 +635,48 @@ router.get("/:id", async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
+});
+
+// Private document metadata and bytes are available only to the property owner
+// or an authenticated admin. Customer routes never expose the storage IDs.
+router.get("/documents/:propertyId", protect, authorize("agent", "admin"), authorizeDocumentProperty, (req, res) => {
+  return res.json((req.documentProperty.documents || []).map(({ documentId, filename, mimeType, size }) => ({ documentId, filename, mimeType, size })));
+});
+
+router.get("/documents/:propertyId/:documentId", protect, authorize("agent", "admin"), authorizeDocumentProperty, async (req, res, next) => {
+  try {
+    const document = (req.documentProperty.documents || []).find((item) => item.documentId === req.params.documentId);
+    if (!document?.storageId) return res.status(404).json({ code: "DOCUMENT_NOT_FOUND", message: "Property document not found." });
+    const extension = document.mimeType === "application/pdf" ? "pdf" : document.mimeType === "image/png" ? "png" : "jpg";
+    const signedUrl = cloudinary.utils.private_download_url(document.storageId, extension, {
+      resource_type: "raw",
+      type: "authenticated",
+      expires_at: Math.floor(Date.now() / 1000) + 300,
+      attachment: false,
+    });
+    const response = await fetch(signedUrl);
+    if (!response.ok) return res.status(502).json({ code: "DOCUMENT_UNAVAILABLE", message: "The private document is temporarily unavailable." });
+    res.set("Content-Type", document.mimeType);
+    res.set("Content-Length", String(document.size));
+    res.set("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(document.filename)}`);
+    res.set("Cache-Control", "private, no-store");
+    return res.send(Buffer.from(await response.arrayBuffer()));
+  } catch (error) { return next(error); }
+});
+
+router.delete("/documents/:propertyId/:documentId", protect, authorize("agent", "admin"), authorizeDocumentProperty, async (req, res, next) => {
+  try {
+    const property = req.documentProperty;
+    const document = (property.documents || []).find((item) => item.documentId === req.params.documentId);
+    if (!document) return res.status(404).json({ code: "DOCUMENT_NOT_FOUND", message: "Property document not found." });
+    const storageId = document.storageId;
+    property.documents = property.documents.filter((item) => item.documentId !== req.params.documentId);
+    await property.save();
+    if (storageId) {
+      await queueCloudinaryCleanup([storageId], { propertyId: property._id, deleteOnlyIfPropertyMissing: false, resourceType: "raw" });
+    }
+    return res.json({ message: "Property document removed." });
+  } catch (error) { return next(error); }
 });
 
 // --------------------------------------------------
@@ -590,10 +708,12 @@ router.post(
   "/",
   protect,
   authorize("agent", "admin"),
-  upload.array("images", MAX_IMAGES),
+  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }]),
   async (req, res, next) => {
-    const files = req.files || [];
+    const files = req.files?.images || [];
+    const documentFiles = req.files?.documents || [];
     let uploadedImages = [];
+    let uploadedDocuments = [];
 
     try {
       if (files.length === 0) {
@@ -603,11 +723,15 @@ router.post(
       }
 
       for (const file of files) {
-        if (!isValidImageSignature(file.buffer, file.mimetype)) {
+        if (file.size > MAX_IMAGE_SIZE || !isValidImageSignature(file.buffer, file.mimetype)) {
           return res.status(400).json({
             code: "VALIDATION_ERROR", message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
           });
         }
+      }
+
+      if (documentFiles.length > MAX_DOCUMENTS || !validateDocuments(documentFiles)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Documents must be valid PDF, JPG or PNG files no larger than 10 MB each (maximum 5)." });
       }
 
       const validation = validatePropertyInput(req.body);
@@ -641,13 +765,20 @@ router.post(
         (result) => result.status === "rejected",
       );
 
-      if (uploadFailures.length > 0) {
+      const documentUploadResults = await Promise.allSettled(documentFiles.map(uploadPrivateDocument));
+      uploadedDocuments = documentUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const documentUploadFailures = documentUploadResults.filter((result) => result.status === "rejected");
+
+      if (uploadFailures.length > 0 || documentUploadFailures.length > 0) {
         const cleanupResult = await queueCloudinaryCleanup(
           uploadedImages.map((image) => image.publicId),
         );
+        await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { resourceType: "raw" });
 
         const error = new Error(
-          "One or more images could not be uploaded. Please try again.",
+          documentUploadFailures.length > 0
+            ? "One or more images or documents could not be uploaded. Please try again."
+            : "One or more images could not be uploaded. Please try again.",
         );
 
         error.status = 502;
@@ -671,6 +802,7 @@ router.post(
         specifications,
         images: uploadedImages.map((image) => image.url),
         imagePublicIds: uploadedImages.map((image) => image.publicId),
+        documents: uploadedDocuments,
         agent: req.user._id,
         status: req.user.role === "admin" ? "approved" : "pending",
         availability: "available",
@@ -678,7 +810,7 @@ router.post(
 
       return res.status(201).json({
         message: "Property created successfully.",
-        property,
+        property: propertyResponse(property),
       });
     } catch (error) {
       if (uploadedImages.length > 0) {
@@ -687,6 +819,9 @@ router.post(
         );
 
         reportCleanupFailure(error, cleanupResult, "Property creation failure");
+      }
+      if (uploadedDocuments.length > 0) {
+        await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { resourceType: "raw" });
       }
 
       return next(error);
@@ -705,7 +840,7 @@ const authorizePropertyModification = async (req, res, next) => {
       return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
     }
 
-    const property = await Property.findById(req.params.id);
+    const property = await Property.findById(req.params.id).select("+documents.storageId");
 
     if (!property) {
       return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
@@ -731,9 +866,10 @@ router.put(
   protect,
   authorize("agent", "admin"),
   authorizePropertyModification,
-  upload.array("images", MAX_IMAGES),
+  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }]),
   async (req, res, next) => {
     let uploadedImages = [];
+    let uploadedDocuments = [];
     let databaseUpdated = false;
 
     try {
@@ -818,22 +954,47 @@ router.put(
       });
 
       const files = req.files || [];
+      const imageFiles = files.images || [];
+      const documentFiles = files.documents || [];
 
-      if (files.length > MAX_IMAGES) {
+      if (imageFiles.length > MAX_IMAGES) {
         return res.status(400).json({
           code: "VALIDATION_ERROR", message: `You can upload a maximum of ${MAX_IMAGES} images.`,
         });
       }
 
-      for (const file of files) {
-        if (!isValidImageSignature(file.buffer, file.mimetype)) {
+      for (const file of imageFiles) {
+        if (file.size > MAX_IMAGE_SIZE || !isValidImageSignature(file.buffer, file.mimetype)) {
           return res.status(400).json({
             code: "VALIDATION_ERROR", message: "An uploaded file is not a valid JPEG, PNG or WebP image.",
           });
         }
       }
 
-      const totalImages = retainedImages.length + files.length;
+      if (documentFiles.length > MAX_DOCUMENTS || !validateDocuments(documentFiles)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Documents must be valid PDF, JPG or PNG files no larger than 10 MB each (maximum 5)." });
+      }
+
+      let removeDocumentIds = [];
+      if (req.body.removeDocumentIds !== undefined) {
+        try { removeDocumentIds = JSON.parse(req.body.removeDocumentIds); } catch {
+          return res.status(400).json({ code: "VALIDATION_ERROR", message: "removeDocumentIds must contain a valid JSON array." });
+        }
+        if (!Array.isArray(removeDocumentIds) || !removeDocumentIds.every((id) => typeof id === "string") || new Set(removeDocumentIds).size !== removeDocumentIds.length) {
+          return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid document identifiers." });
+        }
+      }
+      const currentDocuments = Array.isArray(property.documents) ? property.documents : [];
+      const currentDocumentIds = new Set(currentDocuments.map((document) => document.documentId));
+      if (removeDocumentIds.some((id) => !currentDocumentIds.has(id))) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "One or more selected documents do not belong to this property." });
+      }
+      const retainedDocuments = currentDocuments.filter((document) => !removeDocumentIds.includes(document.documentId));
+      if (retainedDocuments.length + documentFiles.length > MAX_DOCUMENTS) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "A property cannot have more than 5 documents." });
+      }
+
+      const totalImages = retainedImages.length + imageFiles.length;
 
       if (totalImages < 1) {
         return res.status(400).json({
@@ -867,7 +1028,7 @@ router.put(
       } = validation.data;
 
       const uploadResults = await Promise.allSettled(
-        files.map((file) => uploadToCloudinary(file.buffer)),
+        imageFiles.map((file) => uploadToCloudinary(file.buffer)),
       );
 
       uploadedImages = uploadResults
@@ -878,9 +1039,15 @@ router.put(
         (result) => result.status === "rejected",
       );
 
-      if (uploadFailures.length > 0) {
+      const documentUploadResults = await Promise.allSettled(documentFiles.map(uploadPrivateDocument));
+      uploadedDocuments = documentUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const documentUploadFailures = documentUploadResults.filter((result) => result.status === "rejected");
+
+      if (uploadFailures.length > 0 || documentUploadFailures.length > 0) {
         const error = new Error(
-          "One or more images could not be uploaded. Please try again.",
+          documentUploadFailures.length > 0
+            ? "One or more images or documents could not be uploaded. Please try again."
+            : "One or more images could not be uploaded. Please try again.",
         );
 
         error.status = 502;
@@ -913,6 +1080,7 @@ router.put(
       property.specifications = specifications;
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
+      property.documents = [...retainedDocuments, ...uploadedDocuments];
 
       if (req.user.role === "agent") {
         property.status = "pending";
@@ -925,18 +1093,25 @@ router.put(
       const removedPublicIds = existingPublicIds.filter(
         (id) => id && !keepSet.has(id),
       );
+      const removedDocumentStorageIds = currentDocuments
+        .filter((document) => removeDocumentIds.includes(document.documentId))
+        .map((document) => document.storageId)
+        .filter(Boolean);
 
       const cleanupResult = await queueCloudinaryCleanup(removedPublicIds, {
         propertyId: property._id,
         deleteOnlyIfPropertyMissing: false,
       });
+      if (removedDocumentStorageIds.length > 0) {
+        await queueCloudinaryCleanup(removedDocumentStorageIds, { propertyId: property._id, deleteOnlyIfPropertyMissing: false, resourceType: "raw" });
+      }
 
       return res.json({
         message:
           req.user.role === "agent"
             ? "Property updated successfully and submitted for admin approval."
             : "Property updated successfully.",
-        property,
+        property: propertyResponse(property),
         cloudinaryCleanup:
           cleanupResult.status === "not_required"
             ? "completed"
@@ -955,6 +1130,9 @@ router.put(
 
         reportCleanupFailure(error, cleanupResult, "Property editing failure");
       }
+      if (!databaseUpdated && uploadedDocuments.length > 0) {
+        await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { propertyId: req.params.id, deleteOnlyIfPropertyMissing: false, resourceType: "raw" });
+      }
 
       return next(error);
     }
@@ -971,13 +1149,14 @@ router.delete(
   authorize("agent", "admin"),
   async (req, res, next) => {
     let cleanupJob = null;
+    let documentCleanupJob = null;
 
     try {
       if (!validateObjectId(req.params.id)) {
         return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
-      const property = await Property.findById(req.params.id);
+      const property = await Property.findById(req.params.id).select("+documents.storageId");
 
       if (!property) {
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
@@ -994,11 +1173,19 @@ router.delete(
       const publicIds = normalizePublicIds(
         Array.isArray(property.imagePublicIds) ? property.imagePublicIds : [],
       );
+      const documentStorageIds = normalizePublicIds((property.documents || []).map((document) => document.storageId));
 
       if (publicIds.length > 0) {
         cleanupJob = await CloudinaryCleanup.create({
           propertyId: property._id,
           publicIds,
+        });
+      }
+      if (documentStorageIds.length > 0) {
+        documentCleanupJob = await CloudinaryCleanup.create({
+          propertyId: property._id,
+          publicIds: documentStorageIds,
+          resourceType: "raw",
         });
       }
 
@@ -1014,6 +1201,9 @@ router.delete(
               cleanupRecordError,
             );
           }
+        }
+        if (documentCleanupJob) {
+          await CloudinaryCleanup.deleteOne({ _id: documentCleanupJob._id }).catch((cleanupRecordError) => console.error("Could not remove unused private document cleanup job:", cleanupRecordError));
         }
 
         throw deletionError;
@@ -1040,6 +1230,7 @@ router.delete(
         cloudinaryCleanup:
           publicIds.length > 0 ? "queued" : "not_available_for_legacy_images",
         cleanupJobId: cleanupJob?._id || null,
+        documentCleanupJobId: documentCleanupJob?._id || null,
         favoritesCleanup,
       });
     } catch (error) {

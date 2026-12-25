@@ -61,6 +61,7 @@ export default function AdminDashboard() {
   const [collectionPages, setCollectionPages] = useState({ properties: 1, users: 1, inquiries: 1 });
   const [collectionPagination, setCollectionPagination] = useState({ properties: emptyPagination, users: emptyPagination, inquiries: emptyPagination });
   const [collectionSummary, setCollectionSummary] = useState({ properties: {}, users: {}, inquiries: {} });
+  const [documentPreview, setDocumentPreview] = useState(null);
 
   const [processing, setProcessing] = useState(createInitialProcessingState);
 
@@ -110,6 +111,10 @@ export default function AdminDashboard() {
   const rejectionInputRef = useRef(null);
   const rejectionTriggerRef = useRef(null);
   const mountedRef = useRef(false);
+
+  useEffect(() => () => {
+    if (documentPreview?.url) URL.revokeObjectURL(documentPreview.url);
+  }, [documentPreview]);
 
   const showMessage = useCallback((type, so, en) => {
     setActionMessage({ type, so, en });
@@ -265,6 +270,20 @@ export default function AdminDashboard() {
       );
     } finally {
       setProcessingItem("properties", id, false);
+    }
+  };
+
+  const previewDocument = async (property, document) => {
+    setDocumentPreview((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return { loading: true, filename: document.filename };
+    });
+    try {
+      const response = await API.get(`/properties/documents/${property._id}/${document.documentId}`, { responseType: "blob" });
+      setDocumentPreview({ url: URL.createObjectURL(response.data), mimeType: document.mimeType, filename: document.filename });
+    } catch {
+      setDocumentPreview(null);
+      showMessage("error", "Dukumentiga lama furi karin. Fadlan mar kale isku day.", "The document could not be opened. Please try again.");
     }
   };
 
@@ -993,6 +1012,12 @@ export default function AdminDashboard() {
                                     {property.location?.district || "—"} •{" "}
                                     {property.propertyCategory || "—"}
                                   </p>
+                                  <div className="mt-2 space-y-1">
+                                    {(property.documents || []).length === 0 ? <p className="text-[11px] text-slate-400">{tr("Dukumenti ma jiraan", "No documents")}</p> : (property.documents || []).map((document) => <div key={document.documentId} className="flex items-center gap-2 text-[11px]">
+                                      <span className="max-w-32 truncate text-slate-600" title={document.filename}>{document.filename} · {document.mimeType === "application/pdf" ? "PDF" : document.mimeType.split("/")[1]?.toUpperCase()} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                                      <button type="button" onClick={() => previewDocument(property, document)} className="font-semibold text-emerald-700 underline">{tr("Fiiri", "View")}</button>
+                                    </div>)}
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -1991,6 +2016,20 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+      {documentPreview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label={tr("Dukumentiga hantida", "Property document")}>
+        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 p-4">
+            <h2 className="truncate font-bold text-slate-900">{documentPreview.filename}</h2>
+            <div className="flex items-center gap-3">
+              {documentPreview.url && <a href={documentPreview.url} download={documentPreview.filename} className="text-sm font-semibold text-emerald-700">{tr("Soo dejiso", "Download")}</a>}
+              <button type="button" onClick={() => setDocumentPreview(null)} aria-label={tr("Xir", "Close")} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">×</button>
+            </div>
+          </div>
+          <div className="min-h-80 flex-1 bg-slate-100">
+            {documentPreview.loading ? <p className="p-8 text-center text-slate-600">{tr("Dukumentiga waa la soo gelinayaa...", "Loading document...")}</p> : documentPreview.mimeType?.startsWith("image/") ? <img src={documentPreview.url} alt={documentPreview.filename} className="mx-auto max-h-[78vh] max-w-full object-contain" /> : <iframe title={documentPreview.filename} src={documentPreview.url} className="h-[78vh] w-full" />}
+          </div>
+        </div>
+      </div>}
     </DashboardLayout>
   );
 }
