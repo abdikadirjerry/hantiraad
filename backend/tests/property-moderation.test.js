@@ -288,7 +288,9 @@ test("returns 404 when the property does not exist", async () => {
   assert.equal(response.body.message, "Property not found.");
 });
 
-test("does not change property availability during moderation", async () => {
+test("admin approval sets property availability to Available", async () => {
+  await Property.findByIdAndUpdate(property._id, { availability: "sold" });
+
   const response = await moderationRequest(
     property._id.toString(),
     createToken(admin),

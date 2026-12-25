@@ -95,6 +95,7 @@ test("returns only approved and available properties", async () => {
 
   await createProperty({
     title: "Rented House",
+    listingType: "rent",
     availability: "rented",
   });
 

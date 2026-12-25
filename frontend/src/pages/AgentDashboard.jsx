@@ -4,6 +4,7 @@ import DashboardLayout from "../components/DashboardLayout";
 import { useLanguage } from "../context/useLanguage";
 import { getApiErrorKey } from "../utils/localizedError";
 import { parseAgentDashboardData } from "../utils/agentDashboardData";
+import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
   PlusCircle,
   Building2,
@@ -717,8 +718,11 @@ export default function AgentDashboard() {
 
   const handleAvailabilityChange = async (property, availability) => {
     const id = property._id;
+    const availabilityControl = getAgentAvailabilityControl(property);
 
     if (
+      availabilityControl.disabled ||
+      !availabilityControl.values.includes(availability) ||
       property.availability === availability ||
       availabilityLocksRef.current.has(id)
     ) {
@@ -1779,7 +1783,7 @@ export default function AgentDashboard() {
                                 value={property.availability || "available"}
                                 disabled={processingAvailabilityIds.has(
                                   property._id,
-                                )}
+                                ) || getAgentAvailabilityControl(property).disabled}
                                 onChange={(event) =>
                                   handleAvailabilityChange(
                                     property,
@@ -1789,18 +1793,36 @@ export default function AgentDashboard() {
                                 className="min-w-32 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
                                 aria-label={`${tr("Beddel xaaladda", "Change availability")} ${property.title}`}
                               >
-                                <option value="available">
-                                  {tr("La heli karo", "Available")}
-                                </option>
-                                {property.propertyCategory !== "land" && (
-                                  <option value="rented">
-                                    {tr("La kireeyay", "Rented")}
-                                  </option>
+                                {getAgentAvailabilityControl(property).values.map(
+                                  (value) => (
+                                    <option key={value} value={value}>
+                                      {value === "available"
+                                        ? tr("La heli karo", "Available")
+                                        : value === "rented"
+                                          ? tr("La kireeyay", "Rented")
+                                          : tr("La iibiyay", "Sold")}
+                                    </option>
+                                  ),
                                 )}
-                                <option value="sold">
-                                  {tr("La iibiyay", "Sold")}
-                                </option>
                               </select>
+                              {getAgentAvailabilityControl(property).reason && (
+                                <p className="mt-1 max-w-48 text-xs text-slate-500">
+                                  {getAgentAvailabilityControl(property).reason === "approval"
+                                    ? tr(
+                                        "Sug ansixinta maamulka ka hor intaadan beddelin xaaladda.",
+                                        "Wait for admin approval before changing availability.",
+                                      )
+                                    : getAgentAvailabilityControl(property).reason === "sold"
+                                      ? tr(
+                                          "Hanti la iibiyay dib looma furi karo.",
+                                          "Sold properties cannot be reopened.",
+                                        )
+                                      : tr(
+                                          "Xaaladdan kama waafaqsana nooca hantida.",
+                                          "This status does not match the property listing type.",
+                                        )}
+                                </p>
+                              )}
                               {processingAvailabilityIds.has(property._id) && (
                                 <p className="mt-1 text-xs text-brand-gold">
                                   {tr(
@@ -1912,7 +1934,7 @@ export default function AgentDashboard() {
                             value={property.availability || "available"}
                             disabled={processingAvailabilityIds.has(
                               property._id,
-                            )}
+                            ) || getAgentAvailabilityControl(property).disabled}
                             onChange={(event) =>
                               handleAvailabilityChange(
                                 property,
@@ -1921,18 +1943,36 @@ export default function AgentDashboard() {
                             }
                             className="max-w-44 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
                           >
-                            <option value="available">
-                              {tr("La heli karo", "Available")}
-                            </option>
-                            {property.propertyCategory !== "land" && (
-                              <option value="rented">
-                                {tr("La kireeyay", "Rented")}
-                              </option>
+                            {getAgentAvailabilityControl(property).values.map(
+                              (value) => (
+                                <option key={value} value={value}>
+                                  {value === "available"
+                                    ? tr("La heli karo", "Available")
+                                    : value === "rented"
+                                      ? tr("La kireeyay", "Rented")
+                                      : tr("La iibiyay", "Sold")}
+                                </option>
+                              ),
                             )}
-                            <option value="sold">
-                              {tr("La iibiyay", "Sold")}
-                            </option>
                           </select>
+                          {getAgentAvailabilityControl(property).reason && (
+                            <p className="w-full text-xs text-slate-500">
+                              {getAgentAvailabilityControl(property).reason === "approval"
+                                ? tr(
+                                    "Sug ansixinta maamulka ka hor intaadan beddelin xaaladda.",
+                                    "Wait for admin approval before changing availability.",
+                                  )
+                                : getAgentAvailabilityControl(property).reason === "sold"
+                                  ? tr(
+                                      "Hanti la iibiyay dib looma furi karo.",
+                                      "Sold properties cannot be reopened.",
+                                    )
+                                  : tr(
+                                      "Xaaladdan kama waafaqsana nooca hantida.",
+                                      "This status does not match the property listing type.",
+                                    )}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex gap-2 border-t border-slate-100 pt-3">

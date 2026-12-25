@@ -469,6 +469,25 @@ test("rejects land properties listed for rent", async () => {
   assert.equal(uploadCount, 0);
 });
 
+test("resets availability when an edit changes to an incompatible listing type", async () => {
+  property.availability = "sold";
+  await property.save();
+
+  const response = await editRequest(
+    property._id.toString(),
+    createToken(agent),
+    {
+      listingType: "rent",
+      keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+    },
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.property.listingType, "rent");
+  assert.equal(response.body.property.availability, "available");
+  assert.equal(response.body.property.status, "pending");
+});
+
 test("rejects malformed retained image JSON", async () => {
   const response = await editRequest(
     property._id.toString(),

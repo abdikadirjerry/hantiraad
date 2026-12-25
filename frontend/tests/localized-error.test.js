@@ -48,6 +48,31 @@ test("distinguishes pending vs rejected agent approval errors", () => {
   assert.equal(getApiErrorKey(rejected), "errors.agentApprovalRejected");
 });
 
+test("maps property availability lifecycle errors to Somali and English messages", () => {
+  const pending = apiError(
+    "PROPERTY_AVAILABILITY_APPROVAL_REQUIRED",
+    "Only approved properties can have their availability changed.",
+  );
+  const invalidTransition = apiError(
+    "PROPERTY_AVAILABILITY_TRANSITION_INVALID",
+    "This availability transition is not allowed.",
+  );
+  const soldTerminal = apiError(
+    "PROPERTY_AVAILABILITY_SOLD_TERMINAL",
+    "Sold properties cannot be reopened by an agent.",
+  );
+
+  assert.equal(
+    getApiErrorMessage(pending, makeT("en"), "fallback"),
+    "Wait for admin approval before changing this property's availability.",
+  );
+  assert.match(getApiErrorMessage(invalidTransition, makeT("so"), "fallback"), /waafaqsana/);
+  assert.equal(
+    getApiErrorMessage(soldTerminal, makeT("en"), "fallback"),
+    "An agent cannot reopen a sold property.",
+  );
+});
+
 test("falls back safely for unknown errors and missing translations", () => {
   const unknown = apiError("SOMETHING_ELSE", "Database exploded at /srv/secret");
   assert.equal(getApiErrorMessage(unknown, makeT("en"), "FB-EN"), "FB-EN");

@@ -57,6 +57,11 @@ const createToken = (user, payloadOverrides = {}, options = {}) =>
   );
 
 const authHeader = (token) => ({ Authorization: `Bearer ${token}` });
+const updatePropertyAvailability = (propertyId, token, availability) =>
+  request(app)
+    .patch(`/api/properties/${propertyId}/availability`)
+    .set(authHeader(token))
+    .send({ availability });
 
 const createProperty = (agent, overrides = {}) =>
   Property.create({
@@ -512,7 +517,120 @@ test("rate limits repeated failed password change attempts per user", async () =
   assert.match(blockedResponse.body.message, /too many failed password attempts/i);
 });
 
-test("prevents another agent from changing a property's availability", async () => {
+test("prevents agents from changing a pending property's availability", async () => {
+  const ownerAgent = await createUser({
+    name: "Pending Owner Agent",
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+  const property = await createProperty(ownerAgent, { status: "pending" });
+
+  const response = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "sold",
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, "PROPERTY_AVAILABILITY_APPROVAL_REQUIRED");
+  assert.equal((await Property.findById(property._id)).availability, "available");
+});
+
+test("rejects invalid availability values", async () => {
+  const ownerAgent = await createUser({
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+  const property = await createProperty(ownerAgent);
+
+  const response = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "pending",
+  );
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.code, "VALIDATION_ERROR");
+});
+
+test("sale properties can move from Available to Sold but not to Rented", async () => {
+  const ownerAgent = await createUser({
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+  const property = await createProperty(ownerAgent, { listingType: "sale" });
+
+  const rentedResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "rented",
+  );
+  assert.equal(rentedResponse.status, 400);
+  assert.equal(rentedResponse.body.code, "PROPERTY_AVAILABILITY_TRANSITION_INVALID");
+
+  const soldResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "sold",
+  );
+  assert.equal(soldResponse.status, 200);
+  assert.equal(soldResponse.body.property.availability, "sold");
+});
+
+test("agents cannot reopen a Sold property", async () => {
+  const ownerAgent = await createUser({
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+  const property = await createProperty(ownerAgent, {
+    listingType: "sale",
+    availability: "sold",
+  });
+
+  const response = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "available",
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, "PROPERTY_AVAILABILITY_SOLD_TERMINAL");
+  assert.equal((await Property.findById(property._id)).availability, "sold");
+});
+
+test("rent properties reject Sold and can move Available to Rented and back", async () => {
+  const ownerAgent = await createUser({
+    role: "agent",
+    agentApprovalStatus: "approved",
+  });
+  const property = await createProperty(ownerAgent, { listingType: "rent" });
+
+  const soldResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "sold",
+  );
+  assert.equal(soldResponse.status, 400);
+  assert.equal(soldResponse.body.code, "PROPERTY_AVAILABILITY_TRANSITION_INVALID");
+
+  const rentedResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "rented",
+  );
+  assert.equal(rentedResponse.status, 200);
+  assert.equal(rentedResponse.body.property.availability, "rented");
+
+  const availableResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "available",
+  );
+  assert.equal(availableResponse.status, 200);
+  assert.equal(availableResponse.body.property.availability, "available");
+});
+
+test("preserves ownership and authentication protections for availability updates", async () => {
   const ownerAgent = await createUser({
     name: "Owner Agent",
     role: "agent",
@@ -525,20 +643,27 @@ test("prevents another agent from changing a property's availability", async () 
   });
   const property = await createProperty(ownerAgent);
 
-  const forbiddenResponse = await request(app)
+  const unauthenticatedResponse = await request(app)
     .patch(`/api/properties/${property._id}/availability`)
-    .set(authHeader(createToken(otherAgent)))
     .send({ availability: "sold" });
+  assert.equal(unauthenticatedResponse.status, 401);
+
+  const forbiddenResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(otherAgent),
+    "sold",
+  );
 
   assert.equal(forbiddenResponse.status, 403);
 
   const unchangedProperty = await Property.findById(property._id);
   assert.equal(unchangedProperty.availability, "available");
 
-  const ownerResponse = await request(app)
-    .patch(`/api/properties/${property._id}/availability`)
-    .set(authHeader(createToken(ownerAgent)))
-    .send({ availability: "sold" });
+  const ownerResponse = await updatePropertyAvailability(
+    property._id,
+    createToken(ownerAgent),
+    "sold",
+  );
 
   assert.equal(ownerResponse.status, 200);
   assert.equal(ownerResponse.body.property.availability, "sold");
@@ -703,4 +828,15 @@ test("property model zeroes land room counts and rejects non-HTTPS image URLs", 
       /Property image URLs must use HTTPS/,
     );
   }
+});
+
+test("property model rejects availability values incompatible with listing type", async () => {
+  const ownerAgent = await createUser({ role: "agent" });
+  const saleProperty = await createProperty(ownerAgent, { listingType: "sale" });
+  const rentProperty = await createProperty(ownerAgent, { listingType: "rent" });
+  saleProperty.availability = "rented";
+  rentProperty.availability = "sold";
+
+  await assert.rejects(() => saleProperty.validate(), /Sale properties cannot have rented availability/);
+  await assert.rejects(() => rentProperty.validate(), /Rent properties cannot have sold availability/);
 });

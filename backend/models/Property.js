@@ -175,6 +175,20 @@ propertySchema.pre("validate", function () {
     );
   }
 
+  if (this.listingType === "sale" && this.availability === "rented") {
+    this.invalidate(
+      "availability",
+      "Sale properties cannot have rented availability.",
+    );
+  }
+
+  if (this.listingType === "rent" && this.availability === "sold") {
+    this.invalidate(
+      "availability",
+      "Rent properties cannot have sold availability.",
+    );
+  }
+
   if (this.propertyCategory === "land") {
     if (!this.specifications) {
       this.specifications = {};

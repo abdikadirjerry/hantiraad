@@ -902,6 +902,13 @@ router.put(
       property.price = price;
       property.listingType = listingType;
       property.propertyCategory = propertyCategory;
+      if (
+        (listingType === "sale" && property.availability === "rented") ||
+        (listingType === "rent" && property.availability === "sold") ||
+        (propertyCategory === "land" && property.availability === "rented")
+      ) {
+        property.availability = "available";
+      }
       property.location = location;
       property.specifications = specifications;
       property.images = finalImages;
@@ -1055,10 +1062,10 @@ router.patch(
         return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
-      const { availability } = req.body;
+      const { availability } = req.body || {};
 
       if (!ALLOWED_AVAILABILITY.includes(availability)) {
-        return res.status(400).json({ code: "PROPERTY_NOT_FOUND", message: "Invalid availability value." });
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid availability value." });
       }
 
       const property = await Property.findById(req.params.id);
@@ -1075,10 +1082,64 @@ router.patch(
         });
       }
 
-      if (property.propertyCategory === "land" && availability === "rented") {
-        return res.status(400).json({
-          code: "VALIDATION_ERROR", message: "Land properties cannot have rented availability.",
+      if (req.user.role === "agent" && property.status !== "approved") {
+        return res.status(409).json({
+          code: "PROPERTY_AVAILABILITY_APPROVAL_REQUIRED",
+          message: "Only approved properties can have their availability changed.",
         });
+      }
+
+      if (
+        !ALLOWED_CATEGORIES.includes(property.propertyCategory) ||
+        !ALLOWED_LISTING_TYPES.includes(property.listingType)
+      ) {
+        return res.status(409).json({
+          code: "PROPERTY_AVAILABILITY_TRANSITION_INVALID",
+          message: "The property's category or listing type is invalid.",
+        });
+      }
+
+      if (
+        (property.propertyCategory === "land" && property.listingType !== "sale") ||
+        (property.propertyCategory === "land" && availability === "rented") ||
+        (property.listingType === "sale" && availability === "rented") ||
+        (property.listingType === "rent" && availability === "sold")
+      ) {
+        return res.status(400).json({
+          code: "PROPERTY_AVAILABILITY_TRANSITION_INVALID",
+          message: "This availability value is not valid for the property's listing type.",
+        });
+      }
+
+      if (!ALLOWED_AVAILABILITY.includes(property.availability)) {
+        return res.status(409).json({
+          code: "PROPERTY_AVAILABILITY_TRANSITION_INVALID",
+          message: "The property's current availability is invalid.",
+        });
+      }
+
+      if (req.user.role === "agent" && availability !== property.availability) {
+        const allowedAgentTransitions = {
+          sale: { available: ["sold"], sold: [] },
+          rent: { available: ["rented"], rented: ["available"] },
+        };
+        const allowedNextValues = allowedAgentTransitions[property.listingType]?.[
+          property.availability
+        ] || [];
+
+        if (!allowedNextValues.includes(availability)) {
+          if (property.availability === "sold") {
+            return res.status(409).json({
+              code: "PROPERTY_AVAILABILITY_SOLD_TERMINAL",
+              message: "Sold properties cannot be reopened by an agent.",
+            });
+          }
+
+          return res.status(409).json({
+            code: "PROPERTY_AVAILABILITY_TRANSITION_INVALID",
+            message: "This availability transition is not allowed.",
+          });
+        }
       }
 
       property.availability = availability;
@@ -1180,6 +1241,9 @@ router.patch(
       property.status = status;
       property.rejectionReason =
         status === "rejected" ? rejectionReason.trim() : "";
+      if (status === "approved") {
+        property.availability = "available";
+      }
 
       await property.save();
 
