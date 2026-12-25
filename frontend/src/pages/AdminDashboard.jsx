@@ -44,6 +44,8 @@ const createInitialProcessingState = () => ({
   inquiries: [],
 });
 
+const emptyPagination = { page: 1, limit: 20, total: 0, totalPages: 0 };
+
 export default function AdminDashboard() {
   const { user: currentUser } = useAuth();
   const { language, t } = useLanguage();
@@ -56,6 +58,9 @@ export default function AdminDashboard() {
   const [properties, setProperties] = useState([]);
   const [users, setUsers] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [collectionPages, setCollectionPages] = useState({ properties: 1, users: 1, inquiries: 1 });
+  const [collectionPagination, setCollectionPagination] = useState({ properties: emptyPagination, users: emptyPagination, inquiries: emptyPagination });
+  const [collectionSummary, setCollectionSummary] = useState({ properties: {}, users: {}, inquiries: {} });
 
   const [processing, setProcessing] = useState(createInitialProcessingState);
 
@@ -76,6 +81,20 @@ export default function AdminDashboard() {
   const [userSearch, setUserSearch] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState("all");
   const [userStatusFilter, setUserStatusFilter] = useState("all");
+
+  const changeCollectionPage = (collection, page) => setCollectionPages((previous) => ({ ...previous, [collection]: page }));
+  const renderPagination = (collection) => {
+    const meta = collectionPagination[collection];
+    return (
+      <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3 text-sm text-slate-600">
+        <span>{tr("Bogga", "Page")} {meta.page} / {Math.max(meta.totalPages, 1)} · {meta.total} {tr("diiwaan", "records")}</span>
+        <div className="flex gap-2">
+          <button type="button" disabled={meta.page <= 1} onClick={() => changeCollectionPage(collection, meta.page - 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Hore", "Previous")}</button>
+          <button type="button" disabled={meta.page >= meta.totalPages} onClick={() => changeCollectionPage(collection, meta.page + 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Xiga", "Next")}</button>
+        </div>
+      </div>
+    );
+  };
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -137,15 +156,17 @@ export default function AdminDashboard() {
   // Load all admin dashboard data from one source.
   const loadAdminData = useCallback(async () => {
     const [propRes, userRes, inquiryRes] = await Promise.all([
-      API.get("/properties/admin/all"),
-      API.get("/auth/users"),
-      API.get("/inquiries/agent"),
+      API.get("/properties/admin/all", { params: { page: collectionPages.properties, limit: 20, search: searchTerm, status: statusFilter === "all" ? undefined : statusFilter } }),
+      API.get("/auth/users", { params: { page: collectionPages.users, limit: 20, search: userSearch, role: userRoleFilter === "all" ? undefined : userRoleFilter, status: userStatusFilter === "all" ? undefined : userStatusFilter } }),
+      API.get("/inquiries/agent", { params: { page: collectionPages.inquiries, limit: 20, status: inquiryFilter === "all" ? undefined : inquiryFilter } }),
     ]);
 
-    setProperties(Array.isArray(propRes.data) ? propRes.data : []);
-    setUsers(Array.isArray(userRes.data) ? userRes.data : []);
-    setInquiries(Array.isArray(inquiryRes.data) ? inquiryRes.data : []);
-  }, []);
+    setProperties(propRes.data.properties || []);
+    setUsers(userRes.data.users || []);
+    setInquiries(inquiryRes.data.inquiries || []);
+    setCollectionPagination({ properties: propRes.data.pagination, users: userRes.data.pagination, inquiries: inquiryRes.data.pagination });
+    setCollectionSummary({ properties: propRes.data.summary || {}, users: userRes.data.summary || {}, inquiries: inquiryRes.data.summary || {} });
+  }, [collectionPages, searchTerm, statusFilter, userSearch, userRoleFilter, userStatusFilter, inquiryFilter]);
 
   // Initial data loading.
   useEffect(() => {
@@ -488,63 +509,45 @@ export default function AdminDashboard() {
 
   // Dashboard statistics.
   const stats = useMemo(() => {
-    const pendingCount = properties.filter(
-      (property) => property.status === "pending",
-    ).length;
+    const pendingCount = collectionSummary.properties.pendingCount || 0;
 
-    const approvedCount = properties.filter(
-      (property) => property.status === "approved",
-    ).length;
+    const approvedCount = collectionSummary.properties.approvedCount || 0;
 
-    const activeUsers = users.filter((item) => item.isActive !== false).length;
+    const activeUsers = collectionSummary.users.activeUsers || 0;
 
-    const inactiveUsers = users.length - activeUsers;
+    const inactiveUsers = collectionSummary.users.inactiveUsers || 0;
 
     const categoryData = [
       {
         name: isEnglish ? "House" : "Guryo",
-        count: properties.filter(
-          (property) => property.propertyCategory === "house",
-        ).length,
+        count: collectionSummary.properties.houses || 0,
       },
       {
         name: isEnglish ? "Land" : "Dhulal",
-        count: properties.filter(
-          (property) => property.propertyCategory === "land",
-        ).length,
+        count: collectionSummary.properties.lands || 0,
       },
       {
         name: isEnglish ? "Apartments" : "Apartment-yada",
-        count: properties.filter(
-          (property) => property.propertyCategory === "apartment",
-        ).length,
+        count: collectionSummary.properties.apartments || 0,
       },
     ];
 
     const typeData = [
       {
         name: isEnglish ? "Rent" : "Kiro",
-        value: properties.filter((property) => property.listingType === "rent")
-          .length,
+        value: collectionSummary.properties.rent || 0,
       },
       {
         name: isEnglish ? "Sale" : "Iib",
-        value: properties.filter((property) => property.listingType === "sale")
-          .length,
+        value: collectionSummary.properties.sale || 0,
       },
     ];
 
-    const pendingInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "pending",
-    ).length;
+    const pendingInquiries = collectionSummary.inquiries.pending || 0;
 
-    const contactedInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "contacted",
-    ).length;
+    const contactedInquiries = collectionSummary.inquiries.contacted || 0;
 
-    const closedInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "closed",
-    ).length;
+    const closedInquiries = collectionSummary.inquiries.closed || 0;
 
     return {
       pendingCount,
@@ -557,7 +560,7 @@ export default function AdminDashboard() {
       contactedInquiries,
       closedInquiries,
     };
-  }, [properties, users, inquiries, isEnglish]);
+  }, [collectionSummary, isEnglish]);
 
   const pendingAgents = useMemo(
     () =>
@@ -914,7 +917,7 @@ export default function AdminDashboard() {
                       )}
                       className="w-full rounded-xl border border-slate-300 py-2 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                       value={searchTerm}
-                      onChange={(event) => setSearchTerm(event.target.value)}
+                      onChange={(event) => { setSearchTerm(event.target.value); changeCollectionPage("properties", 1); }}
                     />
                   </div>
 
@@ -922,7 +925,7 @@ export default function AdminDashboard() {
                     aria-label={tr("Xaaladda hantida", "Property status")}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
                     value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
+                    onChange={(event) => { setStatusFilter(event.target.value); changeCollectionPage("properties", 1); }}
                   >
                     <option value="all">
                       {tr("Dhammaan Xaaladaha", "All Statuses")}
@@ -1117,6 +1120,7 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
+                {renderPagination("properties")}
               </div>
             )}
 
@@ -1169,7 +1173,7 @@ export default function AdminDashboard() {
                   <select
                     aria-label={tr("Filter codsiyada", "Filter inquiries")}
                     value={inquiryFilter}
-                    onChange={(event) => setInquiryFilter(event.target.value)}
+                    onChange={(event) => { setInquiryFilter(event.target.value); changeCollectionPage("inquiries", 1); }}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
                   >
                     <option value="all">
@@ -1332,6 +1336,7 @@ export default function AdminDashboard() {
                     );
                   })
                 )}
+                {renderPagination("inquiries")}
               </div>
             )}
 
@@ -1508,6 +1513,7 @@ export default function AdminDashboard() {
                       })}
                     </div>
                   )}
+                  {renderPagination("users")}
                 </div>
               </div>
             )}
@@ -1586,9 +1592,7 @@ export default function AdminDashboard() {
                             "Search name, email, or phone...",
                           )}
                           value={userSearch}
-                          onChange={(event) =>
-                            setUserSearch(event.target.value)
-                          }
+                          onChange={(event) => { setUserSearch(event.target.value); changeCollectionPage("users", 1); }}
                           className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                         />
                       </div>
@@ -1596,9 +1600,7 @@ export default function AdminDashboard() {
                       <select
                         aria-label={tr("Doorka", "Role")}
                         value={userRoleFilter}
-                        onChange={(event) =>
-                          setUserRoleFilter(event.target.value)
-                        }
+                        onChange={(event) => { setUserRoleFilter(event.target.value); changeCollectionPage("users", 1); }}
                         className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
@@ -1612,9 +1614,7 @@ export default function AdminDashboard() {
                       <select
                         aria-label={tr("Xaaladda account-ka", "Account status")}
                         value={userStatusFilter}
-                        onChange={(event) =>
-                          setUserStatusFilter(event.target.value)
-                        }
+                        onChange={(event) => { setUserStatusFilter(event.target.value); changeCollectionPage("users", 1); }}
                         className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
@@ -1790,6 +1790,7 @@ export default function AdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  {renderPagination("users")}
                 </div>
               </div>
             )}

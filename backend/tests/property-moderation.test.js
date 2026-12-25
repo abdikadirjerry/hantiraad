@@ -113,6 +113,17 @@ test("rejects moderation without authentication", async () => {
   assert.equal(response.status, 401);
 });
 
+test("admin property collection paginates filtered results with stable metadata", async () => {
+  await createProperty({ title: "Approved Hodan Listing", status: "approved" });
+  const response = await request(app)
+    .get("/api/properties/admin/all?page=1&limit=1&status=approved&search=Hodan")
+    .set("Authorization", `Bearer ${createToken(admin)}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.properties.length, 1);
+  assert.equal(response.body.pagination.total, 1);
+  assert.equal(response.body.properties[0].status, "approved");
+});
+
 test("prevents agents from moderating properties", async () => {
   const response = await moderationRequest(
     property._id.toString(),

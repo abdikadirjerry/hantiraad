@@ -3,6 +3,7 @@ import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useLanguage } from "../context/useLanguage";
 import { getApiErrorKey } from "../utils/localizedError";
+import { parseAgentDashboardData } from "../utils/agentDashboardData";
 import {
   PlusCircle,
   Building2,
@@ -255,7 +256,9 @@ export default function AgentDashboard() {
 
       if (!isMountedRef.current) return;
 
-      if (!Array.isArray(propRes.data) || !Array.isArray(inqRes.data)) {
+      const dashboardData = parseAgentDashboardData(propRes.data, inqRes.data);
+
+      if (!dashboardData) {
         throw new Error(
           trRef.current(
             "Xogta dashboard-ka ma laha qaab sax ah.",
@@ -264,8 +267,8 @@ export default function AgentDashboard() {
         );
       }
 
-      setMyProperties(propRes.data);
-      setInquiries(inqRes.data);
+      setMyProperties(dashboardData.properties);
+      setInquiries(dashboardData.inquiries);
       setPageError("");
     } catch (error) {
       console.error("Failed to load agent dashboard:", error);

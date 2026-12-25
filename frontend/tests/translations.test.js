@@ -28,6 +28,24 @@ function* walk(dir) {
 
 const read = (rel) => readFileSync(join(srcDir, rel), "utf8");
 
+test("admin dashboard requests server-paginated filtered collections and renders bilingual controls", () => {
+  const dashboard = read("pages/AdminDashboard.jsx");
+  assert.match(dashboard, /API\.get\("\/properties\/admin\/all", \{ params:/);
+  assert.match(dashboard, /API\.get\("\/auth\/users", \{ params:/);
+  assert.match(dashboard, /API\.get\("\/inquiries\/agent", \{ params:/);
+  assert.match(dashboard, /renderPagination\("properties"\)/);
+  assert.match(dashboard, /renderPagination\("users"\)/);
+  assert.match(dashboard, /renderPagination\("inquiries"\)/);
+  assert.match(dashboard, /changeCollectionPage\("properties", 1\)/);
+  assert.match(dashboard, /changeCollectionPage\("users", 1\)/);
+  assert.match(dashboard, /changeCollectionPage\("inquiries", 1\)/);
+  assert.match(dashboard, /tr\("Hore", "Previous"\)/);
+  assert.match(dashboard, /tr\("Xiga", "Next"\)/);
+  assert.match(dashboard, /\/properties\/\$\{id\}\/status/);
+  assert.match(dashboard, /\/auth\/users\/\$\{userId\}\/status/);
+  assert.match(dashboard, /\/inquiries\/\$\{id\}\/status/);
+});
+
 test("Somali and English dictionaries have identical key sets", () => {
   const so = flatten(translations.so);
   const en = flatten(translations.en);

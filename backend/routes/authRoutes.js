@@ -358,14 +358,40 @@ router.post("/logout", protect, async (req, res, next) => {
 // Admin: View all users
 router.get("/users", protect, authorize("admin"), async (req, res, next) => {
   try {
-    const users = await User.find()
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 20);
+    const role = req.query.role;
+    const status = req.query.status;
+    const search = req.query.search;
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100." });
+    }
+    if (role && !["admin", "agent", "user"].includes(role)) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid user role filter." });
+    }
+    if (status && !["active", "inactive"].includes(status)) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid user status filter." });
+    }
+    if (search !== undefined && (typeof search !== "string" || search.length > 100)) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Search must be 100 characters or fewer." });
+    }
+    const filter = {};
+    if (role) filter.role = role;
+    if (status) filter.isActive = status === "active";
+    if (search?.trim()) {
+      const safe = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      filter.$or = ["name", "email", "phone"].map((field) => ({ [field]: { $regex: safe, $options: "i" } }));
+    }
+    const [users, total, activeTotal] = await Promise.all([User.find(filter)
       .select(
         "_id name email phone role isActive agentApprovalStatus createdAt",
       )
-      .sort({ createdAt: -1 })
-      .lean();
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(), User.countDocuments(filter), User.countDocuments({ isActive: true })]);
 
-    return res.json(users);
+    return res.json({ users, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: { activeUsers: activeTotal, inactiveUsers: await User.countDocuments({ isActive: false }) } });
   } catch (error) {
     return next(error);
   }

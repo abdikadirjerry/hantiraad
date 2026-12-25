@@ -1104,11 +1104,38 @@ router.get(
   authorize("admin"),
   async (req, res, next) => {
     try {
-      const properties = await Property.find()
+      const page = Number(req.query.page ?? 1);
+      const limit = Number(req.query.limit ?? 20);
+      const { status, search } = req.query;
+      if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100." });
+      }
+      if (status && !ALLOWED_STATUSES.includes(status)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid property status filter." });
+      }
+      if (search !== undefined && (typeof search !== "string" || search.length > 100)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Search must be 100 characters or fewer." });
+      }
+      const filter = {};
+      if (status) filter.status = status;
+      if (search?.trim()) {
+        const safe = escapeRegex(search.trim());
+        const matchingAgents = await User.find({ name: { $regex: safe, $options: "i" } }).distinct("_id");
+        filter.$or = [
+          { title: { $regex: safe, $options: "i" } },
+          { "location.district": { $regex: safe, $options: "i" } },
+          { agent: { $in: matchingAgents } },
+        ];
+      }
+      const [properties, total, summaryRows] = await Promise.all([Property.find(filter)
         .populate("agent", "name email phone")
-        .sort({ createdAt: -1 });
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit), Property.countDocuments(filter), Property.aggregate([
+          { $group: { _id: null, pendingCount: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } }, approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } }, houses: { $sum: { $cond: [{ $eq: ["$propertyCategory", "house"] }, 1, 0] } }, lands: { $sum: { $cond: [{ $eq: ["$propertyCategory", "land"] }, 1, 0] } }, apartments: { $sum: { $cond: [{ $eq: ["$propertyCategory", "apartment"] }, 1, 0] } }, rent: { $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] } }, sale: { $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] } } } },
+        ])]);
 
-      return res.json(properties);
+      return res.json({ properties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
     } catch (error) {
       return next(error);
     }

@@ -785,6 +785,14 @@ router.get("/export", async (req, res, next) => {
       return res.status(400).json({ code: "VALIDATION_ERROR", message: error });
     }
 
+    const total = await FinancialTransaction.countDocuments(filter);
+    if (total > 10000) {
+      return res.status(400).json({
+        code: "EXPORT_LIMIT_EXCEEDED",
+        message: "This export matches more than 10,000 transactions. Narrow the filters or date range and try again.",
+      });
+    }
+
     const transactions = await FinancialTransaction.find(filter)
       .populate("payer", "name")
       .populate("payee", "name")

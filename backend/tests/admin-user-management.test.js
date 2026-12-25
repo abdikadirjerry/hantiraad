@@ -229,3 +229,20 @@ test("blocks a deactivated user's existing token from protected routes", async (
   assert.equal(protectedResponse.status, 403);
   assert.match(protectedResponse.body.message, /deactivated|inactive/i);
 });
+
+test("admin user listing paginates and keeps search, role, and status filters", async () => {
+  const response = await request(app)
+    .get("/api/auth/users?page=1&limit=2&role=agent&status=active&search=Test")
+    .set("Authorization", `Bearer ${createToken(admin)}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.users.length, 1);
+  assert.equal(response.body.users[0]._id, agent._id.toString());
+  assert.deepEqual(response.body.pagination, { page: 1, limit: 2, total: 1, totalPages: 1 });
+});
+
+test("rejects invalid admin user pagination", async () => {
+  const response = await request(app)
+    .get("/api/auth/users?page=0&limit=101")
+    .set("Authorization", `Bearer ${createToken(admin)}`);
+  assert.equal(response.status, 400);
+});

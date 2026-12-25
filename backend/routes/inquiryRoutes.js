@@ -100,15 +100,30 @@ router.get(
   protect,
   authorize("agent", "admin"),
   asyncHandler(async (req, res) => {
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 20);
+    const status = req.query.status;
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100." });
+    }
+    if (status && !["pending", "contacted", "closed"].includes(status)) {
+      return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid inquiry status filter." });
+    }
     const filter = req.user.role === "admin" ? {} : { agent: req.user._id };
+    if (status) filter.status = status;
 
-    const inquiries = await Inquiry.find(filter)
+    const [inquiries, total, summaryRows] = await Promise.all([Inquiry.find(filter)
       .populate("property", "title price location")
       .populate("user", "name email phone")
       .populate("agent", "name email phone")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit), Inquiry.countDocuments(filter), Inquiry.aggregate([
+        { $match: req.user.role === "admin" ? {} : { agent: req.user._id } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ])]);
 
-    return res.json(inquiries);
+    return res.json({ inquiries, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: Object.fromEntries(summaryRows.map((row) => [row._id, row.count])) });
   }),
 );
 

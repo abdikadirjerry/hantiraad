@@ -542,6 +542,44 @@ test("exports headers-only CSV when no transactions match", async () => {
   assert.match(lines[0], /^"Date","Type","Amount"/);
 });
 
+test("exports exactly 10,000 matching transactions completely", async () => {
+  const records = Array.from({ length: 10000 }, (_, index) => ({
+    type: "platform_commission", amount: 1, currency: "USD", status: "pending",
+    paymentDate: new Date("2026-01-15T10:00:00.000Z"), recordedBy: admin._id,
+    reference: `EXPORT-${index}`,
+  }));
+  await FinancialTransaction.collection.insertMany(records, { ordered: false });
+  const response = await adminRequest().get("/api/financial/export");
+  assert.equal(response.status, 200);
+  assert.ok(response.text.includes("EXPORT-0"));
+  assert.ok(response.text.includes("EXPORT-9999"));
+});
+
+test("rejects exports above 10,000 records without returning a partial CSV", async () => {
+  const records = Array.from({ length: 10001 }, (_, index) => ({
+    type: "platform_commission", amount: 1, currency: "USD", status: "pending",
+    paymentDate: new Date("2026-01-15T10:00:00.000Z"), recordedBy: admin._id,
+    reference: `OVERFLOW-${index}`,
+  }));
+  await FinancialTransaction.collection.insertMany(records, { ordered: false });
+  const response = await adminRequest().get("/api/financial/export");
+  assert.equal(response.status, 400);
+  assert.equal(response.body.code, "EXPORT_LIMIT_EXCEEDED");
+  assert.match(response.body.message, /narrow the filters or date range/i);
+  assert.doesNotMatch(response.headers["content-type"] || "", /text\/csv/);
+});
+
+test("returns the normal query error response when export count fails", async () => {
+  const originalCount = FinancialTransaction.countDocuments;
+  FinancialTransaction.countDocuments = () => Promise.reject(new Error("count query failed"));
+  try {
+    const response = await adminRequest().get("/api/financial/export");
+    assert.equal(response.status, 500);
+  } finally {
+    FinancialTransaction.countDocuments = originalCount;
+  }
+});
+
 test("filters exported CSV transactions by date range", async () => {
   await createTransaction({
     paymentDate: new Date("2026-01-10T10:00:00.000Z"),
