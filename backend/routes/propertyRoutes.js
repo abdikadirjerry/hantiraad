@@ -21,6 +21,7 @@ const MAX_IMAGES = 5;
 const MAX_DOCUMENTS = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
+const MAX_VIDEO_SIZE = 50 * 1024 * 1024;
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -117,6 +118,10 @@ const cleanDisplayFilename = (filename) => {
 const propertyResponse = (property) => {
   const value = property.toObject ? property.toObject() : { ...property };
   value.documents = (value.documents || []).map(({ documentId, filename, mimeType, size }) => ({ documentId, filename, mimeType, size }));
+  if (value.video) {
+    const { videoId, filename, mimeType, size } = value.video;
+    value.video = { videoId, filename, mimeType, size };
+  }
   return value;
 };
 
@@ -162,12 +167,69 @@ const validateDocuments = (files) => files.every((file) =>
   file.size <= MAX_DOCUMENT_SIZE && isValidDocumentSignature(file.buffer, file.mimetype),
 );
 
+const isValidMp4Signature = (buffer, mimeType) => {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+  const hasFtypBox = buffer.toString("ascii", 4, 8) === "ftyp";
+  if (mimeType === "video/mp4") return hasFtypBox && buffer.toString("ascii", 8, 12) !== "qt  ";
+  return mimeType === "video/quicktime" && hasFtypBox && buffer.toString("ascii", 8, 12) === "qt  ";
+};
+
+const uploadPrivateVideo = (file) => new Promise((resolve, reject) => {
+  const storageId = `hantiraad_private_videos/${randomUUID()}`;
+  const stream = cloudinary.uploader.upload_stream({
+    resource_type: "video",
+    type: "authenticated",
+    public_id: storageId,
+    overwrite: false,
+  }, (error, result) => {
+    if (error) return reject(error);
+    if (!result?.public_id) return reject(new Error("Cloudinary returned an invalid private video result."));
+    resolve({
+      videoId: randomUUID(),
+      storageId: result.public_id,
+      filename: cleanDisplayFilename(file.originalname),
+      mimeType: file.mimetype,
+      size: file.size,
+    });
+  });
+  stream.on("error", reject);
+  stream.end(file.buffer);
+});
+
+const validateVideoFile = (file) =>
+  file.size <= MAX_VIDEO_SIZE && isValidMp4Signature(file.buffer, file.mimetype);
+
+const deletePrivateVideo = async (storageId) => {
+  const result = await cloudinary.uploader.destroy(storageId, {
+    resource_type: "video",
+    type: "authenticated",
+    invalidate: true,
+  });
+  if (!["ok", "not found"].includes(result?.result)) {
+    throw new Error("The private property video could not be deleted from storage.");
+  }
+};
+
+const createVideoAccessUrl = (video) => {
+  const extension = video.mimeType === "video/quicktime" ? "mov" : "mp4";
+  const expiresAt = Math.floor(Date.now() / 1000) + 300;
+  return {
+    url: cloudinary.utils.private_download_url(video.storageId, extension, {
+      resource_type: "video",
+      type: "authenticated",
+      expires_at: expiresAt,
+      attachment: false,
+    }),
+    expiresAt,
+  };
+};
+
 const authorizeDocumentProperty = async (req, res, next) => {
   try {
     if (!validateObjectId(req.params.propertyId)) {
       return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
     }
-    const property = await Property.findById(req.params.propertyId).select("+documents.storageId");
+    const property = await Property.findById(req.params.propertyId).select("+documents.storageId +video.storageId");
     if (!property) return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
     if (req.user.role !== "admin" && property.agent.toString() !== req.user._id.toString()) {
       return res.status(403).json({ code: "FORBIDDEN", message: "You cannot access documents for another user's property." });
@@ -275,6 +337,7 @@ const queueCloudinaryCleanup = async (
 
     try {
       if (resourceType === "raw") await deletePrivateDocuments(uniquePublicIds);
+      else if (resourceType === "video") await Promise.all(uniquePublicIds.map(deletePrivateVideo));
       else await deleteCloudinaryImages(uniquePublicIds);
 
       return {
@@ -679,6 +742,45 @@ router.delete("/documents/:propertyId/:documentId", protect, authorize("agent", 
   } catch (error) { return next(error); }
 });
 
+router.get("/videos/:propertyId", protect, authorize("agent", "admin"), authorizeDocumentProperty, (req, res) => {
+  if (!req.documentProperty.video?.storageId) {
+    return res.status(404).json({ code: "VIDEO_NOT_FOUND", message: "Property video not found." });
+  }
+  return res.json(createVideoAccessUrl(req.documentProperty.video));
+});
+
+router.delete("/videos/:propertyId", protect, authorize("agent"), authorizeDocumentProperty, async (req, res, next) => {
+  try {
+    const property = req.documentProperty;
+    if (!property.video) return res.status(404).json({ code: "VIDEO_NOT_FOUND", message: "Property video not found." });
+    const storageId = property.video.storageId;
+    property.video = undefined;
+    await property.save();
+    if (storageId) {
+      await queueCloudinaryCleanup([storageId], { propertyId: property._id, deleteOnlyIfPropertyMissing: false, resourceType: "video" });
+    }
+    return res.json({ message: "Property video removed." });
+  } catch (error) { return next(error); }
+});
+
+// Public video URLs are signed and issued only for approved, available properties.
+router.get("/:id/video", async (req, res, next) => {
+  try {
+    if (!validateObjectId(req.params.id)) {
+      return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
+    }
+    const property = await Property.findOne({
+      _id: req.params.id,
+      status: "approved",
+      availability: "available",
+    }).select("+video.storageId video.videoId video.filename video.mimeType video.size status availability");
+    if (!property?.video?.storageId) {
+      return res.status(404).json({ code: "VIDEO_NOT_FOUND", message: "Approved property video not found." });
+    }
+    return res.json(createVideoAccessUrl(property.video));
+  } catch (error) { return next(error); }
+});
+
 // --------------------------------------------------
 // AGENT AND ADMIN ROUTES
 // --------------------------------------------------
@@ -708,12 +810,14 @@ router.post(
   "/",
   protect,
   authorize("agent", "admin"),
-  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }]),
+  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }, { name: "video", maxCount: 1 }]),
   async (req, res, next) => {
     const files = req.files?.images || [];
     const documentFiles = req.files?.documents || [];
+    const videoFiles = req.files?.video || [];
     let uploadedImages = [];
     let uploadedDocuments = [];
+    let uploadedVideos = [];
 
     try {
       if (files.length === 0) {
@@ -732,6 +836,12 @@ router.post(
 
       if (documentFiles.length > MAX_DOCUMENTS || !validateDocuments(documentFiles)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Documents must be valid PDF, JPG or PNG files no larger than 10 MB each (maximum 5)." });
+      }
+      if (videoFiles.length > 1 || videoFiles.some((file) => !validateVideoFile(file))) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Upload one valid MP4 video no larger than 50 MB." });
+      }
+      if (req.user.role !== "agent" && videoFiles.length > 0) {
+        return res.status(403).json({ code: "FORBIDDEN", message: "Only agents can upload property videos." });
       }
 
       const validation = validatePropertyInput(req.body);
@@ -768,16 +878,20 @@ router.post(
       const documentUploadResults = await Promise.allSettled(documentFiles.map(uploadPrivateDocument));
       uploadedDocuments = documentUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
       const documentUploadFailures = documentUploadResults.filter((result) => result.status === "rejected");
+      const videoUploadResults = await Promise.allSettled(videoFiles.map(uploadPrivateVideo));
+      uploadedVideos = videoUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const videoUploadFailures = videoUploadResults.filter((result) => result.status === "rejected");
 
-      if (uploadFailures.length > 0 || documentUploadFailures.length > 0) {
+      if (uploadFailures.length > 0 || documentUploadFailures.length > 0 || videoUploadFailures.length > 0) {
         const cleanupResult = await queueCloudinaryCleanup(
           uploadedImages.map((image) => image.publicId),
         );
         await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { resourceType: "raw" });
+        await queueCloudinaryCleanup(uploadedVideos.map((video) => video.storageId), { resourceType: "video" });
 
         const error = new Error(
-          documentUploadFailures.length > 0
-            ? "One or more images or documents could not be uploaded. Please try again."
+          documentUploadFailures.length > 0 || videoUploadFailures.length > 0
+            ? "One or more property files could not be uploaded. Please try again."
             : "One or more images could not be uploaded. Please try again.",
         );
 
@@ -803,6 +917,7 @@ router.post(
         images: uploadedImages.map((image) => image.url),
         imagePublicIds: uploadedImages.map((image) => image.publicId),
         documents: uploadedDocuments,
+        video: uploadedVideos[0],
         agent: req.user._id,
         status: req.user.role === "admin" ? "approved" : "pending",
         availability: "available",
@@ -823,6 +938,9 @@ router.post(
       if (uploadedDocuments.length > 0) {
         await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { resourceType: "raw" });
       }
+      if (uploadedVideos.length > 0) {
+        await queueCloudinaryCleanup(uploadedVideos.map((video) => video.storageId), { resourceType: "video" });
+      }
 
       return next(error);
     }
@@ -840,7 +958,7 @@ const authorizePropertyModification = async (req, res, next) => {
       return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
     }
 
-    const property = await Property.findById(req.params.id).select("+documents.storageId");
+    const property = await Property.findById(req.params.id).select("+documents.storageId +video.storageId");
 
     if (!property) {
       return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
@@ -866,10 +984,11 @@ router.put(
   protect,
   authorize("agent", "admin"),
   authorizePropertyModification,
-  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }]),
+  propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }, { name: "video", maxCount: 1 }]),
   async (req, res, next) => {
     let uploadedImages = [];
     let uploadedDocuments = [];
+    let uploadedVideos = [];
     let databaseUpdated = false;
 
     try {
@@ -956,6 +1075,7 @@ router.put(
       const files = req.files || [];
       const imageFiles = files.images || [];
       const documentFiles = files.documents || [];
+      const videoFiles = files.video || [];
 
       if (imageFiles.length > MAX_IMAGES) {
         return res.status(400).json({
@@ -973,6 +1093,19 @@ router.put(
 
       if (documentFiles.length > MAX_DOCUMENTS || !validateDocuments(documentFiles)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Documents must be valid PDF, JPG or PNG files no larger than 10 MB each (maximum 5)." });
+      }
+
+      if (videoFiles.length > 1 || videoFiles.some((file) => !validateVideoFile(file))) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Upload one valid MP4 video no larger than 50 MB." });
+      }
+      if (req.user.role !== "agent" && (videoFiles.length > 0 || req.body.removeVideo === "true")) {
+        return res.status(403).json({ code: "FORBIDDEN", message: "Only the owning agent can change a property video." });
+      }
+      if (req.body.removeVideo !== undefined && !["true", "false"].includes(req.body.removeVideo)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid video removal request." });
+      }
+      if (req.body.removeVideo === "true" && videoFiles.length > 0) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Remove the existing video or upload a replacement, not both." });
       }
 
       let removeDocumentIds = [];
@@ -1042,11 +1175,14 @@ router.put(
       const documentUploadResults = await Promise.allSettled(documentFiles.map(uploadPrivateDocument));
       uploadedDocuments = documentUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
       const documentUploadFailures = documentUploadResults.filter((result) => result.status === "rejected");
+      const videoUploadResults = await Promise.allSettled(videoFiles.map(uploadPrivateVideo));
+      uploadedVideos = videoUploadResults.filter((result) => result.status === "fulfilled").map((result) => result.value);
+      const videoUploadFailures = videoUploadResults.filter((result) => result.status === "rejected");
 
-      if (uploadFailures.length > 0 || documentUploadFailures.length > 0) {
+      if (uploadFailures.length > 0 || documentUploadFailures.length > 0 || videoUploadFailures.length > 0) {
         const error = new Error(
-          documentUploadFailures.length > 0
-            ? "One or more images or documents could not be uploaded. Please try again."
+          documentUploadFailures.length > 0 || videoUploadFailures.length > 0
+            ? "One or more property files could not be uploaded. Please try again."
             : "One or more images could not be uploaded. Please try again.",
         );
 
@@ -1081,6 +1217,9 @@ router.put(
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
       property.documents = [...retainedDocuments, ...uploadedDocuments];
+      const previousVideo = property.video;
+      if (uploadedVideos.length > 0) property.video = uploadedVideos[0];
+      else if (req.body.removeVideo === "true") property.video = undefined;
 
       if (req.user.role === "agent") {
         property.status = "pending";
@@ -1097,6 +1236,9 @@ router.put(
         .filter((document) => removeDocumentIds.includes(document.documentId))
         .map((document) => document.storageId)
         .filter(Boolean);
+      if (previousVideo?.storageId && (uploadedVideos.length > 0 || req.body.removeVideo === "true")) {
+        await queueCloudinaryCleanup([previousVideo.storageId], { propertyId: property._id, deleteOnlyIfPropertyMissing: false, resourceType: "video" });
+      }
 
       const cleanupResult = await queueCloudinaryCleanup(removedPublicIds, {
         propertyId: property._id,
@@ -1133,6 +1275,9 @@ router.put(
       if (!databaseUpdated && uploadedDocuments.length > 0) {
         await queueCloudinaryCleanup(uploadedDocuments.map((document) => document.storageId), { propertyId: req.params.id, deleteOnlyIfPropertyMissing: false, resourceType: "raw" });
       }
+      if (!databaseUpdated && uploadedVideos.length > 0) {
+        await queueCloudinaryCleanup(uploadedVideos.map((video) => video.storageId), { propertyId: req.params.id, deleteOnlyIfPropertyMissing: false, resourceType: "video" });
+      }
 
       return next(error);
     }
@@ -1150,13 +1295,14 @@ router.delete(
   async (req, res, next) => {
     let cleanupJob = null;
     let documentCleanupJob = null;
+    let videoCleanupJob = null;
 
     try {
       if (!validateObjectId(req.params.id)) {
         return res.status(400).json({ code: "INVALID_PROPERTY_ID", message: "Invalid property ID." });
       }
 
-      const property = await Property.findById(req.params.id).select("+documents.storageId");
+      const property = await Property.findById(req.params.id).select("+documents.storageId +video.storageId");
 
       if (!property) {
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
@@ -1174,6 +1320,7 @@ router.delete(
         Array.isArray(property.imagePublicIds) ? property.imagePublicIds : [],
       );
       const documentStorageIds = normalizePublicIds((property.documents || []).map((document) => document.storageId));
+      const videoStorageId = property.video?.storageId;
 
       if (publicIds.length > 0) {
         cleanupJob = await CloudinaryCleanup.create({
@@ -1186,6 +1333,13 @@ router.delete(
           propertyId: property._id,
           publicIds: documentStorageIds,
           resourceType: "raw",
+        });
+      }
+      if (videoStorageId) {
+        videoCleanupJob = await CloudinaryCleanup.create({
+          propertyId: property._id,
+          publicIds: [videoStorageId],
+          resourceType: "video",
         });
       }
 
@@ -1204,6 +1358,9 @@ router.delete(
         }
         if (documentCleanupJob) {
           await CloudinaryCleanup.deleteOne({ _id: documentCleanupJob._id }).catch((cleanupRecordError) => console.error("Could not remove unused private document cleanup job:", cleanupRecordError));
+        }
+        if (videoCleanupJob) {
+          await CloudinaryCleanup.deleteOne({ _id: videoCleanupJob._id }).catch((cleanupRecordError) => console.error("Could not remove unused private video cleanup job:", cleanupRecordError));
         }
 
         throw deletionError;
@@ -1231,6 +1388,7 @@ router.delete(
           publicIds.length > 0 ? "queued" : "not_available_for_legacy_images",
         cleanupJobId: cleanupJob?._id || null,
         documentCleanupJobId: documentCleanupJob?._id || null,
+        videoCleanupJobId: videoCleanupJob?._id || null,
         favoritesCleanup,
       });
     } catch (error) {

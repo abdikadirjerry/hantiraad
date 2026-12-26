@@ -6,6 +6,7 @@ import { useLanguage } from "../context/useLanguage";
 import { isValidPhone } from "../utils/validation";
 import { formatWhatsAppNumber } from "../utils/whatsapp";
 import { getApiErrorMessage } from "../utils/localizedError";
+import { canPubliclyPlayVideo } from "../utils/propertyVideo";
 import {
   MapPin,
   Phone,
@@ -28,6 +29,10 @@ export default function PropertyDetails() {
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadErrorKey, setLoadErrorKey] = useState("");
+  const [videoState, setVideoState] = useState({ key: "", url: "", error: false });
+  const [videoRetry, setVideoRetry] = useState(0);
+  const videoRequestKey = `${id}:${property?.video?.videoId || ""}:${videoRetry}`;
+  const activeVideoState = videoState.key === videoRequestKey ? videoState : null;
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [message, setMessage] = useState("");
@@ -92,6 +97,19 @@ export default function PropertyDetails() {
       isActive = false;
     };
   }, [id]);
+
+  useEffect(() => {
+    let isActive = true;
+    if (!canPubliclyPlayVideo(property)) return () => { isActive = false; };
+    API.get(`/properties/${id}/video`)
+      .then(({ data }) => {
+        if (isActive) setVideoState({ key: videoRequestKey, url: data.url || "", error: !data.url });
+      })
+      .catch(() => {
+        if (isActive) setVideoState({ key: videoRequestKey, url: "", error: true });
+      });
+    return () => { isActive = false; };
+  }, [id, property, videoRequestKey]);
 
   const handleInquiry = async (event) => {
     event.preventDefault();
@@ -298,6 +316,11 @@ getApiErrorMessage(error, t, t("details.inquiryError")),
                 ))}
               </div>
             )}
+
+            {canPubliclyPlayVideo(property) && <section className="mb-7 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <h2 className="mb-3 text-sm font-bold text-brand-navy">{t("details.propertyVideo")}</h2>
+              {activeVideoState?.url ? <video src={activeVideoState.url} controls playsInline preload="metadata" className="max-h-[480px] w-full rounded-lg bg-black" onError={() => setVideoState({ key: videoRequestKey, url: "", error: true })} /> : !activeVideoState ? <p className="text-sm text-slate-500">{t("details.videoLoading")}</p> : activeVideoState.error ? <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-red-700"><span>{t("details.videoUnavailable")}</span><button type="button" onClick={() => setVideoRetry((value) => value + 1)} className="font-semibold underline">{t("details.videoRetry")}</button></div> : null}
+            </section>}
 
             {/* Property title and price */}
             <div className="mb-4 flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-start sm:justify-between">

@@ -21,7 +21,9 @@ const getRetryDelay = (attempts) => {
 const deleteSingleAsset = async (publicId, resourceType = "image") => {
   const result = await cloudinary.uploader.destroy(publicId, {
     resource_type: resourceType,
-    ...(resourceType === "raw" ? { type: "authenticated" } : {}),
+    ...(resourceType === "raw" || resourceType === "video"
+      ? { type: "authenticated" }
+      : {}),
     invalidate: true,
   });
 

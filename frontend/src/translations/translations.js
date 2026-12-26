@@ -213,6 +213,10 @@ const translations = {
       bathrooms: "Suuliyada",
       bathroomUnit: "Suuli",
       propertyImage: "Sawirka hantida",
+      propertyVideo: "Fiidiyowga hantida",
+      videoLoading: "Fiidiyowga ayaa la soo rarayaa...",
+      videoUnavailable: "Fiidiyowgan hadda lama daawan karo.",
+      videoRetry: "Mar kale isku day",
       callAgent: "Wac dilaalka",
     },
 
@@ -477,6 +481,10 @@ const translations = {
       bathrooms: "Bathrooms",
       bathroomUnit: "Bathrooms",
       propertyImage: "Property image",
+      propertyVideo: "Property video",
+      videoLoading: "Loading property video...",
+      videoUnavailable: "This video is currently unavailable.",
+      videoRetry: "Try again",
       callAgent: "Call agent",
     },
 

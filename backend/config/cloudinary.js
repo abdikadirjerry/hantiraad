@@ -8,7 +8,7 @@ cloudinary.config({
 });
 
 const allowedMimeTypes = ["image/jpeg", "image/png", "image/webp"];
-const allowedPropertyMimeTypes = [...allowedMimeTypes, "application/pdf"];
+const allowedPropertyMimeTypes = [...allowedMimeTypes, "application/pdf", "video/mp4", "video/quicktime"];
 
 const storage = multer.memoryStorage();
 
@@ -33,14 +33,14 @@ const upload = multer({
   },
 });
 
-// A separate, slightly larger request limit is needed for private supporting
-// documents. Image limits are still enforced by the property route.
+// A separate property upload path supports 50 MB videos. Images and documents
+// keep their smaller per-file limits in the property route.
 const propertyUpload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024, files: 10 },
+  limits: { fileSize: 50 * 1024 * 1024, files: 11 },
   fileFilter: (req, file, callback) => {
     if (!allowedPropertyMimeTypes.includes(file.mimetype)) {
-      const error = new Error("Only JPEG, PNG, WebP images and PDF documents are allowed.");
+      const error = new Error("Only JPEG, PNG, WebP images, PDF documents and MP4 videos are allowed.");
       error.status = 400;
       return callback(error);
     }

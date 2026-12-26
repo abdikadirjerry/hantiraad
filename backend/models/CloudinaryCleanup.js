@@ -23,7 +23,7 @@ const cloudinaryCleanupSchema = new mongoose.Schema(
 
     resourceType: {
       type: String,
-      enum: ["image", "raw"],
+      enum: ["image", "raw", "video"],
       default: "image",
     },
 

@@ -12,6 +12,7 @@ import DashboardLayout from "../components/DashboardLayout";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
 import { getApiErrorKey } from "../utils/localizedError";
+import { getPropertyMedia } from "../utils/propertyVideo";
 
 import {
   LayoutDashboard,
@@ -62,6 +63,7 @@ export default function AdminDashboard() {
   const [collectionPagination, setCollectionPagination] = useState({ properties: emptyPagination, users: emptyPagination, inquiries: emptyPagination });
   const [collectionSummary, setCollectionSummary] = useState({ properties: {}, users: {}, inquiries: {} });
   const [documentPreview, setDocumentPreview] = useState(null);
+  const [mediaPreview, setMediaPreview] = useState(null);
 
   const [processing, setProcessing] = useState(createInitialProcessingState);
 
@@ -284,6 +286,15 @@ export default function AdminDashboard() {
     } catch {
       setDocumentPreview(null);
       showMessage("error", "Dukumentiga lama furi karin. Fadlan mar kale isku day.", "The document could not be opened. Please try again.");
+    }
+  };
+
+  const previewPropertyVideo = async (property) => {
+    try {
+      const { data } = await API.get(`/properties/videos/${property._id}`);
+      setMediaPreview({ type: "video", url: data.url, name: property.video?.filename || tr("Fiidiyowga hantida", "Property video") });
+    } catch {
+      showMessage("error", "Fiidiyowga lama furi karin. Fadlan mar kale isku day.", "The property video could not be opened. Please try again.");
     }
   };
 
@@ -977,6 +988,7 @@ export default function AdminDashboard() {
 
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {filteredProperties.map((property) => {
+                        const propertyMedia = getPropertyMedia(property);
                         const isProcessing = isProcessingItem(
                           "properties",
                           property._id,
@@ -1012,6 +1024,20 @@ export default function AdminDashboard() {
                                     {property.location?.district || "—"} •{" "}
                                     {property.propertyCategory || "—"}
                                   </p>
+                                  <section className="mt-3 rounded-lg border border-slate-200 p-2" aria-label={tr("Kaydka Warbaahinta", "Media Gallery")}>
+                                    <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">{tr("Kaydka Warbaahinta", "Media Gallery")}</h3>
+                                    {propertyMedia.isEmpty ? <p className="text-[11px] text-slate-400">{tr("Sawirro ama fiidiyow ma jiraan.", "No images or video uploaded.")}</p> : <>
+                                      {propertyMedia.images.length > 0 && <div className="grid grid-cols-4 gap-1.5">
+                                        {propertyMedia.images.map((image, index) => <button type="button" key={`${image}-${index}`} onClick={() => setMediaPreview({ type: "image", url: image, name: `${property.title || tr("Hanti", "Property")} ${index + 1}` })} aria-label={tr(`Fiiri sawirka ${index + 1}`, `Preview image ${index + 1}`)} className="h-12 overflow-hidden rounded border border-slate-200 focus-visible:outline-2 focus-visible:outline-emerald-600">
+                                          <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
+                                        </button>)}
+                                      </div>}
+                                      {propertyMedia.video && <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                                        <span className="min-w-0 truncate text-slate-600">{propertyMedia.video.filename}</span>
+                                        <button type="button" onClick={() => previewPropertyVideo(property)} className="shrink-0 font-semibold text-emerald-700 underline">{tr("Daawo", "Play")}</button>
+                                      </div>}
+                                    </>}
+                                  </section>
                                   <div className="mt-2 space-y-1">
                                     {(property.documents || []).length === 0 ? <p className="text-[11px] text-slate-400">{tr("Dukumenti ma jiraan", "No documents")}</p> : (property.documents || []).map((document) => <div key={document.documentId} className="flex items-center gap-2 text-[11px]">
                                       <span className="max-w-32 truncate text-slate-600" title={document.filename}>{document.filename} · {document.mimeType === "application/pdf" ? "PDF" : document.mimeType.split("/")[1]?.toUpperCase()} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
@@ -2028,6 +2054,15 @@ export default function AdminDashboard() {
           <div className="min-h-80 flex-1 bg-slate-100">
             {documentPreview.loading ? <p className="p-8 text-center text-slate-600">{tr("Dukumentiga waa la soo gelinayaa...", "Loading document...")}</p> : documentPreview.mimeType?.startsWith("image/") ? <img src={documentPreview.url} alt={documentPreview.filename} className="mx-auto max-h-[78vh] max-w-full object-contain" /> : <iframe title={documentPreview.filename} src={documentPreview.url} className="h-[78vh] w-full" />}
           </div>
+        </div>
+      </div>}
+      {mediaPreview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4" role="dialog" aria-modal="true" aria-label={tr("Kaydka Warbaahinta", "Property media preview")}>
+        <div className="w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 p-4">
+            <h2 className="truncate font-bold text-slate-900">{mediaPreview.name}</h2>
+            <button type="button" onClick={() => setMediaPreview(null)} aria-label={tr("Xir", "Close")} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">×</button>
+          </div>
+          {mediaPreview.type === "image" ? <img src={mediaPreview.url} alt={mediaPreview.name} className="mx-auto max-h-[78vh] max-w-full object-contain" /> : <video src={mediaPreview.url} controls autoPlay playsInline className="max-h-[78vh] w-full bg-black" onError={() => showMessage("error", "Fiidiyowga lama ciyaari karin.", "The video could not be played.")} />}
         </div>
       </div>}
     </DashboardLayout>

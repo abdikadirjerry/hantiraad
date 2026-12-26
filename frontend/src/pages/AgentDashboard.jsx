@@ -6,6 +6,10 @@ import { getApiErrorKey } from "../utils/localizedError";
 import { parseAgentDashboardData } from "../utils/agentDashboardData";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
+  MAX_PROPERTY_VIDEO_SIZE,
+  validatePropertyVideo,
+} from "../utils/propertyVideo";
+import {
   MAX_PROPERTY_DOCUMENTS,
   validatePropertyDocumentSelection,
 } from "../utils/propertyDocuments";
@@ -164,6 +168,11 @@ export default function AgentDashboard() {
   const [existingDocuments, setExistingDocuments] = useState([]);
   const [newDocuments, setNewDocuments] = useState([]);
   const [removedDocumentIds, setRemovedDocumentIds] = useState([]);
+  const [existingVideo, setExistingVideo] = useState(null);
+  const [newVideo, setNewVideo] = useState(null);
+  const [removeExistingVideo, setRemoveExistingVideo] = useState(false);
+  const [savedVideoUrl, setSavedVideoUrl] = useState("");
+  const [videoLoading, setVideoLoading] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
@@ -210,6 +219,10 @@ export default function AgentDashboard() {
       })),
     [newImages],
   );
+  const newVideoPreview = useMemo(
+    () => (newVideo ? URL.createObjectURL(newVideo) : ""),
+    [newVideo],
+  );
 
   useEffect(() => {
     return () => {
@@ -218,6 +231,10 @@ export default function AgentDashboard() {
       });
     };
   }, [newImagePreviews]);
+
+  useEffect(() => () => {
+    if (newVideoPreview) URL.revokeObjectURL(newVideoPreview);
+  }, [newVideoPreview]);
 
   useEffect(() => {
     return () => {
@@ -321,6 +338,11 @@ export default function AgentDashboard() {
     setExistingDocuments([]);
     setNewDocuments([]);
     setRemovedDocumentIds([]);
+    setExistingVideo(null);
+    setNewVideo(null);
+    setRemoveExistingVideo(false);
+    setSavedVideoUrl("");
+    setVideoLoading(false);
     setErrors({});
   };
 
@@ -574,9 +596,30 @@ export default function AgentDashboard() {
     setRemovedDocumentIds((current) => [...current, document.documentId]);
   };
 
+  const handleVideoChange = (event) => {
+    const selectedFile = event.target.files?.[0];
+    event.target.value = "";
+    if (!selectedFile) return;
+    const validation = validatePropertyVideo(selectedFile);
+    if (!validation.valid) {
+      setErrors((current) => ({
+        ...current,
+        video: validation.error === "size"
+          ? tr("Fiidiyowgu kama badnaan karo 50MB.", "Video must be 50MB or smaller.")
+          : tr("Isticmaal fiidiyow MP4 ama QuickTime oo sax ah.", "Choose a valid MP4 or QuickTime video."),
+      }));
+      return;
+    }
+    setNewVideo(selectedFile);
+    setRemoveExistingVideo(false);
+    setErrors((current) => ({ ...current, video: null }));
+  };
+
+  const removeNewVideo = () => setNewVideo(null);
+
   // EDIT PROPERTY
 
-  const startEditing = (property) => {
+  const startEditing = async (property) => {
     const images = Array.isArray(property.images) ? property.images : [];
     const publicIds = Array.isArray(property.imagePublicIds)
       ? property.imagePublicIds
@@ -593,6 +636,10 @@ export default function AgentDashboard() {
     setExistingDocuments(Array.isArray(property.documents) ? property.documents : []);
     setNewDocuments([]);
     setRemovedDocumentIds([]);
+    setExistingVideo(property.video || null);
+    setNewVideo(null);
+    setRemoveExistingVideo(false);
+    setSavedVideoUrl("");
 
     const isLand = property.propertyCategory === "land";
 
@@ -614,6 +661,18 @@ export default function AgentDashboard() {
     setEditingPropertyId(property._id);
     setErrors({});
     setActiveTab("add");
+
+    if (property.video?.videoId) {
+      setVideoLoading(true);
+      try {
+        const { data } = await API.get(`/properties/videos/${property._id}`);
+        if (isMountedRef.current) setSavedVideoUrl(data.url || "");
+      } catch (error) {
+        showErrorNotification("error", error, "Fiidiyowga lama soo bandhigi karin.", "The current video could not be previewed.");
+      } finally {
+        if (isMountedRef.current) setVideoLoading(false);
+      }
+    }
 
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -672,6 +731,8 @@ export default function AgentDashboard() {
         formData.append("images", file);
       });
       newDocuments.forEach((file) => formData.append("documents", file));
+      if (newVideo) formData.append("video", newVideo);
+      else if (isEditing && removeExistingVideo) formData.append("removeVideo", "true");
 
       if (isEditing) {
         await API.put(`/properties/${editingPropertyId}`, formData);
@@ -1590,6 +1651,32 @@ export default function AgentDashboard() {
                   </li>)}
                 </ul>}
                 <p className="mt-2 text-xs text-slate-500">{tr("Dukumentiyada waxaa arki kara adiga iyo maamulka oo keliya.", "Documents are visible only to you and administrators.")}</p>
+              </div>
+
+              <div>
+                <h3 className="mb-3 text-sm font-bold text-brand-navy">{tr("Fiidiyowga Hantida", "Property Video")}</h3>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
+                  <Upload className="mb-2 h-5 w-5 text-brand-navy" />
+                  <span className="text-sm font-bold text-brand-navy">{existingVideo ? tr("Beddel Fiidiyowga", "Replace Video") : tr("Dooro Fiidiyow", "Select Video")}</span>
+                  <span className="mt-1 text-xs text-slate-500">MP4, QuickTime · {tr("Hal fiidiyow, ugu badnaan 50MB", "One video, up to 50MB")}</span>
+                  <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={handleVideoChange} disabled={uploading} />
+                </label>
+                {errors.video && <p role="alert" className="mt-2 text-xs text-red-600">{errors.video}</p>}
+                {existingVideo && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                  <span className="truncate">{existingVideo.filename} · {(existingVideo.size / (1024 * 1024)).toFixed(1)} MB · {tr("Fiidiyow jira", "Current video")}</span>
+                  {!removeExistingVideo ? <button type="button" disabled={uploading} onClick={() => { setRemoveExistingVideo(true); setSavedVideoUrl(""); setNewVideo(null); }} className="shrink-0 text-red-600">{tr("Tirtir fiidiyowga", "Delete video")}</button> : <button type="button" disabled={uploading} onClick={() => setRemoveExistingVideo(false)} className="shrink-0 text-emerald-700">{tr("Soo celi", "Keep video")}</button>}
+                </div>}
+                {newVideo && <div className="mt-3 rounded-lg border border-slate-200 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate">{newVideo.name} · {(newVideo.size / (1024 * 1024)).toFixed(1)} MB · {existingVideo ? tr("Beddel cusub", "Replacement") : tr("Fiidiyow cusub", "New video")}</span>
+                    <button type="button" disabled={uploading} onClick={removeNewVideo} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </div>
+                  <video src={newVideoPreview} controls playsInline className="max-h-64 w-full rounded-lg bg-black" />
+                </div>}
+                {!newVideo && existingVideo && !removeExistingVideo && <div className="mt-3">
+                  {videoLoading ? <p className="text-xs text-slate-500">{tr("Fiidiyowga waa la soo rarayaa...", "Loading video preview...")}</p> : savedVideoUrl ? <video src={savedVideoUrl} controls playsInline className="max-h-64 w-full rounded-lg bg-black" /> : <p className="text-xs text-slate-500">{tr("Fiidiyowga diyaar uma aha daawasho hadda.", "The video preview is currently unavailable.")}</p>}
+                </div>}
+                <p className="mt-2 text-xs text-slate-500">{tr(`Xadka fiidiyowgu waa ${Math.round(MAX_PROPERTY_VIDEO_SIZE / (1024 * 1024))}MB.`, `Video size limit: ${Math.round(MAX_PROPERTY_VIDEO_SIZE / (1024 * 1024))}MB.`)}</p>
               </div>
 
               <div className="h-px bg-slate-100" />
