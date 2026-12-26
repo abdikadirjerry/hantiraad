@@ -9,15 +9,44 @@ const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, propertyUpload } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { isValidObjectId } = require("../utils/validators");
+const { resolveAccountContext, AccountAccessError } = require("../services/agentAccountService");
 
 const router = express.Router();
+
+const requestedAccountId = (req) => req.get("x-agent-account-id") || req.query.accountId || req.body?.accountId;
+const resolvePropertyAccount = async (req, res, next) => {
+  if (req.user.role === "admin") return next();
+  try {
+    req.accountContext = await resolveAccountContext(req.user, requestedAccountId(req), "property");
+    return next();
+  } catch (error) {
+    if (error instanceof AccountAccessError) return res.status(error.status).json({ code: error.code, message: error.message });
+    return next(error);
+  }
+};
+const authorizePropertyAccount = async (req, property) => {
+  if (req.user.role === "admin") return true;
+  const context = await resolveAccountContext(req.user, requestedAccountId(req), "property");
+  if (property.accountId) {
+    if (String(property.accountId) !== String(context.account._id)) return false;
+  } else if (context.account.type !== "personal" || String(property.agent) !== String(req.user._id)) {
+    return false;
+  }
+  req.accountContext = context;
+  return true;
+};
+const sendAccountAccessError = (res, error) => {
+  if (!(error instanceof AccountAccessError)) return false;
+  res.status(error.status).json({ code: error.code, message: error.message });
+  return true;
+};
 
 const ALLOWED_LISTING_TYPES = ["rent", "sale"];
 const ALLOWED_CATEGORIES = ["house", "land", "apartment"];
 const ALLOWED_AVAILABILITY = ["available", "rented", "sold"];
 const ALLOWED_STATUSES = ["pending", "approved", "rejected"];
 
-const MAX_IMAGES = 5;
+const MAX_IMAGES = 10;
 const MAX_DOCUMENTS = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
@@ -231,12 +260,12 @@ const authorizeDocumentProperty = async (req, res, next) => {
     }
     const property = await Property.findById(req.params.propertyId).select("+documents.storageId +video.storageId");
     if (!property) return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
-    if (req.user.role !== "admin" && property.agent.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ code: "FORBIDDEN", message: "You cannot access documents for another user's property." });
+    if (!(await authorizePropertyAccount(req, property))) {
+      return res.status(403).json({ code: "FORBIDDEN", message: "You cannot access media for another account's property." });
     }
     req.documentProperty = property;
     next();
-  } catch (error) { next(error); }
+  } catch (error) { if (!sendAccountAccessError(res, error)) next(error); }
 };
 
 const normalizePublicIds = (publicIds = []) => [
@@ -791,12 +820,19 @@ router.get(
   authorize("agent", "admin"),
   async (req, res, next) => {
     try {
-      const properties = await Property.find({
-        agent: req.user._id,
-      }).sort({ createdAt: -1 });
+      let query;
+      if (req.user.role === "admin") query = {};
+      else {
+        const context = await resolveAccountContext(req.user, requestedAccountId(req), "read");
+        query = context.account.type === "personal"
+          ? { $or: [{ accountId: context.account._id }, { accountId: { $exists: false }, agent: req.user._id }] }
+          : { accountId: context.account._id };
+      }
+      const properties = await Property.find(query).sort({ createdAt: -1 });
 
       return res.json(properties);
     } catch (error) {
+      if (sendAccountAccessError(res, error)) return;
       return next(error);
     }
   },
@@ -810,6 +846,7 @@ router.post(
   "/",
   protect,
   authorize("agent", "admin"),
+  resolvePropertyAccount,
   propertyUpload.fields([{ name: "images", maxCount: MAX_IMAGES }, { name: "documents", maxCount: MAX_DOCUMENTS }, { name: "video", maxCount: 1 }]),
   async (req, res, next) => {
     const files = req.files?.images || [];
@@ -919,6 +956,7 @@ router.post(
         documents: uploadedDocuments,
         video: uploadedVideos[0],
         agent: req.user._id,
+        ...(req.accountContext ? { accountId: req.accountContext.account._id } : {}),
         status: req.user.role === "admin" ? "approved" : "pending",
         availability: "available",
       });
@@ -964,17 +1002,15 @@ const authorizePropertyModification = async (req, res, next) => {
       return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
     }
 
-    const isOwner = property.agent.toString() === req.user._id.toString();
-
-    if (!isOwner && req.user.role !== "admin") {
-      return res.status(403).json({
-        code: "FORBIDDEN", message: "You cannot edit another user's property.",
-      });
+    if (!(await authorizePropertyAccount(req, property))) {
+      const message = !property.accountId ? "You cannot edit another user's property." : "Selected account does not own this property.";
+      return res.status(403).json({ code: "ACCOUNT_CONTEXT_MISMATCH", message });
     }
 
     req.propertyToEdit = property;
     return next();
   } catch (error) {
+    if (sendAccountAccessError(res, error)) return;
     return next(error);
   }
 };
@@ -993,6 +1029,9 @@ router.put(
 
     try {
       const property = req.propertyToEdit;
+      if (req.user.role === "agent" && property.accountId && String(property.accountId) !== String(req.accountContext.account._id)) {
+        return res.status(403).json({ code: "ACCOUNT_CONTEXT_MISMATCH", message: "Property account ownership cannot be changed." });
+      }
 
       let keepImagePublicIds;
 
@@ -1217,6 +1256,7 @@ router.put(
       property.images = finalImages;
       property.imagePublicIds = finalPublicIds;
       property.documents = [...retainedDocuments, ...uploadedDocuments];
+      if (req.user.role === "agent" && !property.accountId) property.accountId = req.accountContext.account._id;
       const previousVideo = property.video;
       if (uploadedVideos.length > 0) property.video = uploadedVideos[0];
       else if (req.body.removeVideo === "true") property.video = undefined;
@@ -1308,11 +1348,9 @@ router.delete(
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
-      const isOwner = property.agent.toString() === req.user._id.toString();
-
-      if (!isOwner && req.user.role !== "admin") {
+      if (!(await authorizePropertyAccount(req, property))) {
         return res.status(403).json({
-          code: "FORBIDDEN", message: "You cannot delete another user's property.",
+          code: "FORBIDDEN", message: !property.accountId ? "You cannot delete another user's property." : "You cannot delete another account's property.",
         });
       }
 
@@ -1392,6 +1430,7 @@ router.delete(
         favoritesCleanup,
       });
     } catch (error) {
+      if (sendAccountAccessError(res, error)) return;
       return next(error);
     }
   },
@@ -1423,11 +1462,9 @@ router.patch(
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
-      const isOwner = property.agent.toString() === req.user._id.toString();
-
-      if (!isOwner && req.user.role !== "admin") {
+      if (!(await authorizePropertyAccount(req, property))) {
         return res.status(403).json({
-          code: "FORBIDDEN", message: "You cannot update another user's property.",
+          code: "FORBIDDEN", message: "You cannot update another account's property.",
         });
       }
 
@@ -1499,6 +1536,7 @@ router.patch(
         property,
       });
     } catch (error) {
+      if (sendAccountAccessError(res, error)) return;
       return next(error);
     }
   },
@@ -1516,36 +1554,89 @@ router.get(
     try {
       const page = Number(req.query.page ?? 1);
       const limit = Number(req.query.limit ?? 20);
-      const { status, search } = req.query;
+      const { status, search, visibility } = req.query;
       if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100." });
       }
       if (status && !ALLOWED_STATUSES.includes(status)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid property status filter." });
       }
+      if (visibility && !["visible", "hidden"].includes(visibility)) {
+        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Visibility must be visible or hidden." });
+      }
       if (search !== undefined && (typeof search !== "string" || search.length > 100)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Search must be 100 characters or fewer." });
       }
       const filter = {};
       if (status) filter.status = status;
+      if (visibility === "hidden") filter.entitlementVisibility = "hidden";
+      if (visibility === "visible") filter.entitlementVisibility = { $ne: "hidden" };
       if (search?.trim()) {
         const safe = escapeRegex(search.trim());
         const matchingAgents = await User.find({ name: { $regex: safe, $options: "i" } }).distinct("_id");
-        filter.$or = [
+        filter.$and = [{ $or: [
           { title: { $regex: safe, $options: "i" } },
           { "location.district": { $regex: safe, $options: "i" } },
           { agent: { $in: matchingAgents } },
-        ];
+        ] }];
       }
       const [properties, total, summaryRows] = await Promise.all([Property.find(filter)
         .populate("agent", "name email phone")
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
-        .limit(limit), Property.countDocuments(filter), Property.aggregate([
+        .limit(limit).lean(), Property.countDocuments(filter), Property.aggregate([
           { $group: { _id: null, pendingCount: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } }, approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } }, houses: { $sum: { $cond: [{ $eq: ["$propertyCategory", "house"] }, 1, 0] } }, lands: { $sum: { $cond: [{ $eq: ["$propertyCategory", "land"] }, 1, 0] } }, apartments: { $sum: { $cond: [{ $eq: ["$propertyCategory", "apartment"] }, 1, 0] } }, rent: { $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] } }, sale: { $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] } } } },
         ])]);
 
-      return res.json({ properties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
+      const AgentAccount = require("../models/AgentAccount");
+      const AgentSubscription = require("../models/AgentSubscription");
+      const { getPlan } = require("../config/subscriptionPlans");
+      const { resolveEffectivePlan } = require("../utils/subscriptionBilling");
+      const ownerIds = properties.map((property) => property.agent?._id).filter(Boolean);
+      const accounts = await AgentAccount.find({ $or: [
+        { _id: { $in: properties.map((property) => property.accountId).filter(Boolean) } },
+        { type: "personal", ownerUserId: { $in: ownerIds } },
+      ] }).select("type ownerUserId name status").lean();
+      const accountById = new Map(accounts.map((account) => [String(account._id), account]));
+      const personalByOwner = new Map(accounts.filter((account) => account.type === "personal").map((account) => [String(account.ownerUserId), account]));
+      const accountIds = accounts.map((account) => account._id);
+      const [subscriptions, usageRows] = await Promise.all([
+        AgentSubscription.find({ accountId: { $in: accountIds } }).lean(),
+        Property.aggregate([
+          { $match: { accountId: { $in: accountIds }, availability: "available", status: { $in: ["pending", "approved"] } } },
+          { $group: { _id: "$accountId", activeListings: { $sum: 1 } } },
+        ]),
+      ]);
+      const subscriptionByAccount = new Map(subscriptions.map((subscription) => [String(subscription.accountId), subscription]));
+      const usageByAccount = new Map(usageRows.map((row) => [String(row._id), row.activeListings]));
+      const legacyUsageRows = await Property.aggregate([
+        { $match: { accountId: { $exists: false }, agent: { $in: ownerIds }, availability: "available", status: { $in: ["pending", "approved"] } } },
+        { $group: { _id: "$agent", activeListings: { $sum: 1 } } },
+      ]);
+      const legacyUsageByOwner = new Map(legacyUsageRows.map((row) => [String(row._id), row.activeListings]));
+      const now = new Date();
+      const enrichedProperties = properties.map((property) => {
+        const foundAccount = property.accountId ? accountById.get(String(property.accountId)) : personalByOwner.get(String(property.agent?._id));
+        const account = foundAccount || (!property.accountId && property.agent ? { _id: null, type: "personal", name: "", ownerUserId: property.agent._id, status: "active", legacyUnbackfilled: true } : null);
+        const subscription = account ? subscriptionByAccount.get(String(account._id)) : null;
+        const effective = resolveEffectivePlan(subscription, now);
+        const plan = getPlan(effective.planCode);
+        const hidden = property.entitlementVisibility === "hidden";
+        return {
+          ...property,
+          entitlementVisibility: hidden ? "hidden" : "visible",
+          entitlementHiddenReason: hidden ? (property.entitlementHiddenReason || "plan_limit") : null,
+          entitlementSummary: {
+            account: account ? { _id: account._id, type: account.type, name: account.name, ownerUserId: account.ownerUserId, status: account.status, legacyUnbackfilled: account.legacyUnbackfilled || false } : null,
+            effectivePlan: effective.planCode,
+            quota: plan.activeListings,
+            usage: account ? (account.legacyUnbackfilled ? (legacyUsageByOwner.get(String(account.ownerUserId)) || 0) : (usageByAccount.get(String(account._id)) || 0)) : null,
+            reason: hidden ? (property.entitlementHiddenReason || "plan_limit") : null,
+          },
+        };
+      });
+
+      return res.json({ properties: enrichedProperties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
     } catch (error) {
       return next(error);
     }

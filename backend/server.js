@@ -14,12 +14,18 @@ const {
   startCloudinaryCleanupWorker,
   stopCloudinaryCleanupWorker,
 } = require("./services/cloudinaryCleanupWorker");
+const { startSubscriptionExpiryWorker } = require("./services/subscriptionExpiryWorker");
 
 const authRoutes = require("./routes/authRoutes");
 const propertyRoutes = require("./routes/propertyRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes");
 const favoriteRoutes = require("./routes/favoriteRoutes");
 const financialRoutes = require("./routes/financialRoutes");
+const agentAccountRoutes = require("./routes/agentAccountRoutes");
+const agencyRoutes = require("./routes/agencyRoutes");
+const subscriptionRoutes = require("./routes/subscriptionRoutes");
+const adminSubscriptionRoutes = require("./routes/adminSubscriptionRoutes");
+const verificationRoutes = require("./routes/verificationRoutes");
 
 const app = express();
 
@@ -182,6 +188,11 @@ app.use("/api/properties", propertyRoutes);
 app.use("/api/inquiries", inquiryRoutes);
 app.use("/api/favorites", favoriteRoutes);
 app.use("/api/financial", financialRoutes);
+app.use("/api/agent", agentAccountRoutes);
+app.use("/api/agency", agencyRoutes);
+app.use("/api/subscription", subscriptionRoutes);
+app.use("/api/admin", adminSubscriptionRoutes);
+app.use("/api", verificationRoutes);
 
 // Unknown API routes
 app.use("/api", (req, res) => {
@@ -266,6 +277,7 @@ const startServer = async () => {
     await connectDB();
 
     startCloudinaryCleanupWorker();
+    const stopSubscriptionExpiryWorker = startSubscriptionExpiryWorker();
 
     const PORT = Number(process.env.PORT) || 5000;
 
@@ -278,6 +290,7 @@ const startServer = async () => {
       console.log(`${signal} received. Closing server...`);
 
       stopCloudinaryCleanupWorker();
+      stopSubscriptionExpiryWorker();
 
       server.close(async () => {
         try {

@@ -37,7 +37,7 @@ const upload = multer({
 // keep their smaller per-file limits in the property route.
 const propertyUpload = multer({
   storage,
-  limits: { fileSize: 50 * 1024 * 1024, files: 11 },
+  limits: { fileSize: 50 * 1024 * 1024, files: 16 },
   fileFilter: (req, file, callback) => {
     if (!allowedPropertyMimeTypes.includes(file.mimetype)) {
       const error = new Error("Only JPEG, PNG, WebP images, PDF documents and MP4 videos are allowed.");

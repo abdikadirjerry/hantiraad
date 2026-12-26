@@ -107,8 +107,8 @@ const propertySchema = new mongoose.Schema(
       ],
       validate: [
         {
-          validator: (images) => Array.isArray(images) && images.length <= 5,
-          message: "A property cannot have more than 5 images.",
+          validator: (images) => Array.isArray(images) && images.length <= 10,
+          message: "A property cannot have more than 10 images.",
         },
         {
           validator: (images) =>
@@ -129,8 +129,8 @@ const propertySchema = new mongoose.Schema(
         },
       ],
       validate: {
-        validator: (publicIds) => publicIds.length <= 5,
-        message: "A property cannot have more than 5 image public IDs.",
+        validator: (publicIds) => publicIds.length <= 10,
+        message: "A property cannot have more than 10 image public IDs.",
       },
       default: [],
     },
@@ -157,6 +157,13 @@ const propertySchema = new mongoose.Schema(
       type: propertyVideoSchema,
       default: undefined,
     },
+
+    // Entitlement ownership is separate from the public contact in agent.
+    accountId: { type: mongoose.Schema.Types.ObjectId, ref: "AgentAccount", default: undefined, index: true },
+    entitlementVisibility: { type: String, enum: ["visible", "hidden"], default: "visible", index: true },
+    entitlementHiddenReason: { type: String, trim: true, maxlength: 120, default: "" },
+    isFeatured: { type: Boolean, default: false, index: true },
+    featuredAt: { type: Date, default: null },
 
     agent: {
       type: mongoose.Schema.Types.ObjectId,
@@ -258,5 +265,7 @@ propertySchema.index({
   agent: 1,
   createdAt: -1,
 });
+
+propertySchema.index({ accountId: 1, status: 1, availability: 1, createdAt: 1, _id: 1 });
 
 module.exports = mongoose.model("Property", propertySchema);
