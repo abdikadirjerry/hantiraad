@@ -31,6 +31,8 @@ const CODE_TO_KEY = {
   ACCOUNT_INACTIVE: "errors.accountInactive",
   ACCOUNT_PERMISSION_DENIED: "errors.accountPermissionDenied",
   AGENCY_PLAN_REQUIRED: "errors.agencyPlanRequired",
+  VIDEO_NOT_ENTITLED: "errors.videoPlanRequired",
+  VIDEO_PLAN_REQUIRED: "errors.videoPlanRequired",
   NO_ACTIVE_PAID_PERIOD: "errors.subscriptionNoActivePaidPeriod",
   CANCELLATION_SCHEDULED: "errors.subscriptionCancellationScheduled",
   PAYMENT_REQUIRED: "errors.subscriptionPaymentRequired",
@@ -57,6 +59,36 @@ const CODE_TO_KEY = {
   FAVORITE_ID_MISSING: "errors.favoriteIdMissing",
   FAVORITE_AUTH_REQUIRED: "errors.favoriteAuthRequired",
 };
+
+const ENTITLEMENT_ERROR_KEYS = {
+  LISTING_LIMIT_REACHED: {
+    free: "errors.listingLimitFree",
+    pro: "errors.listingLimitPro",
+    agency: "errors.listingLimitAgency",
+  },
+  IMAGE_LIMIT_EXCEEDED: {
+    free: "errors.imageLimitFree",
+    pro: "errors.imageLimitPaid",
+    agency: "errors.imageLimitPaid",
+  },
+};
+
+function entitlementErrorKey(code, data) {
+  if (code === "FEATURED_CREDITS_UNAVAILABLE") {
+    return "errors.featuredUnavailableFree";
+  }
+  if (code === "NO_FEATURED_CREDITS") return "errors.noFeaturedCredits";
+  if (code === "LISTING_LIMIT_REACHED" || code === "IMAGE_LIMIT_EXCEEDED") {
+    if (Number.isFinite(data?.details?.limit)) {
+      const planKey = ENTITLEMENT_ERROR_KEYS[code]?.[data.details.planCode];
+      if (planKey) return planKey;
+    }
+    return code === "LISTING_LIMIT_REACHED"
+      ? "errors.listingLimitReached"
+      : "errors.imageLimitReached";
+  }
+  return null;
+}
 
 // Order matters: more specific patterns first.
 const MESSAGE_PATTERNS = [
@@ -89,6 +121,9 @@ function keyForError(error) {
     return "errors.agentApprovalPending";
   }
 
+  const entitlementKey = entitlementErrorKey(code, data);
+  if (entitlementKey) return entitlementKey;
+
   if (code && CODE_TO_KEY[code]) return CODE_TO_KEY[code];
 
   const message = String(data?.message || error?.message || "");
@@ -113,5 +148,9 @@ export function getApiErrorMessage(error, t, fallbackMessage) {
   if (!key || typeof t !== "function") return fallback;
   const localized = t(key);
   // t() returns the raw key when a translation is missing; never show that.
-  return localized === key ? fallback : localized;
+  if (localized === key) return fallback;
+  const details = error?.response?.data?.details || {};
+  return localized
+    .replaceAll("{limit}", String(Number.isFinite(details.limit) ? details.limit : ""))
+    .replaceAll("{plan}", String(details.planCode || ""));
 }

@@ -843,6 +843,63 @@ router.get("/:id/video", async (req, res, next) => {
 // --------------------------------------------------
 
 router.get(
+  "/agent/dashboard/metrics",
+  protect,
+  authorize("agent"),
+  async (req, res, next) => {
+    try {
+      const context = await resolveAccountContext(
+        req.user,
+        requestedAccountId(req),
+        "read",
+      );
+      const { effectivePlanCode } = context;
+      if (!["free", "pro", "agency"].includes(effectivePlanCode)) {
+        return res.status(503).json({
+          code: "PLAN_ENTITLEMENT_UNAVAILABLE",
+          message: "Dashboard metrics are unavailable because the effective plan could not be resolved.",
+        });
+      }
+
+      // Match the existing /agent/my-properties ownership and status semantics:
+      // count every property in this account, including pending/rejected and
+      // sold/rented records. listingType alone selects the Sale/Rent buckets.
+      const [counts = {}] = await Property.aggregate([
+        { $match: buildAccountOwnershipFilter(context.account) },
+        {
+          $group: {
+            _id: null,
+            totalProperties: { $sum: 1 },
+            totalSaleProperties: {
+              $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] },
+            },
+            totalRentProperties: {
+              $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] },
+            },
+          },
+        },
+      ]);
+
+      const metrics = { totalProperties: counts.totalProperties || 0 };
+      if (effectivePlanCode === "free" || effectivePlanCode === "agency") {
+        metrics.totalSaleProperties = counts.totalSaleProperties || 0;
+        metrics.totalRentProperties = counts.totalRentProperties || 0;
+      }
+      if (effectivePlanCode !== "free") metrics.revenueAvailable = false;
+
+      return res.json({
+        accountId: String(context.account._id),
+        planCode: effectivePlanCode,
+        metrics,
+      });
+    } catch (error) {
+      if (sendAccountAccessError(res, error)) return;
+      return next(error);
+    }
+  },
+);
+
+router.get(
   "/agent/my-properties",
   protect,
   authorize("agent", "admin"),

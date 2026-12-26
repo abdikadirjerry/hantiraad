@@ -22,8 +22,13 @@ import {
 import { canRenderAgentSubscriptionPanel } from "../hooks/useAgentSubscriptionDashboard.js";
 import { useLanguage } from "../context/useLanguage";
 import { useAuth } from "../context/useAuth.js";
-import { getApiErrorKey } from "../utils/localizedError";
-import { parseAgentDashboardData } from "../utils/agentDashboardData";
+import { getApiErrorKey, getApiErrorMessage } from "../utils/localizedError";
+import {
+  getAgentDashboardMetricCards,
+  getCurrentAgentDashboardMetrics,
+  parseAgentDashboardData,
+} from "../utils/agentDashboardData";
+import { getPropertyImageLimit } from "../utils/planEntitlements.js";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
   MAX_PROPERTY_VIDEO_SIZE,
@@ -71,7 +76,6 @@ const INITIAL_FORM = {
   areaSize: "",
 };
 
-const MAX_IMAGES = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -158,6 +162,9 @@ export default function AgentDashboard() {
   const accountContext = useAgentAccountContext({
     enabled: shouldLoadAgentAccountContexts(dashboardRole),
   });
+  const selectedAccount = accountContext.selectedAccount;
+  const maxImages = getPropertyImageLimit(selectedAccount);
+  const videoEnabled = dashboardRole !== "agent" || selectedAccount?.limits?.videoEnabled === true;
   const { selectAccount } = accountContext;
   const accountContextRef = useRef(accountContext);
   useEffect(() => {
@@ -176,13 +183,16 @@ export default function AgentDashboard() {
   }, [tr]);
 
   const toMessageState = useCallback(
-    (error, so, en) => ({ key: getApiErrorKey(error), so, en }),
+    (error, so, en) => ({ key: getApiErrorKey(error), error, so, en }),
     [],
   );
 
   const renderMessage = (message) => {
     if (!message) return "";
     if (typeof message === "string") return message;
+    if (message.error) {
+      return getApiErrorMessage(message.error, t, isEnglish ? message.en : message.so);
+    }
     if (message.key) return t(message.key);
     return isEnglish ? message.en : message.so;
   };
@@ -190,6 +200,7 @@ export default function AgentDashboard() {
   const [activeTab, setActiveTab] = useState("add");
   const [myProperties, setMyProperties] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dataLoading, setDataLoading] = useState(true);
 
   const [form, setForm] = useState(INITIAL_FORM);
@@ -295,7 +306,7 @@ export default function AgentDashboard() {
 
   const showErrorNotification = useCallback(
     (type, error, so, en) => {
-      setNotification({ type, key: getApiErrorKey(error), so, en });
+      setNotification({ type, key: getApiErrorKey(error), error, so, en });
       scheduleNotificationClear();
     },
     [scheduleNotificationClear],
@@ -312,7 +323,7 @@ export default function AgentDashboard() {
       return;
     }
     try {
-      const { properties, inquiries: inquiryData } =
+      const { properties, inquiries: inquiryData, metrics: metricResponse } =
         await fetchAgentDashboardData({ role: dashboardRole, accountId });
       const currentContext = accountContextRef.current;
       const isCurrentContext =
@@ -326,7 +337,7 @@ export default function AgentDashboard() {
         !isCurrentContext
       ) return;
 
-      const dashboardData = parseAgentDashboardData(properties, inquiryData);
+      const dashboardData = parseAgentDashboardData(properties, inquiryData, metricResponse);
 
       if (!dashboardData) {
         throw new Error(
@@ -339,6 +350,7 @@ export default function AgentDashboard() {
 
       setMyProperties(dashboardData.properties);
       setInquiries(dashboardData.inquiries);
+      setDashboardMetrics({ accountId, revision, metrics: dashboardData.metrics });
       setPageError("");
     } catch (error) {
       console.error("Failed to load agent dashboard:", error);
@@ -440,6 +452,7 @@ export default function AgentDashboard() {
     };
     setMyProperties([]);
     setInquiries([]);
+    setDashboardMetrics(null);
     setPageError("");
     setAvailabilityMessage({ type: "", so: "", en: "" });
     setProcessingAvailabilityIds(new Set());
@@ -541,10 +554,10 @@ export default function AgentDashboard() {
       );
     }
 
-    if (totalImages > MAX_IMAGES) {
+    if (totalImages > maxImages) {
       newErrors.images = tr(
-        "Ugu badnaan 5 sawir ayaa la oggol yahay.",
-        "A maximum of 5 images is allowed.",
+        `Qorshaha akoonkan wuxuu oggol yahay ugu badnaan ${maxImages} sawir.`,
+        `This account plan allows up to ${maxImages} images.`,
       );
     }
 
@@ -594,14 +607,14 @@ export default function AgentDashboard() {
     if (selectedFiles.length === 0) return;
 
     const remainingSlots =
-      MAX_IMAGES - existingImages.length - newImages.length;
+      maxImages - existingImages.length - newImages.length;
 
     if (remainingSlots <= 0) {
       setErrors((current) => ({
         ...current,
         images: tr(
-          "Waxaad gaartay xadka 5 sawir.",
-          "You have reached the 5-image limit.",
+          `Waxaad gaartay xadka ${maxImages} sawir ee qorshahaaga hadda.`,
+          `You have reached your current plan limit of ${maxImages} images.`,
         ),
       }));
       return;
@@ -655,8 +668,8 @@ export default function AgentDashboard() {
     if (exceededLimit) {
       messages.push(
         tr(
-          "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka guud waa 5.",
-          "Some images were not added because the total limit is 5.",
+          `Qaar ka mid ah sawirrada lama darin sababtoo ah xadka guud waa ${maxImages}.`,
+          `Some images were not added because the total limit is ${maxImages}.`,
         ),
       );
     }
@@ -712,6 +725,10 @@ export default function AgentDashboard() {
     const selectedFile = event.target.files?.[0];
     event.target.value = "";
     if (!selectedFile) return;
+    if (!videoEnabled) {
+      setErrors((current) => ({ ...current, video: t("errors.videoPlanRequired") }));
+      return;
+    }
     const validation = validatePropertyVideo(selectedFile);
     if (!validation.valid) {
       setErrors((current) => ({
@@ -1109,6 +1126,15 @@ export default function AgentDashboard() {
     (property) => property.availability === "available",
   ).length;
 
+  const currentDashboardMetrics = isGlobalAdmin
+    ? null
+    : getCurrentAgentDashboardMetrics(
+        dashboardMetrics,
+        selectedAccount?._id,
+        accountContext.revision,
+      );
+  const dashboardMetricCards = getAgentDashboardMetricCards(currentDashboardMetrics);
+
   const menuItems = [
     {
       id: "add",
@@ -1296,44 +1322,36 @@ export default function AgentDashboard() {
         </section>
 
         {/* SUMMARY CARDS */}
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <SummaryCard
-            icon={Building2}
-            label={tr("Wadarta Hantida", "Total Properties")}
-            value={myProperties.length}
-            description={tr(
-              "Hantida aad diiwaangelisay",
-              "Your listed properties",
-            )}
-          />
-          <SummaryCard
-            icon={ShieldCheck}
-            label={tr("La Ansixiyay", "Approved")}
-            value={approvedProperties}
-            description={tr(
-              "Hanti diyaar u ah macaamiisha",
-              "Approved listings",
-            )}
-          />
-          <SummaryCard
-            icon={Clock}
-            label={tr("Sugaya Ansixinta", "Pending Approval")}
-            value={pendingProperties}
-            description={tr(
-              "Sugaya dib-u-eegista Admin-ka",
-              "Awaiting admin review",
-            )}
-          />
-          <SummaryCard
-            icon={MessageSquare}
-            label={tr("Codsiyada Sugaya", "Pending Inquiries")}
-            value={pendingInquiries}
-            description={tr(
-              "Fariimaha u baahan jawaab",
-              "Messages awaiting a response",
-            )}
-          />
-        </section>
+        {isGlobalAdmin ? (
+          <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <SummaryCard icon={Building2} label={tr("Wadarta Hantida", "Total Properties")} value={myProperties.length} description={tr("Hantida aad diiwaangelisay", "Your listed properties")} />
+            <SummaryCard icon={ShieldCheck} label={tr("La Ansixiyay", "Approved")} value={approvedProperties} description={tr("Hanti diyaar u ah macaamiisha", "Approved listings")} />
+            <SummaryCard icon={Clock} label={tr("Sugaya Ansixinta", "Pending Approval")} value={pendingProperties} description={tr("Sugaya dib-u-eegista Admin-ka", "Awaiting admin review")} />
+            <SummaryCard icon={MessageSquare} label={tr("Codsiyada Sugaya", "Pending Inquiries")} value={pendingInquiries} description={tr("Fariimaha u baahan jawaab", "Messages awaiting a response")} />
+          </section>
+        ) : currentDashboardMetrics ? (
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {dashboardMetricCards.map((card) => (
+              <SummaryCard
+                key={card.labelKey}
+                icon={card.revenueUnavailable ? DollarSign : Building2}
+                label={t(`agentDashboardMetrics.${card.labelKey}`)}
+                value={card.revenueUnavailable
+                  ? t("agentDashboardMetrics.revenueNotAvailable")
+                  : card.value}
+                description={card.revenueUnavailable
+                  ? t("agentDashboardMetrics.revenueUnavailableDescription")
+                  : undefined}
+              />
+            ))}
+          </section>
+        ) : (
+          <section role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            {accountContext.loading || dataLoading
+              ? t("agentDashboardMetrics.loading")
+              : t("agentDashboardMetrics.metricsUnavailable")}
+          </section>
+        )}
 
         {/* QUICK STATUS */}
         {!dataLoading && (
@@ -1711,7 +1729,7 @@ export default function AgentDashboard() {
                     </h3>
                   </div>
                   <span className="text-xs font-semibold text-slate-500">
-                    {existingImages.length + newImages.length}/{MAX_IMAGES}
+                    {existingImages.length + newImages.length}/{maxImages}
                   </span>
                 </div>
 
@@ -1721,7 +1739,7 @@ export default function AgentDashboard() {
                       ? "border-red-300 bg-red-50/50"
                       : "border-brand-gold/40 bg-brand-silver/40 hover:border-brand-gold hover:bg-brand-silver"
                   } ${
-                    existingImages.length + newImages.length >= MAX_IMAGES
+                    existingImages.length + newImages.length >= maxImages
                       ? "cursor-not-allowed opacity-60"
                       : ""
                   }`}
@@ -1730,14 +1748,10 @@ export default function AgentDashboard() {
                     <Upload className="h-6 w-6" />
                   </div>
                   <span className="text-sm font-bold text-brand-navy">
-                    {tr(
-                      "Guji halkan si aad u doorato sawirro",
-                      "Click to select property images",
-                    )}
+                    {tr("Guji halkan si aad u doorato sawirro", "Click to select property images")}
                   </span>
                   <span className="mt-1 text-xs leading-5 text-slate-500">
-                    JPG, PNG, WebP ·{" "}
-                    {tr("Ugu badnaan 5 sawir", "Maximum 5 images")} · 5MB
+                    JPG, PNG, WebP · {tr(`Ugu badnaan ${maxImages} sawir`, `Maximum ${maxImages} images`)} · 5MB
                   </span>
                   <input
                     type="file"
@@ -1746,7 +1760,7 @@ export default function AgentDashboard() {
                     className="hidden"
                     onChange={handleImageChange}
                     disabled={
-                      existingImages.length + newImages.length >= MAX_IMAGES
+                      existingImages.length + newImages.length >= maxImages
                     }
                   />
                 </label>
@@ -1760,6 +1774,16 @@ export default function AgentDashboard() {
                     {errors.images}
                   </p>
                 )}
+                {selectedAccount?.effectivePlan === "free" &&
+                  existingImages.length + newImages.length >= maxImages && (
+                    <button
+                      type="button"
+                      onClick={() => changeTab("subscription")}
+                      className="mt-2 text-xs font-semibold text-brand-navy underline underline-offset-2"
+                    >
+                      {t("agentSubscription.viewPlans")}
+                    </button>
+                  )}
 
                 {newImages.length > 0 && (
                   <div className="mt-4">
@@ -1819,11 +1843,19 @@ export default function AgentDashboard() {
 
               <div>
                 <h3 className="mb-3 text-sm font-bold text-brand-navy">{tr("Fiidiyowga Hantida", "Property Video")}</h3>
+                {!videoEnabled && (
+                  <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p>{t("errors.videoPlanRequired")}</p>
+                    <button type="button" onClick={() => changeTab("subscription")} className="mt-2 font-semibold underline underline-offset-2">
+                      {t("agentSubscription.viewPlans")}
+                    </button>
+                  </div>
+                )}
                 <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
                   <Upload className="mb-2 h-5 w-5 text-brand-navy" />
                   <span className="text-sm font-bold text-brand-navy">{existingVideo ? tr("Beddel Fiidiyowga", "Replace Video") : tr("Dooro Fiidiyow", "Select Video")}</span>
                   <span className="mt-1 text-xs text-slate-500">MP4, QuickTime · {tr("Hal fiidiyow, ugu badnaan 50MB", "One video, up to 50MB")}</span>
-                  <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={handleVideoChange} disabled={uploading} />
+                  <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={handleVideoChange} disabled={uploading || !videoEnabled} />
                 </label>
                 {errors.video && <p role="alert" className="mt-2 text-xs text-red-600">{errors.video}</p>}
                 {existingVideo && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs">
