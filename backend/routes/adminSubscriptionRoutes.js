@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const AgentSubscription = require("../models/AgentSubscription");
 const SubscriptionPayment = require("../models/SubscriptionPayment");
@@ -19,7 +20,7 @@ router.get("/subscriptions", async (req, res, next) => {
       AgentSubscription.find({}).sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       AgentSubscription.countDocuments({}),
     ]);
-    const accounts = await AgentAccount.find({ _id: { $in: subscriptions.map((item) => item.accountId) } }).select("type ownerUserId name status").lean();
+    const accounts = await AgentAccount.find({ _id: mongoose.trusted({ $in: subscriptions.map((item) => item.accountId) }) }).select("type ownerUserId name status").lean();
     const accountById = new Map(accounts.map((account) => [String(account._id), account]));
     const now = new Date();
     const rows = subscriptions.map((subscription) => {
@@ -70,7 +71,7 @@ router.get("/subscription-payments/export", async (req, res, next) => {
     if ((req.query.from !== undefined && !from) || (req.query.to !== undefined && !to) || (from && to && from > to)) {
       return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid payment date range." });
     }
-    if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
+    if (from || to) filter.createdAt = mongoose.trusted({ ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) });
     const payments = await SubscriptionPayment.find(filter)
       .select("accountId provider outcome mode action amountCents currency sourcePlanCode sourcePlanVersion sourceMonthlyPriceCents targetPlanCode targetPlanVersion targetMonthlyPriceCents periodStartAt periodEndAt mockReference createdAt")
       .sort({ createdAt: -1, _id: -1 }).limit(MAX_PAYMENT_EXPORT + 1).lean();

@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { rateLimit } = require("express-rate-limit");
@@ -380,7 +381,8 @@ router.get("/users", protect, authorize("admin"), async (req, res, next) => {
     if (status) filter.isActive = status === "active";
     if (search?.trim()) {
       const safe = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      filter.$or = ["name", "email", "phone"].map((field) => ({ [field]: { $regex: safe, $options: "i" } }));
+      const searchPattern = mongoose.trusted({ $regex: safe, $options: "i" });
+      filter.$or = ["name", "email", "phone"].map((field) => ({ [field]: searchPattern }));
     }
     const [users, total, activeTotal] = await Promise.all([User.find(filter)
       .select(

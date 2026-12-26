@@ -57,7 +57,7 @@ router.get("/", async (req, res, next) => {
     const context = await resolveAccountContext(req.user, getRequestedId(req), "read");
     if (context.account.type !== "agency") return res.status(400).json({ code: "AGENCY_REQUIRED", message: "Selected account is not an Agency." });
     const activeSeats = await AccountMembership.countDocuments({ accountId: context.account._id, status: "active" });
-    const invitedSeats = await AccountMembership.countDocuments({ accountId: context.account._id, status: "invited", expiresAt: { $gt: new Date() } });
+    const invitedSeats = await AccountMembership.countDocuments({ accountId: context.account._id, status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) });
     return res.json({ account: publicAccount(context), seats: { active: activeSeats, reserved: invitedSeats, maximum: 5 } });
   } catch (error) { return fail(res, error) || next(error); }
 });
@@ -66,7 +66,7 @@ router.get("/members", async (req, res, next) => {
   try {
     const context = await resolveAccountContext(req.user, getRequestedId(req), "read");
     if (context.account.type !== "agency") return res.status(400).json({ code: "AGENCY_REQUIRED", message: "Selected account is not an Agency." });
-    const members = await AccountMembership.find({ accountId: context.account._id, $or: [{ status: "active" }, { status: "invited", expiresAt: { $gt: new Date() } }] })
+    const members = await AccountMembership.find({ accountId: context.account._id, $or: [{ status: "active" }, { status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) }] })
       .populate("userId", "name email phone isActive agentApprovalStatus")
       .select("role status normalizedEmail expiresAt acceptedAt createdAt userId").sort({ role: 1, createdAt: 1 }).lean();
     return res.json({ members });
@@ -75,7 +75,7 @@ router.get("/members", async (req, res, next) => {
 
 router.get("/invitations/mine", async (req, res, next) => {
   try {
-    const invitations = await AccountMembership.find({ userId: req.user._id, normalizedEmail: normalizedEmail(req.user.email), status: "invited", expiresAt: { $gt: new Date() } })
+    const invitations = await AccountMembership.find({ userId: req.user._id, normalizedEmail: normalizedEmail(req.user.email), status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) })
       .populate("accountId", "type name ownerUserId status")
       .select("accountId normalizedEmail role expiresAt createdAt")
       .sort({ createdAt: -1 })
@@ -107,8 +107,8 @@ router.post("/invitations", async (req, res, next) => {
         { returnDocument: "after", session },
       );
       if (!account) throw Object.assign(new Error("Agency membership changed concurrently. Retry the request."), { status: 409, code: "MEMBERSHIP_CONFLICT" });
-      await AccountMembership.updateMany({ accountId: account._id, status: "invited", expiresAt: { $lte: new Date() } }, { $set: { status: "revoked", revokedAt: new Date() } }, { session });
-      const seats = await AccountMembership.countDocuments({ accountId: account._id, $or: [{ status: "active" }, { status: "invited", expiresAt: { $gt: new Date() } }] }).session(session);
+      await AccountMembership.updateMany({ accountId: account._id, status: "invited", expiresAt: mongoose.trusted({ $lte: new Date() }) }, { $set: { status: "revoked", revokedAt: new Date() } }, { session });
+      const seats = await AccountMembership.countDocuments({ accountId: account._id, $or: [{ status: "active" }, { status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) }] }).session(session);
       if (seats >= 5) throw Object.assign(new Error("The Agency has reached its five-account limit."), { status: 409, code: "AGENCY_SEAT_LIMIT" });
       const existingActive = await AccountMembership.findOne({ userId: invitedUser._id, status: "active" }).session(session);
       if (existingActive) throw Object.assign(new Error("This user already belongs to an active Agency."), { status: 409, code: "AGENCY_ALREADY_JOINED" });
@@ -181,7 +181,7 @@ router.patch("/members/:id", async (req, res, next) => {
     const context = await resolveAccountContext(req.user, getRequestedId(req), "membership");
     if (!isOwner(context)) return res.status(403).json({ code: "OWNER_REQUIRED", message: "Only the Agency Owner can manage roles." });
     if (!mongoose.isValidObjectId(req.params.id) || !["admin", "member"].includes(req.body?.role)) return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid membership ID or role." });
-    const member = await AccountMembership.findOneAndUpdate({ _id: req.params.id, accountId: context.account._id, status: "active", role: { $ne: "owner" } }, { $set: { role: req.body.role } }, { returnDocument: "after", runValidators: true });
+    const member = await AccountMembership.findOneAndUpdate({ _id: req.params.id, accountId: context.account._id, status: "active", role: mongoose.trusted({ $ne: "owner" }) }, { $set: { role: req.body.role } }, { returnDocument: "after", runValidators: true });
     if (!member) return res.status(404).json({ code: "MEMBER_NOT_FOUND", message: "Agency member not found." });
     return res.json({ membership: member });
   } catch (error) { return fail(res, error) || next(error); }
@@ -196,7 +196,7 @@ router.delete("/members/:id", async (req, res, next) => {
     await session.withTransaction(async () => {
       const account = await AgentAccount.findOneAndUpdate({ _id: context.account._id, membershipVersion: context.account.membershipVersion }, { $inc: { membershipVersion: 1 } }, { returnDocument: "after", session });
       if (!account) throw Object.assign(new Error("Agency membership changed concurrently. Retry the request."), { status: 409, code: "MEMBERSHIP_CONFLICT" });
-      const member = await AccountMembership.findOne({ _id: req.params.id, accountId: context.account._id, status: "active", role: { $ne: "owner" } }).session(session);
+      const member = await AccountMembership.findOne({ _id: req.params.id, accountId: context.account._id, status: "active", role: mongoose.trusted({ $ne: "owner" }) }).session(session);
       if (!member) throw Object.assign(new Error("Agency member not found."), { status: 404, code: "MEMBER_NOT_FOUND" });
       const contactProperties = await Property.countDocuments({ accountId: context.account._id, agent: member.userId }).session(session);
       if (contactProperties > 0) throw Object.assign(new Error("Reassign this member as public contact on every property before removal."), { status: 409, code: "CONTACT_REASSIGNMENT_REQUIRED", affectedProperties: contactProperties });
@@ -225,7 +225,7 @@ router.patch("/properties/:propertyId/contact", async (req, res, next) => {
       if (!account) throw Object.assign(new Error("Agency membership changed concurrently. Retry the request."), { status: 409, code: "MEMBERSHIP_CONFLICT" });
       const property = await Property.findOne({ _id: req.params.propertyId, accountId: context.account._id }).session(session);
       if (!property) throw Object.assign(new Error("Property not found in this Agency account."), { status: 404, code: "PROPERTY_NOT_FOUND" });
-      const target = await AccountMembership.findOne({ accountId: context.account._id, userId: req.body.contactUserId, status: "active", role: { $in: ["owner", "admin", "member"] } }).session(session);
+      const target = await AccountMembership.findOne({ accountId: context.account._id, userId: req.body.contactUserId, status: "active", role: mongoose.trusted({ $in: ["owner", "admin", "member"] }) }).session(session);
       if (!target) throw Object.assign(new Error("Public contact must be an active Agency member."), { status: 400, code: "INVALID_CONTACT" });
       if (String(property.agent) === String(target.userId)) { result = property; return; }
       await AgencyContactAudit.create([{ accountId: context.account._id, propertyId: property._id, previousContactUserId: property.agent, newContactUserId: target.userId, actorUserId: req.user._id }], { session });

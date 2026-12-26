@@ -263,7 +263,7 @@ async function processMockPayment({ accountContext, provider, targetPlanCode, ou
 
 async function cancelRenewal(context, now = new Date()) {
   return AgentSubscription.findOneAndUpdate(
-    { _id: context.subscription._id, version: context.subscription.version, planCode: { $in: ["pro", "agency"] }, periodEndAt: { $gt: now } },
+    { _id: context.subscription._id, version: context.subscription.version, planCode: mongoose.trusted({ $in: ["pro", "agency"] }), periodEndAt: mongoose.trusted({ $gt: now }) },
     { $set: { cancelAtPeriodEnd: true, scheduledPlanCode: context.subscription.scheduledPlanCode === "free" ? "free" : null, scheduledPeriodStartAt: null, scheduledPeriodEndAt: null, scheduledPaymentId: null }, $inc: { version: 1 } },
     { returnDocument: "after" },
   );
