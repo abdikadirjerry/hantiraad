@@ -1,7 +1,24 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import API from "../api/axios";
+import {
+  createAgentProperty,
+  deleteAgentProperty,
+  fetchAgentPropertyVideo,
+  updateAgentProperty,
+  updateAgentPropertyAvailability,
+} from "../api/agentProperties.js";
+import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
+import AccountContextSelector from "../components/AccountContextSelector.jsx";
+import {
+  shouldLoadAgentAccountContexts,
+  useAgentAccountContext,
+} from "../hooks/useAgentAccountContext.js";
+import {
+  runRevisionGuardedMutation,
+} from "../utils/accountContextRevision.js";
 import { useLanguage } from "../context/useLanguage";
+import { useAuth } from "../context/useAuth.js";
 import { getApiErrorKey } from "../utils/localizedError";
 import { parseAgentDashboardData } from "../utils/agentDashboardData";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
@@ -132,6 +149,17 @@ const inputClass =
 
 export default function AgentDashboard() {
   const { language, t } = useLanguage();
+  const { user } = useAuth();
+  const dashboardRole = user?.role;
+  const isGlobalAdmin = dashboardRole === "admin";
+  const accountContext = useAgentAccountContext({
+    enabled: shouldLoadAgentAccountContexts(dashboardRole),
+  });
+  const { selectAccount } = accountContext;
+  const accountContextRef = useRef(accountContext);
+  useEffect(() => {
+    accountContextRef.current = accountContext;
+  }, [accountContext]);
   const isEnglish = language === "en";
 
   const tr = useCallback(
@@ -272,16 +300,30 @@ export default function AgentDashboard() {
 
   // LOAD DASHBOARD DATA
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (
+    accountId = accountContextRef.current.selectedAccountId,
+    revision = accountContextRef.current.revision,
+  ) => {
+    if (!accountId && !isGlobalAdmin) {
+      setDataLoading(false);
+      return;
+    }
     try {
-      const [propRes, inqRes] = await Promise.all([
-        API.get("/properties/agent/my-properties"),
-        API.get("/inquiries/agent"),
-      ]);
+      const { properties, inquiries: inquiryData } =
+        await fetchAgentDashboardData({ role: dashboardRole, accountId });
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
 
-      if (!isMountedRef.current) return;
+      if (
+        !isMountedRef.current ||
+        !isCurrentContext
+      ) return;
 
-      const dashboardData = parseAgentDashboardData(propRes.data, inqRes.data);
+      const dashboardData = parseAgentDashboardData(properties, inquiryData);
 
       if (!dashboardData) {
         throw new Error(
@@ -298,7 +340,16 @@ export default function AgentDashboard() {
     } catch (error) {
       console.error("Failed to load agent dashboard:", error);
 
-      if (isMountedRef.current) {
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
+      if (
+        isMountedRef.current &&
+        isCurrentContext
+      ) {
         setPageError(
           toMessageState(
             error,
@@ -308,29 +359,31 @@ export default function AgentDashboard() {
         );
       }
     } finally {
-      if (isMountedRef.current) {
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
+      if (
+        isMountedRef.current &&
+        isCurrentContext
+      ) {
         setDataLoading(false);
       }
     }
-  }, [toMessageState]);
+  }, [toMessageState, dashboardRole, isGlobalAdmin]);
 
   useEffect(() => {
     isMountedRef.current = true;
-
-    Promise.resolve().then(() => {
-      if (isMountedRef.current) {
-        loadData();
-      }
-    });
-
     return () => {
       isMountedRef.current = false;
     };
-  }, [loadData]);
+  }, []);
 
   // FORM RESET
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setForm(INITIAL_FORM);
     setEditingPropertyId(null);
     setExistingImages([]);
@@ -344,7 +397,58 @@ export default function AgentDashboard() {
     setSavedVideoUrl("");
     setVideoLoading(false);
     setErrors({});
-  };
+  }, []);
+
+  useEffect(() => {
+    if (accountContext.loading) return;
+
+    if (!accountContext.selectedAccount && !isGlobalAdmin) {
+      Promise.resolve().then(() => {
+        if (isMountedRef.current) setDataLoading(false);
+      });
+      return;
+    }
+
+    Promise.resolve().then(() => {
+      loadData(accountContext.selectedAccount?._id || null, accountContext.revision);
+    });
+  }, [
+    accountContext.loading,
+    accountContext.selectedAccount,
+    accountContext.revision,
+    loadData,
+    isGlobalAdmin,
+  ]);
+
+  const handleAccountSelect = useCallback((accountId) => {
+    if (accountId === accountContextRef.current.selectedAccountId) return;
+    const nextAccount = accountContextRef.current.accounts.find(
+      (account) => account._id === accountId,
+    );
+    if (!nextAccount || nextAccount.status !== "active") {
+      selectAccount(accountId);
+      return;
+    }
+    accountContextRef.current = {
+      ...accountContextRef.current,
+      selectedAccountId: accountId,
+      revision: accountContextRef.current.revision + 1,
+      scopedData: {},
+    };
+    setMyProperties([]);
+    setInquiries([]);
+    setPageError("");
+    setAvailabilityMessage({ type: "", so: "", en: "" });
+    setProcessingAvailabilityIds(new Set());
+    setProcessingDeleteIds(new Set());
+    setUploading(false);
+    submitLockRef.current = null;
+    availabilityLocksRef.current.clear();
+    deleteLocksRef.current.clear();
+    setDataLoading(true);
+    resetForm();
+    selectAccount(accountId);
+  }, [selectAccount, resetForm]);
 
   // FORM VALIDATION
 
@@ -620,6 +724,8 @@ export default function AgentDashboard() {
   // EDIT PROPERTY
 
   const startEditing = async (property) => {
+    const accountId = accountContextRef.current.selectedAccountId;
+    const revision = accountContextRef.current.revision;
     const images = Array.isArray(property.images) ? property.images : [];
     const publicIds = Array.isArray(property.imagePublicIds)
       ? property.imagePublicIds
@@ -665,12 +771,27 @@ export default function AgentDashboard() {
     if (property.video?.videoId) {
       setVideoLoading(true);
       try {
-        const { data } = await API.get(`/properties/videos/${property._id}`);
-        if (isMountedRef.current) setSavedVideoUrl(data.url || "");
+        const { data } = await fetchAgentPropertyVideo(
+          dashboardRole,
+          accountId,
+          property._id,
+        );
+        if (
+          isMountedRef.current &&
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) setSavedVideoUrl(data.url || "");
       } catch (error) {
-        showErrorNotification("error", error, "Fiidiyowga lama soo bandhigi karin.", "The current video could not be previewed.");
+        if (
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) showErrorNotification("error", error, "Fiidiyowga lama soo bandhigi karin.", "The current video could not be previewed.");
       } finally {
-        if (isMountedRef.current) setVideoLoading(false);
+        if (
+          isMountedRef.current &&
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) setVideoLoading(false);
       }
     }
 
@@ -684,96 +805,96 @@ export default function AgentDashboard() {
 
     if (submitLockRef.current || !validateForm()) return;
 
-    submitLockRef.current = true;
+    const submissionToken = Symbol("property-submission");
+    submitLockRef.current = submissionToken;
     setUploading(true);
 
-    try {
-      const formData = new FormData();
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: async ({ accountId }) => {
+        const formData = new FormData();
 
-      formData.append("title", form.title.trim());
-      formData.append("description", form.description.trim());
-      formData.append("price", form.price);
-      formData.append("listingType", form.listingType);
-      formData.append("propertyCategory", form.propertyCategory);
-
-      formData.append(
-        "location",
-        JSON.stringify({
-          district: form.district.trim(),
-          landmark: form.landmark.trim(),
-        }),
-      );
-
-      const isLand = form.propertyCategory === "land";
-
-      formData.append(
-        "specifications",
-        JSON.stringify({
-          bedrooms: isLand ? 0 : Number(form.bedrooms) || 0,
-          bathrooms: isLand ? 0 : Number(form.bathrooms) || 0,
-          areaSize: form.areaSize.trim(),
-        }),
-      );
-
-      if (isEditing) {
-        const retainedPublicIds = existingImages
-          .filter((image) => image.publicId)
-          .map((image) => image.publicId);
+        formData.append("title", form.title.trim());
+        formData.append("description", form.description.trim());
+        formData.append("price", form.price);
+        formData.append("listingType", form.listingType);
+        formData.append("propertyCategory", form.propertyCategory);
 
         formData.append(
-          "keepImagePublicIds",
-          JSON.stringify(retainedPublicIds),
+          "location",
+          JSON.stringify({
+            district: form.district.trim(),
+            landmark: form.landmark.trim(),
+          }),
         );
-        if (removedDocumentIds.length) formData.append("removeDocumentIds", JSON.stringify(removedDocumentIds));
-      }
 
-      newImages.forEach((file) => {
-        formData.append("images", file);
-      });
-      newDocuments.forEach((file) => formData.append("documents", file));
-      if (newVideo) formData.append("video", newVideo);
-      else if (isEditing && removeExistingVideo) formData.append("removeVideo", "true");
+        const isLand = form.propertyCategory === "land";
+        formData.append(
+          "specifications",
+          JSON.stringify({
+            bedrooms: isLand ? 0 : Number(form.bedrooms) || 0,
+            bathrooms: isLand ? 0 : Number(form.bathrooms) || 0,
+            areaSize: form.areaSize.trim(),
+          }),
+        );
 
-      if (isEditing) {
-        await API.put(`/properties/${editingPropertyId}`, formData);
+        if (isEditing) {
+          const retainedPublicIds = existingImages
+            .filter((image) => image.publicId)
+            .map((image) => image.publicId);
+          formData.append("keepImagePublicIds", JSON.stringify(retainedPublicIds));
+          if (removedDocumentIds.length) {
+            formData.append("removeDocumentIds", JSON.stringify(removedDocumentIds));
+          }
+        }
 
+        newImages.forEach((file) => formData.append("images", file));
+        newDocuments.forEach((file) => formData.append("documents", file));
+        if (newVideo) formData.append("video", newVideo);
+        else if (isEditing && removeExistingVideo) formData.append("removeVideo", "true");
+
+        if (isEditing) {
+          return updateAgentProperty(
+            dashboardRole,
+            accountId,
+            editingPropertyId,
+            formData,
+          );
+        }
+        return createAgentProperty(dashboardRole, accountId, formData);
+      },
+      onSuccess: (_response, snapshot) => {
+        if (!isMountedRef.current) return;
         showNotification(
           "success",
-          "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
-          "Property updated successfully. It is waiting for admin approval.",
+          isEditing
+            ? "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka."
+            : "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
+          isEditing
+            ? "Property updated successfully. It is waiting for admin approval."
+            : "Your property was submitted successfully! It is waiting for admin approval.",
         );
-      } else {
-        await API.post("/properties", formData);
-
-        showNotification(
-          "success",
-          "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
-          "Your property was submitted successfully! It is waiting for admin approval.",
-        );
-      }
-
-      resetForm();
-      await loadData();
-
-      if (isMountedRef.current) {
+        resetForm();
+        void loadData(snapshot.accountId, snapshot.revision);
         setActiveTab("list");
-      }
-    } catch (error) {
-      console.error("Property submission failed:", error);
-
-      showErrorNotification(
-        "error",
-        error,
-        "Khalad ayaa dhacay. Fadlan mar kale isku day.",
-        "Something went wrong. Please try again.",
-      );
-    } finally {
-      submitLockRef.current = false;
-
-      if (isMountedRef.current) {
-        setUploading(false);
-      }
-    }
+      },
+      onError: (error) => {
+        if (!isMountedRef.current) return;
+        console.error("Property submission failed:", error);
+        showErrorNotification(
+          "error",
+          error,
+          "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+          "Something went wrong. Please try again.",
+        );
+      },
+      onFinally: ({ current }) => {
+        if (submitLockRef.current === submissionToken) {
+          submitLockRef.current = null;
+        }
+        if (current && isMountedRef.current) setUploading(false);
+      },
+    });
   };
 
   // DELETE PROPERTY
@@ -784,41 +905,47 @@ export default function AgentDashboard() {
     deleteLocksRef.current.add(id);
     setProcessingDeleteIds((current) => new Set(current).add(id));
 
-    try {
-      await API.delete(`/properties/${id}`);
-      await loadData();
-
-      if (isMountedRef.current) {
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: ({ accountId }) =>
+        deleteAgentProperty(dashboardRole, accountId, id),
+      onSuccess: (_response, snapshot) => {
+        if (!isMountedRef.current) return;
+        void loadData(snapshot.accountId, snapshot.revision);
         showNotification(
           "success",
           "Hantida si guul leh ayaa loo tirtiray.",
           "Property deleted successfully.",
         );
-      }
-    } catch (error) {
-      showErrorNotification(
-        "error",
-        error,
-        "Hantida lama tirtiri karin.",
-        "The property could not be deleted.",
-      );
-    } finally {
-      deleteLocksRef.current.delete(id);
+      },
+      onError: (error) => {
+        if (!isMountedRef.current) return;
+        showErrorNotification(
+          "error",
+          error,
+          "Hantida lama tirtiri karin.",
+          "The property could not be deleted.",
+        );
+      },
+      onFinally: ({ current }) => {
+        deleteLocksRef.current.delete(id);
 
-      if (isMountedRef.current) {
-        setProcessingDeleteIds((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
-        });
-      }
-    }
+        if (current && isMountedRef.current) {
+          setProcessingDeleteIds((current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          });
+        }
+      },
+    });
   };
 
   // UPDATE PROPERTY AVAILABILITY
 
   const handleAvailabilityChange = async (property, availability) => {
     const id = property._id;
+    if (!isGlobalAdmin && !accountContextRef.current.selectedAccountId) return;
     const availabilityControl = getAgentAvailabilityControl(property);
 
     if (
@@ -835,58 +962,65 @@ export default function AgentDashboard() {
 
     setAvailabilityMessage({ type: "", so: "", en: "" });
 
-    try {
-      const response = await API.patch(`/properties/${id}/availability`, {
-        availability,
-      });
-
-      const updatedAvailability =
-        response.data.property?.availability || availability;
-
-      setMyProperties((currentProperties) =>
-        currentProperties.map((currentProperty) =>
-          currentProperty._id === id
-            ? { ...currentProperty, availability: updatedAvailability }
-            : currentProperty,
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: ({ accountId }) =>
+        updateAgentPropertyAvailability(
+          dashboardRole,
+          accountId,
+          id,
+          availability,
         ),
-      );
+      onSuccess: (response) => {
+        const updatedAvailability =
+          response.data.property?.availability || availability;
 
-      const soLabel = {
-        available: "La heli karo",
-        rented: "La kireeyay",
-        sold: "La iibiyay",
-      };
-      const enLabel = {
-        available: "Available",
-        rented: "Rented",
-        sold: "Sold",
-      };
+        setMyProperties((currentProperties) =>
+          currentProperties.map((currentProperty) =>
+            currentProperty._id === id
+              ? { ...currentProperty, availability: updatedAvailability }
+              : currentProperty,
+          ),
+        );
 
-      setAvailabilityMessage({
-        type: "success",
-        so: `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${soLabel[availability] || availability}".`,
-        en: `"${property.title}" availability was successfully changed to "${enLabel[availability] || availability}".`,
-      });
-    } catch (error) {
-      setAvailabilityMessage({
-        type: "error",
-        ...toMessageState(
-          error,
-          "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
-          "Property availability could not be updated. Please try again.",
-        ),
-      });
-    } finally {
-      availabilityLocksRef.current.delete(id);
+        const soLabel = {
+          available: "La heli karo",
+          rented: "La kireeyay",
+          sold: "La iibiyay",
+        };
+        const enLabel = {
+          available: "Available",
+          rented: "Rented",
+          sold: "Sold",
+        };
 
-      if (isMountedRef.current) {
-        setProcessingAvailabilityIds((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
+        setAvailabilityMessage({
+          type: "success",
+          so: `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${soLabel[availability] || availability}".`,
+          en: `"${property.title}" availability was successfully changed to "${enLabel[availability] || availability}".`,
         });
-      }
-    }
+      },
+      onError: (error) => {
+        setAvailabilityMessage({
+          type: "error",
+          ...toMessageState(
+            error,
+            "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
+            "Property availability could not be updated. Please try again.",
+          ),
+        });
+      },
+      onFinally: ({ current }) => {
+        availabilityLocksRef.current.delete(id);
+        if (current && isMountedRef.current) {
+          setProcessingAvailabilityIds((currentIds) => {
+            const next = new Set(currentIds);
+            next.delete(id);
+            return next;
+          });
+        }
+      },
+    });
   };
 
   // UPDATE INQUIRY STATUS
@@ -1026,6 +1160,17 @@ export default function AgentDashboard() {
       setActiveTab={changeTab}
     >
       <div className="space-y-6">
+        {!isGlobalAdmin && (
+          <AccountContextSelector
+            accounts={accountContext.accounts}
+            selectedAccountId={accountContext.selectedAccountId}
+            onSelect={handleAccountSelect}
+            loading={accountContext.loading}
+            error={accountContext.error}
+            errorKey={accountContext.errorKey}
+          />
+        )}
+
         {/* NOTIFICATION */}
         {notification && (
           <div
