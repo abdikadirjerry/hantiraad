@@ -10,6 +10,7 @@ import {
 import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
+import AgentSubscriptionPanel from "../components/AgentSubscriptionPanel.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -17,6 +18,7 @@ import {
 import {
   runRevisionGuardedMutation,
 } from "../utils/accountContextRevision.js";
+import { canRenderAgentSubscriptionPanel } from "../hooks/useAgentSubscriptionDashboard.js";
 import { useLanguage } from "../context/useLanguage";
 import { useAuth } from "../context/useAuth.js";
 import { getApiErrorKey } from "../utils/localizedError";
@@ -1120,6 +1122,13 @@ export default function AgentDashboard() {
       icon: MessageSquare,
       badge: pendingInquiries,
     },
+    ...(dashboardRole === "agent"
+      ? [{
+          id: "subscription",
+          label: tr("Rukunka", "Subscription"),
+          icon: DollarSign,
+        }]
+      : []),
   ];
 
   const getStatusLabel = (status) => {
@@ -2509,6 +2518,35 @@ export default function AgentDashboard() {
               </div>
             )}
           </section>
+        )}
+
+        {activeTab === "subscription" && dashboardRole === "agent" && (
+          canRenderAgentSubscriptionPanel(
+            dashboardRole,
+            accountContext.selectedAccount,
+            accountContext.selectedAccountId,
+          ) ? (
+            <AgentSubscriptionPanel
+              accountId={accountContext.selectedAccountId}
+              account={accountContext.selectedAccount}
+              revision={accountContext.revision}
+              properties={myProperties}
+            />
+          ) : (
+            <section
+              role={accountContext.loading ? "status" : "alert"}
+              className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
+            >
+              {tr(
+                accountContext.loading
+                  ? "Akoonnada waa la soo rarayaa…"
+                  : "Dooro akoon firfircoon si aad u aragto rukunkiisa.",
+                accountContext.loading
+                  ? "Loading your accounts…"
+                  : "Select an active account to view its subscription.",
+              )}
+            </section>
+          )
         )}
       </div>
 
