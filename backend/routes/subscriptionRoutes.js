@@ -5,14 +5,18 @@ const SubscriptionPayment = require("../models/SubscriptionPayment");
 const FeaturedCreditLedger = require("../models/FeaturedCreditLedger");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { listPlans, getPlan } = require("../config/subscriptionPlans");
-const { assertMockPaymentEnabled } = require("../config/mockPaymentPolicy");
+const { assertMockPaymentEnabled, isMockPaymentEnabled } = require("../config/mockPaymentPolicy");
 const { resolveAccountContext, AccountAccessError } = require("../services/agentAccountService");
 const { resolveEffectivePlan, getGraceEnd } = require("../utils/subscriptionBilling");
 const { SubscriptionError, processMockPayment, getCredits, cancelRenewal, scheduleFreeDowngrade, consumeFeaturedCredit, unfeatureProperty } = require("../services/subscriptionService");
 const { countActiveListings } = require("../services/entitlementService");
 
 const router = express.Router();
-router.get("/plans", (_req, res) => res.json({ plans: listPlans(), currency: "USD" }));
+router.get("/plans", (_req, res) => res.json({
+  plans: listPlans(),
+  currency: "USD",
+  mockPaymentsEnabled: isMockPaymentEnabled(),
+}));
 router.use(protect, authorize("agent"));
 
 const accountIdFrom = (req) => req.get("x-agent-account-id") || req.query.accountId || req.body?.accountId;

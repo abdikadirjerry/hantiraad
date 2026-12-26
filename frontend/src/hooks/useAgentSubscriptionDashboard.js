@@ -108,6 +108,7 @@ export function projectAgentSubscriptionPanelData(state) {
     usage: overview.usage,
     plans: catalog.plans,
     currency: catalog.currency,
+    mockPaymentsEnabled: catalog.mockPaymentsEnabled === true,
     credits: {
       balance: credits?.balance ?? overview.usage.featuredCredits,
       granted: credits?.granted ?? null,

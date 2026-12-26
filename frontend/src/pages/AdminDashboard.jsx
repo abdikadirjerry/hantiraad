@@ -30,7 +30,9 @@ import {
   CheckCircle,
   MessageSquare,
   Wallet,
+  CreditCard,
 } from "lucide-react";
+import AdminSubscriptionPanel from "../components/AdminSubscriptionPanel.jsx";
 
 const AdminCharts = lazy(() => import("../components/AdminCharts"));
 
@@ -682,6 +684,11 @@ export default function AdminDashboard() {
       icon: Wallet,
     },
     {
+      id: "subscriptions",
+      label: tr("Rukunnada iyo Lacag-bixinnada", "Subscriptions & Payments"),
+      icon: CreditCard,
+    },
+    {
       id: "users",
       label: tr("Isticmaalayaasha", "Users"),
       icon: Users,
@@ -931,6 +938,10 @@ export default function AdminDashboard() {
                   <AdminCharts stats={stats} tr={tr} />
                 </Suspense>
               </div>
+            )}
+
+            {activeTab === "subscriptions" && currentUser?.role === "admin" && (
+              <AdminSubscriptionPanel />
             )}
 
             {/* PROPERTY MANAGEMENT */}

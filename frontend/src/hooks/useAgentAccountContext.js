@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 
 import { fetchAgentAccountContexts } from "../api/agency.js";
 import {
@@ -17,21 +17,24 @@ export function useAgentAccountContext({ enabled = true } = {}) {
     undefined,
     createAgentAccountState,
   );
+  const requestGenerationRef = useRef(0);
 
   useEffect(() => {
     if (!enabled) {
+      requestGenerationRef.current += 1;
       dispatch({ type: "disable" });
       return undefined;
     }
 
     let active = true;
+    const generation = ++requestGenerationRef.current;
 
     fetchAgentAccountContexts().then(
       (payload) => {
-        if (active) dispatch({ type: "load-success", payload });
+        if (active && requestGenerationRef.current === generation) dispatch({ type: "load-success", payload });
       },
       (error) => {
-        if (active) {
+        if (active && requestGenerationRef.current === generation) {
           dispatch({
             type: "load-failure",
             error,
@@ -43,6 +46,7 @@ export function useAgentAccountContext({ enabled = true } = {}) {
 
     return () => {
       active = false;
+      if (requestGenerationRef.current === generation) requestGenerationRef.current += 1;
     };
   }, [enabled]);
 
@@ -54,6 +58,20 @@ export function useAgentAccountContext({ enabled = true } = {}) {
     dispatch({ type: "set-scoped-data", key, value, revision });
   }, []);
 
+  const reload = useCallback(async () => {
+    const generation = ++requestGenerationRef.current;
+    try {
+      const payload = await fetchAgentAccountContexts();
+      if (requestGenerationRef.current === generation) dispatch({ type: "load-success", payload });
+      return payload;
+    } catch (error) {
+      if (requestGenerationRef.current === generation) {
+        dispatch({ type: "load-failure", error, errorKey: getApiErrorKey(error) });
+      }
+      throw error;
+    }
+  }, []);
+
   const selectedAccount =
     state.accounts.find((account) => account._id === state.selectedAccountId) ||
     null;
@@ -63,5 +81,6 @@ export function useAgentAccountContext({ enabled = true } = {}) {
     selectedAccount,
     selectAccount,
     setAccountData,
+    reload,
   };
 }

@@ -79,6 +79,64 @@ test("subscription payment CSV escapes quotes and neutralizes spreadsheet formul
   assert.match(response.text, /'=HYPERLINK\(""https:\/\/example\.invalid"",""open""\)"/);
 });
 
+test("Admin subscription list supports validated account search and filters with backend usage context", async () => {
+  const response = await request(app)
+    .get("/api/admin/subscriptions?search=Export%20Agent&planCode=free&status=free&accountType=personal")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.subscriptions.length, 1);
+  const item = response.body.subscriptions[0];
+  assert.equal(item.account.owner.name, "Export Agent");
+  assert.equal(item.account.type, "personal");
+  assert.equal(item.effectivePlan.code, "free");
+  assert.equal(item.usage.listingLimit, 3);
+  assert.equal(typeof item.visibility.hiddenByPlanLimit, "number");
+
+  const invalid = await request(app)
+    .get("/api/admin/subscriptions?accountType=agencyAdmin")
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.code, "VALIDATION_ERROR");
+});
+
+test("Admin subscription payment history filters, paginates, and excludes internal idempotency fields", async () => {
+  await createPayment({ mockReference: "MOCK-safe-reference" });
+  const response = await request(app)
+    .get(`/api/admin/subscription-payments?accountId=${account._id}&provider=zaad&outcome=success&page=1&limit=5`)
+    .set("Authorization", `Bearer ${adminToken}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.payments.length, 1);
+  assert.equal(response.body.pagination.limit, 5);
+  assert.equal(response.body.payments[0].account.owner.name, "Export Agent");
+  assert.equal(response.body.payments[0].mockReference, "MOCK-safe-reference");
+  assert.equal(Object.hasOwn(response.body.payments[0], "requestHash"), false);
+  assert.equal(Object.hasOwn(response.body.payments[0], "idempotencyKey"), false);
+  assert.equal(Object.hasOwn(response.body.payments[0], "calculatedFraction"), false);
+  assert.equal(Object.hasOwn(response.body.payments[0], "remainingPeriodSeconds"), false);
+  assert.equal(Object.hasOwn(response.body.payments[0], "initiatedByUserId"), false);
+  assert.equal((await request(app).get("/api/admin/subscription-payments?outcome=other").set("Authorization", `Bearer ${adminToken}`)).status, 400);
+  assert.equal((await request(app).get("/api/admin/subscription-payments").set("Authorization", `Bearer ${agentToken}`)).status, 403);
+});
+
+test("plan catalog exposes only the server-enforced mock payment availability", async () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalFlag = process.env.MOCK_SUBSCRIPTIONS_ENABLED;
+  try {
+    process.env.NODE_ENV = "test";
+    delete process.env.MOCK_SUBSCRIPTIONS_ENABLED;
+    assert.equal((await request(app).get("/api/subscription/plans")).body.mockPaymentsEnabled, false);
+    process.env.MOCK_SUBSCRIPTIONS_ENABLED = "true";
+    assert.equal((await request(app).get("/api/subscription/plans")).body.mockPaymentsEnabled, true);
+    process.env.NODE_ENV = "production";
+    assert.equal((await request(app).get("/api/subscription/plans")).body.mockPaymentsEnabled, false);
+  } finally {
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalFlag === undefined) delete process.env.MOCK_SUBSCRIPTIONS_ENABLED;
+    else process.env.MOCK_SUBSCRIPTIONS_ENABLED = originalFlag;
+  }
+});
+
 test("subscription payment export validates supported filters and rejects more than 10,000 rows", async () => {
   const invalid = await request(app).get("/api/admin/subscription-payments/export?provider=unknown").set("Authorization", `Bearer ${adminToken}`);
   assert.equal(invalid.status, 400);

@@ -2,6 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useLanguage } from "../context/useLanguage.js";
 import { getApiErrorMessage } from "../utils/localizedError.js";
+import AgentSubscriptionPaymentFlow, {
+  AgentSubscriptionPaymentHistory,
+} from "./AgentSubscriptionTransactions.jsx";
 import {
   createOwnerSubscriptionActionRunner,
   getOwnerSubscriptionActions,
@@ -113,6 +116,8 @@ export default function AgentSubscriptionPanel({
   const [confirmationAction, setConfirmationAction] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [actionFeedback, setActionFeedback] = useState(null);
+  const [paymentNotice, setPaymentNotice] = useState(null);
+  const [paymentHistoryReload, setPaymentHistoryReload] = useState(0);
   const state = useAgentSubscriptionDashboard({
     accountId: activeAccount ? accountId : null,
     revision,
@@ -126,6 +131,11 @@ export default function AgentSubscriptionPanel({
   const pendingForCurrentContext =
     pendingAction?.accountId === activeAccount?._id &&
     pendingAction?.revision === revision;
+  const paymentNoticeForCurrentContext =
+    paymentNotice?.accountId === activeAccount?._id &&
+    paymentNotice?.revision === revision
+      ? paymentNotice
+      : null;
 
   const renderActionFeedback = () => {
     if (!feedbackForCurrentContext) return null;
@@ -175,6 +185,25 @@ export default function AgentSubscriptionPanel({
         error: null,
       });
     }
+    if (result.status === "ready" && paymentNoticeForCurrentContext?.type === "success-refresh-error") {
+      setPaymentNotice({ ...paymentNoticeForCurrentContext, type: "success", error: null });
+    }
+  };
+
+  const handlePaymentSucceeded = async (_payment, snapshot) => {
+    setPaymentHistoryReload((value) => value + 1);
+    const result = await state.refresh(snapshot);
+    if (!isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) return result;
+    if (result.status !== "ready") {
+      setPaymentNotice({
+        ...snapshot,
+        type: "success-refresh-error",
+        error: result.error || new Error("Subscription data could not be refreshed."),
+      });
+    } else {
+      setPaymentNotice({ ...snapshot, type: "success", error: null });
+    }
+    return result;
   };
 
   const handleConfirmedAction = async () => {
@@ -241,6 +270,12 @@ export default function AgentSubscriptionPanel({
       <section aria-labelledby="agent-subscription-title" className="rounded-2xl border border-red-200 bg-white p-5">
         <h2 id="agent-subscription-title" className="text-lg font-bold text-brand-navy">{t("agentSubscription.title")}</h2>
         {renderActionFeedback()}
+        {paymentNoticeForCurrentContext?.type === "success-refresh-error" && (
+          <div className="mt-3 space-y-2">
+            <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("subscriptionPayments.successConfirmed")}</p>
+            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{t("subscriptionPayments.refreshFailed")} {getApiErrorMessage(paymentNoticeForCurrentContext.error, t, t("agentSubscription.overviewLoadError"))}</p>
+          </div>
+        )}
         <div role="alert" className="mt-3 text-sm text-red-700">
           {getApiErrorMessage(state.error, t, t(fallbackKey))}
         </div>
@@ -293,6 +328,9 @@ export default function AgentSubscriptionPanel({
       )}
 
       {renderActionFeedback()}
+      {paymentNoticeForCurrentContext?.type === "success" && (
+        <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{t("subscriptionPayments.successConfirmed")}</p>
+      )}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <h3 className="text-base font-bold text-brand-navy">{t("agentSubscription.account")}</h3>
@@ -472,6 +510,25 @@ export default function AgentSubscriptionPanel({
           )}
         </div>
       </section>
+
+      {billingActions.owner && (
+        <>
+          <AgentSubscriptionPaymentFlow
+            accountId={accountId}
+            revision={revision}
+            plans={data.plans}
+            currency={data.currency}
+            enabled={data.mockPaymentsEnabled}
+            onPaymentSucceeded={handlePaymentSucceeded}
+            onPaymentRecorded={() => setPaymentHistoryReload((value) => value + 1)}
+          />
+          <AgentSubscriptionPaymentHistory
+            accountId={accountId}
+            revision={revision}
+            reloadToken={paymentHistoryReload}
+          />
+        </>
+      )}
 
       <section aria-labelledby="agent-subscription-plans" className="space-y-3">
         <h3 id="agent-subscription-plans" className="text-base font-bold text-brand-navy">

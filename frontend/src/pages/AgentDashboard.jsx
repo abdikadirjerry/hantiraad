@@ -11,6 +11,7 @@ import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
 import AgentSubscriptionPanel from "../components/AgentSubscriptionPanel.jsx";
+import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -451,6 +452,11 @@ export default function AgentDashboard() {
     resetForm();
     selectAccount(accountId);
   }, [selectAccount, resetForm]);
+
+  const refreshAgentAccountContexts = async (preferredAccountId) => {
+    await accountContext.reload();
+    if (preferredAccountId) accountContext.selectAccount(preferredAccountId);
+  };
 
   // FORM VALIDATION
 
@@ -1127,6 +1133,10 @@ export default function AgentDashboard() {
           id: "subscription",
           label: tr("Rukunka", "Subscription"),
           icon: DollarSign,
+        }, {
+          id: "agency",
+          label: tr("Hay’adda", "Agency"),
+          icon: Building2,
         }]
       : []),
   ];
@@ -2547,6 +2557,17 @@ export default function AgentDashboard() {
               )}
             </section>
           )
+        )}
+
+        {activeTab === "agency" && dashboardRole === "agent" && (
+          <AgencyWorkspace
+            account={accountContext.selectedAccount}
+            accountId={accountContext.selectedAccountId}
+            revision={accountContext.revision}
+            accounts={accountContext.accounts}
+            properties={myProperties}
+            onAccountContextChanged={refreshAgentAccountContexts}
+          />
         )}
       </div>
 
