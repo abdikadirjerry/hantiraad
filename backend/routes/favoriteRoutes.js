@@ -5,6 +5,10 @@ const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { isValidObjectId } = require("../utils/validators");
+const {
+  resolveEffectiveEntitlementsForProperties,
+  applyPublicMediaEntitlements,
+} = require("../services/entitlementService");
 
 const router = express.Router();
 
@@ -19,6 +23,8 @@ const favoritePropertyFields = [
   "images",
   "status",
   "availability",
+  "accountId",
+  "agent",
   "createdAt",
 ].join(" ");
 
@@ -32,7 +38,7 @@ router.get("/", async (req, res, next) => {
       .select("favorites")
       .populate({
         path: "favorites",
-        match: { status: "approved" },
+        match: { status: "approved", entitlementVisibility: mongoose.trusted({ $ne: "hidden" }) },
         select: favoritePropertyFields,
       });
 
@@ -42,8 +48,16 @@ router.get("/", async (req, res, next) => {
       });
     }
 
-    // Exclude deleted properties and properties no longer approved.
-    const favorites = user.favorites.filter(Boolean);
+    // Exclude deleted properties, unapproved properties, and entitlement-hidden properties.
+    const rawFavorites = user.favorites.filter(Boolean);
+    const entitlements = await resolveEffectiveEntitlementsForProperties(rawFavorites);
+    const favorites = rawFavorites.map((property) => {
+      const entry = entitlements.get(String(property._id));
+      const safe = applyPublicMediaEntitlements(property, entry?.plan);
+      delete safe.accountId;
+      delete safe.agent;
+      return safe;
+    });
 
     return res.status(200).json({
       success: true,
@@ -68,10 +82,10 @@ router.post("/:propertyId", async (req, res, next) => {
     }
 
     const property = await Property.findById(propertyId).select(
-      "_id status availability",
+      "_id status availability entitlementVisibility",
     );
 
-    if (!property) {
+    if (!property || property.entitlementVisibility === "hidden") {
       return res.status(404).json({
         code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });

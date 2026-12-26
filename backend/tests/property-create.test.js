@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
@@ -12,6 +12,8 @@ process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
+const AgentSubscription = require("../models/AgentSubscription");
 const { cloudinary } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
@@ -126,7 +128,9 @@ CloudinaryCleanup.create = async function (...args) {
 cloudinary.uploader.destroy = async () => ({ result: "ok" });
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_property_create_tests",
   });
@@ -137,6 +141,8 @@ beforeEach(async () => {
     User.deleteMany({}),
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
+    AgentAccount.deleteMany({}),
+    AgentSubscription.deleteMany({}),
   ]);
 
   uploadCount = 0;

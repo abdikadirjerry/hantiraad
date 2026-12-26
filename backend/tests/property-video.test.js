@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-video-tests-secret-2026";
@@ -12,6 +12,8 @@ process.env.JWT_SECRET = "hantiraad-video-tests-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
+const AgentSubscription = require("../models/AgentSubscription");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { processCleanupJob } = require("../services/cloudinaryCleanupWorker");
 const { cloudinary } = require("../config/cloudinary");
@@ -56,7 +58,7 @@ cloudinary.utils.private_download_url = (storageId, extension, options) => {
 };
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
+  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: "wiredTiger" } });
   await mongoose.connect(mongo.getUri());
   [agent, otherAgent, admin] = await Promise.all([makeUser("agent"), makeUser("agent"), makeUser("admin")]);
 });
@@ -67,8 +69,25 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  await Property.deleteMany({});
-  await CloudinaryCleanup.deleteMany({});
+  await Promise.all([
+    Property.deleteMany({}),
+    CloudinaryCleanup.deleteMany({}),
+    AgentAccount.deleteMany({}),
+    AgentSubscription.deleteMany({}),
+  ]);
+  const agentAccount = await AgentAccount.create({ type: "personal", ownerUserId: agent._id, status: "active" });
+  const now = new Date();
+  const periodEndAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  await AgentSubscription.create({
+    accountId: agentAccount._id,
+    planCode: "pro",
+    planVersion: 1,
+    status: "active",
+    periodStartAt: now,
+    periodEndAt,
+    graceEndsAt: new Date(periodEndAt.getTime() + 72 * 60 * 60 * 1000),
+    billingAnchorDay: now.getUTCDate(),
+  });
   uploadCount = 0;
   failVideoUpload = false;
   deletedVideos = [];

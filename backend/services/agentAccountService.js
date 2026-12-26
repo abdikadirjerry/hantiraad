@@ -52,7 +52,7 @@ async function listAccountContexts(user) {
   for (const membership of memberships) {
     if (membership.accountId?.status === "active") contexts.push({ account: membership.accountId, role: membership.role });
   }
-  const subscriptions = await AgentSubscription.find({ accountId: { $in: contexts.map(({ account }) => account._id) } });
+  const subscriptions = await AgentSubscription.find({ accountId: mongoose.trusted({ $in: contexts.map(({ account }) => account._id) }) });
   const subscriptionByAccount = new Map(subscriptions.map((subscription) => [String(subscription.accountId), subscription]));
   return contexts.map((context) => {
     const subscription = subscriptionByAccount.get(String(context.account._id)) || null;

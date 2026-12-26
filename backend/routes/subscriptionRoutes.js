@@ -9,6 +9,7 @@ const { assertMockPaymentEnabled } = require("../config/mockPaymentPolicy");
 const { resolveAccountContext, AccountAccessError } = require("../services/agentAccountService");
 const { resolveEffectivePlan, getGraceEnd } = require("../utils/subscriptionBilling");
 const { SubscriptionError, processMockPayment, getCredits, cancelRenewal, scheduleFreeDowngrade, consumeFeaturedCredit, unfeatureProperty } = require("../services/subscriptionService");
+const { countActiveListings } = require("../services/entitlementService");
 
 const router = express.Router();
 router.get("/plans", (_req, res) => res.json({ plans: listPlans(), currency: "USD" }));
@@ -27,7 +28,7 @@ router.get("/", async (req, res, next) => {
     const context = await resolveAccountContext(req.user, accountIdFrom(req), "read");
     const effective = resolveEffectivePlan(context.subscription);
     const plan = getPlan(effective.planCode);
-    const activeListings = await require("../models/Property").countDocuments({ accountId: context.account._id, availability: "available", status: { $in: ["pending", "approved"] } });
+    const activeListings = await countActiveListings(context.account);
     const credits = await getCredits(context.account._id, effective);
     return res.json({
       account: { _id: context.account._id, type: context.account.type, name: context.account.name, role: context.role },

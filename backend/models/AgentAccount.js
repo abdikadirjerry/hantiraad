@@ -6,6 +6,7 @@ const agentAccountSchema = new mongoose.Schema({
   name: { type: String, trim: true, maxlength: 120, default: "" },
   status: { type: String, enum: ["active", "suspended"], default: "active", index: true },
   membershipVersion: { type: Number, min: 0, default: 0 },
+  entitlementVersion: { type: Number, min: 0, default: 0 },
 }, { timestamps: true });
 
 agentAccountSchema.index({ ownerUserId: 1, type: 1 }, { unique: true, partialFilterExpression: { type: "personal" } });

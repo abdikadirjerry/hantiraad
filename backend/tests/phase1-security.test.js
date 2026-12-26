@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
@@ -16,6 +16,8 @@ const User = require("../models/User");
 const Property = require("../models/Property");
 const Inquiry = require("../models/Inquiry");
 const FinancialTransaction = require("../models/FinancialTransaction");
+const AgentAccount = require("../models/AgentAccount");
+const AgentSubscription = require("../models/AgentSubscription");
 const {
   isValidPhone,
   isValidObjectId,
@@ -81,7 +83,9 @@ const createProperty = (agent, overrides = {}) =>
   });
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_phase1_security_tests",
   });
@@ -93,6 +97,8 @@ beforeEach(async () => {
     Property.deleteMany({}),
     Inquiry.deleteMany({}),
     FinancialTransaction.deleteMany({}),
+    AgentAccount.deleteMany({}),
+    AgentSubscription.deleteMany({}),
   ]);
 });
 

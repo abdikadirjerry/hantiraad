@@ -12,6 +12,7 @@ const {
   proratedUpgradeCentsFromMilliseconds,
   resolveEffectivePlan,
 } = require("../utils/subscriptionBilling");
+const { reconcileAccountVisibility } = require("./entitlementService");
 
 class SubscriptionError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
@@ -30,7 +31,7 @@ async function getCredits(accountId, effective, options = {}) {
     .select("eventType delta paymentId idempotencyKey grantKey").session(options.session || null).lean();
   const paymentIds = [...new Set(rows.filter((row) => row.eventType === "grant" && row.paymentId).map((row) => String(row.paymentId)))];
   const scheduledPayments = paymentIds.length
-    ? await SubscriptionPayment.find({ _id: { $in: paymentIds }, action: "scheduled_downgrade" }).select("_id targetPlanCode").session(options.session || null).lean()
+    ? await SubscriptionPayment.find({ _id: mongoose.trusted({ $in: paymentIds }), action: "scheduled_downgrade" }).select("_id targetPlanCode").session(options.session || null).lean()
     : [];
   const scheduledPaymentById = new Map(scheduledPayments.map((payment) => [String(payment._id), payment]));
   const applicableRows = rows.filter((row) => {
@@ -204,6 +205,7 @@ async function processMockPayment({ accountContext, provider, targetPlanCode, ou
           subscription.version += 1;
           await subscription.save({ session: paymentSession });
           await grantPeriodCredits({ accountId: account._id, payment, planCode: targetPlanCode, periodStartAt: paymentPeriodStart, periodEndAt: paymentPeriodEnd, session: paymentSession });
+          await reconcileAccountVisibility(account._id, { session: paymentSession, now });
         } else if (action === "upgrade") {
           subscription.planCode = targetPlanCode;
           subscription.planVersion = targetPlan.version;
@@ -220,6 +222,7 @@ async function processMockPayment({ accountContext, provider, targetPlanCode, ou
           const existingCredits = await getCredits(account._id, { ...current, planCode: current.planCode }, { session: paymentSession });
           const allowanceDelta = Math.max(0, targetPlan.featuredCredits - existingCredits.granted);
           await addCreditGrant({ accountId: account._id, payment, plan: targetPlan, periodStartAt, periodEndAt, delta: allowanceDelta, eventType: "upgrade_grant", grantKey: periodCreditKey(account._id, periodStartAt, periodEndAt, "upgrade"), session: paymentSession });
+          await reconcileAccountVisibility(account._id, { session: paymentSession, now });
         } else if (action === "renewal") {
           const nextStart = paymentPeriodStart;
           const nextEnd = paymentPeriodEnd;
@@ -235,6 +238,7 @@ async function processMockPayment({ accountContext, provider, targetPlanCode, ou
           subscription.version += 1;
           await subscription.save({ session: paymentSession });
           await grantPeriodCredits({ accountId: account._id, payment, planCode: targetPlanCode, periodStartAt: nextStart, periodEndAt: nextEnd, session: paymentSession });
+          await reconcileAccountVisibility(account._id, { session: paymentSession, now });
         } else if (action === "scheduled_downgrade") {
           subscription.scheduledPlanCode = targetPlanCode;
           subscription.scheduledPeriodStartAt = paymentPeriodStart;
@@ -293,7 +297,7 @@ async function consumeFeaturedCredit({ context, propertyId, idempotencyKey, acto
       if (!subscription) throw new SubscriptionError("SUBSCRIPTION_CONFLICT", "Subscription changed. Retry the request.", 409);
       const effective = resolveEffectivePlan(subscription, new Date());
       if (!getPlan(effective.planCode)?.featuredCredits) throw new SubscriptionError("FEATURED_CREDITS_UNAVAILABLE", "This plan has no featured credits.", 403);
-      const property = await Property.findOne({ _id: propertyId, accountId: context.account._id, status: "approved", availability: "available", isFeatured: { $ne: true } }).session(session);
+      const property = await Property.findOne({ _id: propertyId, accountId: context.account._id, status: "approved", availability: "available", entitlementVisibility: mongoose.trusted({ $ne: "hidden" }), isFeatured: mongoose.trusted({ $ne: true }) }).session(session);
       if (!property) throw new SubscriptionError("PROPERTY_NOT_FEATUREABLE", "An owned approved available property is required.", 404);
       const credits = await getCredits(context.account._id, effective, { session });
       if (credits.balance <= 0) throw new SubscriptionError("NO_FEATURED_CREDITS", "No featured credits remain for this billing period.", 409);

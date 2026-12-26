@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-document-tests-secret-2026";
@@ -12,6 +12,8 @@ process.env.JWT_SECRET = "hantiraad-document-tests-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
+const AgentSubscription = require("../models/AgentSubscription");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { processCleanupJob } = require("../services/cloudinaryCleanupWorker");
 const { cloudinary } = require("../config/cloudinary");
@@ -51,7 +53,7 @@ cloudinary.uploader.destroy = async (publicId, options) => {
 cloudinary.utils.private_download_url = () => "https://cloudinary.example/signed-temporary-url";
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
+  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: "wiredTiger" } });
   await mongoose.connect(mongo.getUri());
   [agent, otherAgent, admin, customer] = await Promise.all([makeUser("agent"), makeUser("agent"), makeUser("admin"), makeUser("user")]);
 });
@@ -63,6 +65,8 @@ after(async () => {
 
 beforeEach(async () => {
   await Property.deleteMany({});
+  await AgentAccount.deleteMany({});
+  await AgentSubscription.deleteMany({});
   privateUploadCount = 0;
   failPrivateUploadAt = null;
   deletedRawIds = [];

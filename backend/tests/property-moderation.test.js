@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
@@ -12,6 +12,8 @@ process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
+const AgentSubscription = require("../models/AgentSubscription");
 
 let mongoServer;
 let agent;
@@ -72,7 +74,9 @@ const moderationRequest = (propertyId, token, body) => {
 };
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
 
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_property_moderation_tests",
@@ -83,6 +87,8 @@ beforeEach(async () => {
   await Promise.all([
     User.deleteMany({}),
     Property.deleteMany({}),
+    AgentAccount.deleteMany({}),
+    AgentSubscription.deleteMany({}),
   ]);
 
   agent = await createUser();
