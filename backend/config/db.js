@@ -7,13 +7,19 @@ const connectDB = async () => {
 
   mongoose.set("sanitizeFilter", true);
 
-  const connection = await mongoose.connect(process.env.MONGO_URI, {
-    serverSelectionTimeoutMS: 10000,
-  });
+  const connection = await mongoose.connect(process.env.MONGO_URI, DATABASE_OPTIONS);
 
   console.log(`MongoDB connected: ${connection.connection.host}`);
 
   return connection;
 };
 
+// Application startup must never deploy model indexes implicitly. Index rollout
+// is an operator-controlled operation; the Payment API separately checks readiness.
+const DATABASE_OPTIONS = Object.freeze({
+  serverSelectionTimeoutMS: 10000,
+  autoIndex: false,
+});
+
 module.exports = connectDB;
+module.exports.DATABASE_OPTIONS = DATABASE_OPTIONS;

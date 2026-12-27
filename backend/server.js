@@ -21,6 +21,8 @@ const propertyRoutes = require("./routes/propertyRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes");
 const favoriteRoutes = require("./routes/favoriteRoutes");
 const financialRoutes = require("./routes/financialRoutes");
+const propertyTransactionRoutes = require("./routes/propertyTransactionRoutes");
+const propertyTransferRoutes = require("./routes/propertyTransferRoutes");
 const agentAccountRoutes = require("./routes/agentAccountRoutes");
 const agencyRoutes = require("./routes/agencyRoutes");
 const subscriptionRoutes = require("./routes/subscriptionRoutes");
@@ -156,7 +158,9 @@ app.use(
 app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 
-// Health check (mounted before rate limiting so uptime monitors are not throttled)
+// Health check (mounted before rate limiting so uptime monitors are not throttled).
+// Reports database connectivity only; financial-write readiness (required indexes
+// and transaction capability) is enforced separately by the financial write paths.
 app.get("/api/health", (req, res) => {
   const databaseConnected = mongoose.connection.readyState === 1;
 
@@ -166,13 +170,14 @@ app.get("/api/health", (req, res) => {
       ? "HantiRaad API is running."
       : "Database connection is unavailable.",
     database: databaseConnected ? "connected" : "disconnected",
+    financialWritesReady: "not_checked",
   });
 });
 
 // General API rate limiting
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 150,
+  limit: process.env.NODE_ENV === "test" ? 10000 : 150,
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: {
@@ -188,6 +193,8 @@ app.use("/api/properties", propertyRoutes);
 app.use("/api/inquiries", inquiryRoutes);
 app.use("/api/favorites", favoriteRoutes);
 app.use("/api/financial", financialRoutes);
+app.use("/api/property-transactions", propertyTransactionRoutes);
+app.use("/api/property-transfers", propertyTransferRoutes);
 app.use("/api/agent", agentAccountRoutes);
 app.use("/api/agency", agencyRoutes);
 app.use("/api/subscription", subscriptionRoutes);

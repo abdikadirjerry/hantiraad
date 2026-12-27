@@ -64,6 +64,7 @@ async function listAccountContexts(user) {
 const PERMISSIONS = Object.freeze({
   read: ["owner", "admin", "member"],
   property: ["owner", "admin", "member"],
+  financial: ["owner", "admin"],
   contact: ["owner"],
   billing: ["owner"],
   membership: ["owner"],

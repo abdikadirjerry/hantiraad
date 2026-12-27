@@ -23,7 +23,7 @@ async function migrateAvailability() {
       throw new Error("MONGO_URI is missing from environment variables.");
     }
 
-    await mongoose.connect(process.env.MONGO_URI);
+    await mongoose.connect(process.env.MONGO_URI, { autoIndex: false });
     connected = true;
 
     const collection = mongoose.connection.collection("properties");

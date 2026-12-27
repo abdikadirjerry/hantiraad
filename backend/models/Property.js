@@ -160,6 +160,10 @@ const propertySchema = new mongoose.Schema(
 
     // Entitlement ownership is separate from the public contact in agent.
     accountId: { type: mongoose.Schema.Types.ObjectId, ref: "AgentAccount", default: undefined, index: true },
+    archivedAt: { type: Date, default: null, index: true },
+    archivedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    archiveReason: { type: String, trim: true, maxlength: 500, default: "" },
+    financialVersion: { type: Number, min: 0, default: 0, select: false },
     entitlementVisibility: { type: String, enum: ["visible", "hidden"], default: "visible", index: true },
     entitlementHiddenReason: { type: String, trim: true, maxlength: 120, default: "" },
     isFeatured: { type: Boolean, default: false, index: true },
@@ -267,5 +271,6 @@ propertySchema.index({
 });
 
 propertySchema.index({ accountId: 1, status: 1, availability: 1, createdAt: 1, _id: 1 });
+propertySchema.index({ accountId: 1, archivedAt: 1, status: 1, availability: 1 });
 
 module.exports = mongoose.model("Property", propertySchema);

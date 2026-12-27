@@ -26,10 +26,12 @@ class EntitlementError extends Error {
 }
 
 const isActiveListingState = (property) =>
+  !property?.archivedAt &&
   property?.availability === "available" &&
   ACTIVE_LISTING_STATUSES.includes(property?.status);
 
 const isPubliclyVisibleProperty = (property) =>
+  !property?.archivedAt &&
   property?.status === "approved" &&
   property?.availability === "available" &&
   property?.entitlementVisibility !== "hidden";
@@ -72,6 +74,7 @@ function buildActiveListingFilterForAccount(account, { excludePropertyId = null 
   const filter = {
     $and: [
       buildAccountOwnershipFilter(account),
+      { archivedAt: null },
       { availability: "available", status: mongoose.trusted({ $in: ["pending", "approved"] }) },
     ],
   };
