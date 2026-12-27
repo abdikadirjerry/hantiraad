@@ -5,6 +5,7 @@ import { AuthProvider } from "./context/AuthContext";
 import { FavoritesProvider } from "./context/FavoritesContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { useAuth } from "./context/useAuth";
+import { useLanguage } from "./context/useLanguage";
 
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
@@ -28,17 +29,36 @@ const PublicLayout = ({ children }) => (
   </div>
 );
 
-const LoadingScreen = () => (
-  <div className="min-h-screen flex items-center justify-center bg-slate-50">
-    <div className="flex flex-col items-center gap-3">
-      <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
-      <p className="text-sm font-medium text-slate-600">Loading HantiRaad...</p>
+const LoadingScreen = () => {
+  const { t } = useLanguage();
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-blue-600" />
+        <p className="text-sm font-medium text-slate-600">{t("common.loading")}</p>
+      </div>
     </div>
-  </div>
-);
+  );
+};
+
+const AuthFormRoute = ({ children }) => {
+  const { loading } = useAuth();
+
+  // Wait for an existing stored session to finish validating before allowing a
+  // login or registration that would compete with the startup sync.
+  if (loading) {
+    return <LoadingScreen />;
+  }
+
+  return children;
+};
 
 const ProtectedRoute = ({ children, allowedRoles }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -52,7 +72,11 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 };
 
 const AgentDashboardRoute = ({ children }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -77,7 +101,11 @@ const AgentDashboardRoute = ({ children }) => {
 };
 
 const AgentApprovalRoute = ({ children }) => {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
 
   if (!user) {
     return <Navigate to="/login" replace />;
@@ -130,18 +158,22 @@ export default function App() {
                 <Route
                   path="/login"
                   element={
-                    <PublicLayout>
-                      <Login />
-                    </PublicLayout>
+                    <AuthFormRoute>
+                      <PublicLayout>
+                        <Login />
+                      </PublicLayout>
+                    </AuthFormRoute>
                   }
                 />
 
                 <Route
                   path="/register"
                   element={
-                    <PublicLayout>
-                      <Register />
-                    </PublicLayout>
+                    <AuthFormRoute>
+                      <PublicLayout>
+                        <Register />
+                      </PublicLayout>
+                    </AuthFormRoute>
                   }
                 />
 

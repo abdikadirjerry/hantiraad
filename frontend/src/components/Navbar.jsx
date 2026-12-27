@@ -41,7 +41,7 @@ export default function Navbar() {
       <div className="mx-auto flex min-h-20 max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6 lg:flex-nowrap lg:px-8">
         <Link
           to="/"
-          aria-label="HantiRaad home"
+          aria-label={t("navbar.homeAria")}
           className="group flex shrink-0 items-center gap-2.5 rounded-lg"
         >
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-brand-gold shadow-sm transition-transform duration-200 group-hover:scale-105">

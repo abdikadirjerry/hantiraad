@@ -14,6 +14,8 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import LanguageSwitcher from "../components/LanguageSwitcher";
+import { getApiErrorMessage } from "../utils/localizedError";
 
 const statusContent = {
   pending: {
@@ -99,7 +101,7 @@ export default function AgentApproval() {
     } catch (err) {
       console.error("Failed to refresh agent approval status:", err);
 
-      setError(err.response?.data?.message || t("agentApproval.loadError"));
+      setError(getApiErrorMessage(err, t, t("agentApproval.loadError")));
     } finally {
       setLoading(false);
     }
@@ -136,6 +138,8 @@ export default function AgentApproval() {
           </span>
           </Link>
 
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
           <button
             type="button"
             onClick={handleLogout}
@@ -144,6 +148,7 @@ export default function AgentApproval() {
             <LogOut className="h-4 w-4" />
             {t("agentApproval.logout")}
           </button>
+          </div>
         </header>
 
         <main className="overflow-hidden rounded-3xl border border-[#DCE2E9] bg-white shadow-sm">
@@ -153,7 +158,7 @@ export default function AgentApproval() {
             </div>
 
             <p className="mb-2 text-sm font-bold uppercase tracking-wider text-[#B99A68]">
-              Hantiraad Agent Verification
+              {t("agentApproval.verificationEyebrow")}
             </p>
 
             <h1 className="text-2xl font-extrabold text-[#17243A] sm:text-3xl">
@@ -244,7 +249,7 @@ export default function AgentApproval() {
         </main>
 
         <p className="mt-6 text-center text-xs text-[#64748B]">
-          © {new Date().getFullYear()} Hantiraad. All rights reserved.
+          © {new Date().getFullYear()} Hantiraad. {t("agentApproval.rightsReserved")}
         </p>
       </div>
     </div>

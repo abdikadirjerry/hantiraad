@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const { isValidPhone } = require("../utils/validators");
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -22,6 +24,24 @@ const userSchema = new mongoose.Schema(
       required: [true, "Phone number is required."],
       trim: true,
       maxlength: 20,
+      validate: {
+        validator(value) {
+          // Legacy records could contain values accepted by the previous
+          // route-level validator. Validate only new or explicitly modified
+          // phone values so unrelated saves remain possible.
+          if (
+            this &&
+            !this.isNew &&
+            typeof this.isModified === "function" &&
+            !this.isModified("phone")
+          ) {
+            return true;
+          }
+
+          return isValidPhone(value);
+        },
+        message: "Please provide a valid phone number.",
+      },
     },
     password: {
       type: String,

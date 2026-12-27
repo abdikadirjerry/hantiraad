@@ -318,9 +318,10 @@ test("agent can only view their own inquiries", async () => {
   );
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.length, 1);
-  assert.equal(response.body[0].agent._id, agent._id.toString());
-  assert.equal(response.body[0].property.title, property.title);
+  assert.equal(response.body.inquiries.length, 1);
+  assert.equal(response.body.pagination.total, 1);
+  assert.equal(response.body.inquiries[0].agent._id, agent._id.toString());
+  assert.equal(response.body.inquiries[0].property.title, property.title);
 });
 
 test("admin can view inquiries from all agents", async () => {
@@ -343,7 +344,19 @@ test("admin can view inquiries from all agents", async () => {
   );
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.length, 2);
+  assert.equal(response.body.inquiries.length, 2);
+  assert.equal(response.body.pagination.total, 2);
+});
+
+test("inquiry listing paginates filtered results while keeping agent scope", async () => {
+  const anotherProperty = await createProperty({ agent: anotherAgent._id });
+  await createInquiry({ status: "pending" });
+  await createInquiry({ property: anotherProperty._id, agent: anotherAgent._id, status: "closed" });
+  const response = await apiRequest("get", "/api/inquiries/agent?page=1&limit=1&status=pending", createToken(agent));
+  assert.equal(response.status, 200);
+  assert.equal(response.body.inquiries.length, 1);
+  assert.equal(response.body.pagination.total, 1);
+  assert.equal(response.body.inquiries[0].agent._id, agent._id.toString());
 });
 
 test("rejects inquiry status updates without authentication", async () => {

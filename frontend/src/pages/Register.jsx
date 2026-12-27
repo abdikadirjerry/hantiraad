@@ -16,6 +16,11 @@ import {
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorMessage } from "../utils/localizedError";
+import {
+  isValidPhone,
+  isWithinBcryptByteLimit,
+} from "../utils/validation";
 
 export default function Register() {
   const [formData, setFormData] = useState({
@@ -51,11 +56,7 @@ export default function Register() {
       errors.email = t("register.emailInvalid");
     }
 
-    if (
-      !formData.phone.trim() ||
-      formData.phone.replace(/\D/g, "").length < 7 ||
-      formData.phone.length > 20
-    ) {
+    if (!isValidPhone(formData.phone)) {
       errors.phone = t("register.phoneInvalid");
     }
 
@@ -63,6 +64,8 @@ export default function Register() {
       errors.password = t("register.passwordMin");
     } else if (formData.password.length > 128) {
       errors.password = t("register.passwordMax");
+    } else if (!isWithinBcryptByteLimit(formData.password)) {
+      errors.password = t("register.passwordBytesMax");
     }
 
     setFieldErrors(errors);
@@ -98,7 +101,7 @@ export default function Register() {
         navigate("/", { replace: true });
       }
     } catch (error) {
-      setServerError(error.response?.data?.message || t("register.failed"));
+      setServerError(getApiErrorMessage(error, t, t("register.failed")));
     } finally {
       submissionLock.current = false;
       setLoading(false);
@@ -169,8 +172,7 @@ export default function Register() {
               <ShieldCheck className="h-5 w-5 shrink-0 text-brand-gold" />
 
               <p className="text-xs leading-5 text-slate-600">
-                Create your account to explore properties and manage your real
-                estate activities.
+{t("register.intro")}
               </p>
             </div>
 
@@ -325,7 +327,7 @@ export default function Register() {
                     type="button"
                     onClick={() => setShowPassword((previous) => !previous)}
                     aria-label={
-                      showPassword ? "Hide password" : "Show password"
+                      showPassword ? t("register.hidePassword") : t("register.showPassword")
                     }
                     aria-pressed={showPassword}
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-brand-navy focus-visible:outline-2 focus-visible:outline-brand-gold"
@@ -341,7 +343,7 @@ export default function Register() {
                 {renderError("password")}
 
                 <p className="mt-1.5 text-xs text-slate-400">
-                  Minimum 8 characters.
+                  {t("register.minimum8")}
                 </p>
               </div>
 
@@ -368,8 +370,7 @@ export default function Register() {
 
                 {formData.role === "agent" && (
                   <p className="mt-2 rounded-lg bg-brand-gold/10 px-3 py-2 text-xs leading-5 text-slate-600">
-                    Agent accounts require approval before accessing agent
-                    features.
+{t("register.agentNotice")}
                   </p>
                 )}
               </div>
@@ -410,7 +411,7 @@ export default function Register() {
         </div>
 
         <p className="mt-5 text-center text-xs text-slate-400">
-          HantiRaad · Real Estate Marketplace
+          {t("register.footer")}
         </p>
       </div>
     </main>

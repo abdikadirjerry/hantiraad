@@ -87,7 +87,7 @@ export function FavoritesProvider({ children }) {
 
       console.error(
         "Unable to load favorites:",
-        requestError.response?.data?.message || requestError.message,
+        requestError.message,
       );
 
       setRequestState({
@@ -131,7 +131,7 @@ export function FavoritesProvider({ children }) {
 
         console.error(
           "Unable to load favorites:",
-          requestError.response?.data?.message || requestError.message,
+          requestError.message,
         );
 
         setRequestState({
@@ -157,11 +157,15 @@ export function FavoritesProvider({ children }) {
       const propertyId = property?._id;
 
       if (!propertyId) {
-        throw new Error("Property ID is missing.");
+        const err = new Error("Property ID is missing.");
+        err.code = "FAVORITE_ID_MISSING";
+        throw err;
       }
 
       if (!token) {
-        throw new Error("Customer authentication required.");
+        const err = new Error("Customer authentication required.");
+        err.code = "FAVORITE_AUTH_REQUIRED";
+        throw err;
       }
 
       const requestToken = token;
@@ -190,11 +194,15 @@ export function FavoritesProvider({ children }) {
   const removeFavorite = useCallback(
     async (propertyId) => {
       if (!propertyId) {
-        throw new Error("Property ID is missing.");
+        const err = new Error("Property ID is missing.");
+        err.code = "FAVORITE_ID_MISSING";
+        throw err;
       }
 
       if (!token) {
-        throw new Error("Customer authentication required.");
+        const err = new Error("Customer authentication required.");
+        err.code = "FAVORITE_AUTH_REQUIRED";
+        throw err;
       }
 
       const requestToken = token;

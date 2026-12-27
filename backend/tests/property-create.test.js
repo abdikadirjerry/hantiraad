@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
@@ -12,6 +12,7 @@ process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
 const { cloudinary } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
@@ -126,7 +127,9 @@ CloudinaryCleanup.create = async function (...args) {
 cloudinary.uploader.destroy = async () => ({ result: "ok" });
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_property_create_tests",
   });
@@ -137,6 +140,7 @@ beforeEach(async () => {
     User.deleteMany({}),
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
+    AgentAccount.deleteMany({}),
   ]);
 
   uploadCount = 0;
@@ -286,6 +290,28 @@ test("creates an agent property as pending and available", async () => {
   assert.equal(property.specifications.areaSize, "180 sqm");
   assert.equal(property.images.length, 1);
   assert.equal(property.imagePublicIds.length, 1);
+});
+
+test("stores zero bedrooms and bathrooms for land properties", async () => {
+  const response = await createRequest(createToken(agent), {
+    propertyCategory: "land",
+    listingType: "sale",
+    specifications: JSON.stringify({
+      bedrooms: 5,
+      bathrooms: 3,
+      areaSize: "20m x 20m",
+    }),
+  });
+
+  assert.equal(response.status, 201);
+
+  const property = await Property.findById(response.body.property._id);
+
+  assert.ok(property);
+  assert.equal(property.propertyCategory, "land");
+  assert.equal(property.specifications.bedrooms, 0);
+  assert.equal(property.specifications.bathrooms, 0);
+  assert.equal(property.specifications.areaSize, "20m x 20m");
 });
 
 test("creates an administrator property as approved", async () => {

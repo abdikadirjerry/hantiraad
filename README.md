@@ -95,7 +95,8 @@ hantiraad/
 
 Before running the project, make sure you have:
 
-- Node.js installed.
+- Node.js `20.19+`, `22.13+`, or `24+` (recommended: Node.js `24`, see `.nvmrc`).
+  - Both `backend/.npmrc` and `frontend/.npmrc` set `engine-strict=true`, so `npm install` will fail on unsupported Node.js versions (such as Node.js `18`).
 - npm installed.
 - MongoDB database (local MongoDB or MongoDB Atlas).
 - Cloudinary account for property image storage.
@@ -139,6 +140,17 @@ CLOUDINARY_API_KEY=your_cloudinary_api_key
 CLOUDINARY_API_SECRET=your_cloudinary_api_secret
 
 CLIENT_URLS=http://localhost:5173
+
+# Safe local-development default: 0 (do not trust X-Forwarded-For).
+# Valid values:
+#   0 or false               - direct connection (default)
+#   1..10                    - exact reverse proxy hop count (e.g. 1 for a single proxy,
+#                              2 for a multi-hop chain such as Cloudflare -> Nginx/PaaS)
+#   loopback | linklocal | uniquelocal (case-insensitive)
+#   Valid IPv4 / IPv6 / CIDR literals (comma-separated supported)
+# TRUST_PROXY=true is rejected on startup because it allows spoofed
+# X-Forwarded-For headers to bypass IP-based rate limiting.
+TRUST_PROXY=0
 ```
 
 Use your own credentials. Never commit your actual `.env` file or expose private credentials.

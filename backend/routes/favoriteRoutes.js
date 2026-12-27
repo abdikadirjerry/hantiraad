@@ -4,10 +4,10 @@ const mongoose = require("mongoose");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { isValidObjectId } = require("../utils/validators");
+const { sanitizePublicProperty } = require("../services/propertyAccessService");
 
 const router = express.Router();
-
-const isValidObjectId = (id) => /^[a-f\d]{24}$/i.test(id);
 
 const favoritePropertyFields = [
   "title",
@@ -20,6 +20,8 @@ const favoritePropertyFields = [
   "images",
   "status",
   "availability",
+  "accountId",
+  "agent",
   "createdAt",
 ].join(" ");
 
@@ -39,12 +41,18 @@ router.get("/", async (req, res, next) => {
 
     if (!user) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 
-    // Exclude deleted properties and properties no longer approved.
-    const favorites = user.favorites.filter(Boolean);
+    // Exclude deleted and unapproved properties.
+    const rawFavorites = user.favorites.filter(Boolean);
+    const favorites = rawFavorites.map((property) => {
+      const safe = sanitizePublicProperty(property);
+      delete safe.accountId;
+      delete safe.agent;
+      return safe;
+    });
 
     return res.status(200).json({
       success: true,
@@ -64,29 +72,27 @@ router.post("/:propertyId", async (req, res, next) => {
 
     if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
-        message: "Invalid property ID.",
+        code: "INVALID_PROPERTY_ID", message: "Invalid property ID.",
       });
     }
 
-    const property = await Property.findById(propertyId).select(
-      "_id status availability",
-    );
+    const property = await Property.findById(propertyId).select("_id status availability");
 
     if (!property) {
       return res.status(404).json({
-        message: "Property not found.",
+        code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });
     }
 
     if (property.status !== "approved") {
       return res.status(400).json({
-        message: "Only approved properties can be saved.",
+        code: "PROPERTY_NOT_APPROVED", message: "Only approved properties can be saved.",
       });
     }
 
     if (property.availability !== "available") {
       return res.status(400).json({
-        message: "This property is no longer available.",
+        code: "PROPERTY_UNAVAILABLE", message: "This property is no longer available.",
       });
     }
 
@@ -109,7 +115,7 @@ router.post("/:propertyId", async (req, res, next) => {
 
     if (!updatedUser) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 
@@ -134,7 +140,7 @@ router.delete("/:propertyId", async (req, res, next) => {
 
     if (!isValidObjectId(propertyId)) {
       return res.status(400).json({
-        message: "Invalid property ID.",
+        code: "INVALID_PROPERTY_ID", message: "Invalid property ID.",
       });
     }
 
@@ -152,7 +158,7 @@ router.delete("/:propertyId", async (req, res, next) => {
 
     if (!updatedUser) {
       return res.status(404).json({
-        message: "User account not found.",
+        code: "NOT_FOUND", message: "User account not found.",
       });
     }
 

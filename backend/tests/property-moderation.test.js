@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.NODE_ENV = "test";
 process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
@@ -12,6 +12,7 @@ process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
 
 let mongoServer;
 let agent;
@@ -72,7 +73,9 @@ const moderationRequest = (propertyId, token, body) => {
 };
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
 
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_property_moderation_tests",
@@ -83,6 +86,7 @@ beforeEach(async () => {
   await Promise.all([
     User.deleteMany({}),
     Property.deleteMany({}),
+    AgentAccount.deleteMany({}),
   ]);
 
   agent = await createUser();
@@ -111,6 +115,17 @@ test("rejects moderation without authentication", async () => {
   );
 
   assert.equal(response.status, 401);
+});
+
+test("admin property collection paginates filtered results with stable metadata", async () => {
+  await createProperty({ title: "Approved Hodan Listing", status: "approved" });
+  const response = await request(app)
+    .get("/api/properties/admin/all?page=1&limit=1&status=approved&search=Hodan")
+    .set("Authorization", `Bearer ${createToken(admin)}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.body.properties.length, 1);
+  assert.equal(response.body.pagination.total, 1);
+  assert.equal(response.body.properties[0].status, "approved");
 });
 
 test("prevents agents from moderating properties", async () => {
@@ -277,7 +292,9 @@ test("returns 404 when the property does not exist", async () => {
   assert.equal(response.body.message, "Property not found.");
 });
 
-test("does not change property availability during moderation", async () => {
+test("admin approval sets property availability to Available", async () => {
+  await Property.findByIdAndUpdate(property._id, { availability: "sold" });
+
   const response = await moderationRequest(
     property._id.toString(),
     createToken(admin),

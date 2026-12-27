@@ -1,6 +1,19 @@
 
 const mongoose = require("mongoose");
 
+const { isValidImageUrl } = require("../utils/validators");
+
+const propertyVideoSchema = new mongoose.Schema(
+  {
+    videoId: { type: String, required: true, trim: true },
+    storageId: { type: String, required: true, trim: true, select: false },
+    filename: { type: String, required: true, trim: true, maxlength: 180 },
+    mimeType: { type: String, enum: ["video/mp4", "video/quicktime"], required: true },
+    size: { type: Number, min: 1, max: 50 * 1024 * 1024, required: true },
+  },
+  { _id: false },
+);
+
 const propertySchema = new mongoose.Schema(
   {
     title: {
@@ -92,10 +105,17 @@ const propertySchema = new mongoose.Schema(
           trim: true,
         },
       ],
-      validate: {
-        validator: (images) => images.length <= 5,
-        message: "A property cannot have more than 5 images.",
-      },
+      validate: [
+        {
+          validator: (images) => Array.isArray(images) && images.length <= 10,
+          message: "A property cannot have more than 10 images.",
+        },
+        {
+          validator: (images) =>
+            Array.isArray(images) && images.every(isValidImageUrl),
+          message: "Property image URLs must use HTTPS.",
+        },
+      ],
       default: [],
     },
 
@@ -109,11 +129,37 @@ const propertySchema = new mongoose.Schema(
         },
       ],
       validate: {
-        validator: (publicIds) => publicIds.length <= 5,
-        message: "A property cannot have more than 5 image public IDs.",
+        validator: (publicIds) => publicIds.length <= 10,
+        message: "A property cannot have more than 10 image public IDs.",
       },
       default: [],
     },
+
+    // Private authenticated raw assets. Storage identifiers are never selected
+    // by default and public property routes explicitly exclude this field.
+    documents: {
+      type: [{
+        documentId: { type: String, required: true, trim: true },
+        storageId: { type: String, required: true, trim: true, select: false },
+        filename: { type: String, required: true, trim: true, maxlength: 180 },
+        mimeType: { type: String, enum: ["application/pdf", "image/jpeg", "image/png"], required: true },
+        size: { type: Number, min: 1, max: 10 * 1024 * 1024, required: true },
+      }],
+      validate: {
+        validator: (documents) => Array.isArray(documents) && documents.length <= 5,
+        message: "A property cannot have more than 5 documents.",
+      },
+      default: [],
+    },
+
+    // One authenticated Cloudinary video per property.
+    video: {
+      type: propertyVideoSchema,
+      default: undefined,
+    },
+
+    // Account ownership is separate from the public contact in agent.
+    accountId: { type: mongoose.Schema.Types.ObjectId, ref: "AgentAccount", default: undefined, index: true },
 
     agent: {
       type: mongoose.Schema.Types.ObjectId,
@@ -150,7 +196,7 @@ const propertySchema = new mongoose.Schema(
   },
 );
 
-// Land can only be listed for sale.
+// Land can only be listed for sale and has no bedrooms or bathrooms.
 propertySchema.pre("validate", function () {
   if (this.propertyCategory === "land" && this.listingType === "rent") {
     this.invalidate(
@@ -164,6 +210,29 @@ propertySchema.pre("validate", function () {
       "availability",
       "Land properties cannot have rented availability.",
     );
+  }
+
+  if (this.listingType === "sale" && this.availability === "rented") {
+    this.invalidate(
+      "availability",
+      "Sale properties cannot have rented availability.",
+    );
+  }
+
+  if (this.listingType === "rent" && this.availability === "sold") {
+    this.invalidate(
+      "availability",
+      "Rent properties cannot have sold availability.",
+    );
+  }
+
+  if (this.propertyCategory === "land") {
+    if (!this.specifications) {
+      this.specifications = {};
+    }
+
+    this.specifications.bedrooms = 0;
+    this.specifications.bathrooms = 0;
   }
 
   if (this.status !== "rejected") {
@@ -192,5 +261,7 @@ propertySchema.index({
   agent: 1,
   createdAt: -1,
 });
+
+propertySchema.index({ accountId: 1, status: 1, availability: 1, createdAt: 1, _id: 1 });
 
 module.exports = mongoose.model("Property", propertySchema);

@@ -3,6 +3,10 @@ import { useParams, Link } from "react-router-dom";
 import API from "../api/axios";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { isValidPhone } from "../utils/validation";
+import { formatWhatsAppNumber } from "../utils/whatsapp";
+import { getApiErrorMessage } from "../utils/localizedError";
+import { canPubliclyPlayVideo } from "../utils/propertyVideo";
 import {
   MapPin,
   Phone,
@@ -17,20 +21,6 @@ import {
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=1000&q=80";
 
-const isValidPhone = (value) => {
-  if (typeof value !== "string") return false;
-
-  const trimmed = value.trim();
-  const digits = trimmed.replace(/\D/g, "");
-
-  return (
-    /^[+0-9()\s-]+$/.test(trimmed) &&
-    trimmed.length <= 20 &&
-    digits.length >= 7 &&
-    digits.length <= 15
-  );
-};
-
 export default function PropertyDetails() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -38,7 +28,11 @@ export default function PropertyDetails() {
 
   const [property, setProperty] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [loadErrorKey, setLoadErrorKey] = useState("");
+  const [videoState, setVideoState] = useState({ key: "", url: "", error: false });
+  const [videoRetry, setVideoRetry] = useState(0);
+  const videoRequestKey = `${id}:${property?.video?.videoId || ""}:${videoRetry}`;
+  const activeVideoState = videoState.key === videoRequestKey ? videoState : null;
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [message, setMessage] = useState("");
@@ -48,18 +42,30 @@ export default function PropertyDetails() {
   const [inquiryError, setInquiryError] = useState("");
 
   const submissionLock = useRef(false);
+  const tRef = useRef(t);
+  const userPhoneRef = useRef(user?.phone || "");
 
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
+  useEffect(() => {
+    userPhoneRef.current = user?.phone || "";
+  }, [user?.phone]);
+
+  // Fetch only when the property id changes. Language switches must not
+  // refetch or wipe the inquiry draft, gallery position, or sent state.
   useEffect(() => {
     let isActive = true;
 
     const fetchProperty = async () => {
       setLoading(true);
-      setLoadError("");
+      setLoadErrorKey("");
       setProperty(null);
       setSelectedIndex(0);
       setSent(false);
       setMessage("");
-      setPhone(user?.phone || "");
+      setPhone(userPhoneRef.current);
       setInquiryError("");
 
       try {
@@ -70,7 +76,13 @@ export default function PropertyDetails() {
         }
       } catch (error) {
         if (isActive) {
-          setLoadError(error.response?.data?.message || t("details.loadError"));
+          // Public API only returns approved+available properties; a 404
+          // therefore means not-found/unavailable. Never echo raw text.
+          setLoadErrorKey(
+            error.response?.status === 404
+              ? "details.notFoundDescription"
+              : "details.loadError",
+          );
         }
       } finally {
         if (isActive) {
@@ -84,7 +96,20 @@ export default function PropertyDetails() {
     return () => {
       isActive = false;
     };
-  }, [id, t, user?.phone]);
+  }, [id]);
+
+  useEffect(() => {
+    let isActive = true;
+    if (!canPubliclyPlayVideo(property)) return () => { isActive = false; };
+    API.get(`/properties/${id}/video`)
+      .then(({ data }) => {
+        if (isActive) setVideoState({ key: videoRequestKey, url: data.url || "", error: !data.url });
+      })
+      .catch(() => {
+        if (isActive) setVideoState({ key: videoRequestKey, url: "", error: true });
+      });
+    return () => { isActive = false; };
+  }, [id, property, videoRequestKey]);
 
   const handleInquiry = async (event) => {
     event.preventDefault();
@@ -120,7 +145,7 @@ export default function PropertyDetails() {
       setMessage("");
     } catch (error) {
       setInquiryError(
-        error.response?.data?.message || t("details.inquiryError"),
+getApiErrorMessage(error, t, t("details.inquiryError")),
       );
     } finally {
       submissionLock.current = false;
@@ -148,19 +173,6 @@ export default function PropertyDetails() {
     event.currentTarget.src = DEFAULT_IMAGE;
   };
 
-  const formatWhatsAppNumber = (rawPhone) => {
-    if (!rawPhone || typeof rawPhone !== "string") return "";
-
-    let cleaned = rawPhone.replace(/\D/g, "");
-
-    if (cleaned.startsWith("0")) {
-      cleaned = `252${cleaned.slice(1)}`;
-    } else if (!cleaned.startsWith("252")) {
-      cleaned = `252${cleaned}`;
-    }
-
-    return cleaned;
-  };
 
   if (loading) {
     return (
@@ -173,7 +185,7 @@ export default function PropertyDetails() {
     );
   }
 
-  if (loadError || !property) {
+  if (loadErrorKey || !property) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center bg-brand-silver px-4 py-12">
         <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-10">
@@ -186,7 +198,7 @@ export default function PropertyDetails() {
           </h2>
 
           <p className="mt-3 text-sm leading-6 text-red-600">
-            {loadError || t("details.notFoundDescription")}
+{loadErrorKey ? t(loadErrorKey) : t("details.notFoundDescription")}
           </p>
 
           <Link
@@ -214,9 +226,6 @@ export default function PropertyDetails() {
     user?.role === "user" &&
     property.status === "approved" &&
     property.availability === "available";
-
-  const isUnavailable =
-    property.status !== "approved" || property.availability !== "available";
 
   const categoryLabels = {
     house: t("propertyCard.house"),
@@ -250,7 +259,7 @@ export default function PropertyDetails() {
               <img
                 src={images[selectedIndex] || DEFAULT_IMAGE}
                 onError={handleImageError}
-                alt={property.title || "Property image"}
+                alt={property.title || t("details.propertyImage")}
                 className="h-64 w-full object-cover sm:h-80 lg:h-[430px]"
               />
 
@@ -308,6 +317,11 @@ export default function PropertyDetails() {
               </div>
             )}
 
+            {canPubliclyPlayVideo(property) && <section className="mb-7 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <h2 className="mb-3 text-sm font-bold text-brand-navy">{t("details.propertyVideo")}</h2>
+              {activeVideoState?.url ? <video src={activeVideoState.url} controls playsInline preload="metadata" className="max-h-[480px] w-full rounded-lg bg-black" onError={() => setVideoState({ key: videoRequestKey, url: "", error: true })} /> : !activeVideoState ? <p className="text-sm text-slate-500">{t("details.videoLoading")}</p> : activeVideoState.error ? <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-red-700"><span>{t("details.videoUnavailable")}</span><button type="button" onClick={() => setVideoRetry((value) => value + 1)} className="font-semibold underline">{t("details.videoRetry")}</button></div> : null}
+            </section>}
+
             {/* Property title and price */}
             <div className="mb-4 flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
@@ -328,7 +342,7 @@ export default function PropertyDetails() {
 
               <div className="flex-shrink-0 rounded-xl bg-brand-silver px-4 py-3 sm:text-right">
                 <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  {t("details.purpose")}
+                  {t("details.price")}
                 </p>
                 <p className="text-2xl font-extrabold tracking-tight text-brand-navy">
                   ${(Number(property.price) || 0).toLocaleString()}
@@ -337,7 +351,7 @@ export default function PropertyDetails() {
             </div>
 
             {/* Property specifications */}
-            <div className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="mb-7 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
                 <p className="mb-2 text-xs font-medium text-slate-500">
                   {t("details.type")}
@@ -357,6 +371,17 @@ export default function PropertyDetails() {
                     : `${property.specifications?.bedrooms ?? 0} ${t("details.room")}`}
                 </p>
               </div>
+
+              {property.propertyCategory !== "land" && (
+                <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                  <p className="mb-2 text-xs font-medium text-slate-500">
+                    {t("details.bathrooms")}
+                  </p>
+                  <p className="font-bold text-brand-navy">
+                    {property.specifications?.bathrooms ?? 0} {t("details.bathroomUnit")}
+                  </p>
+                </div>
+              )}
 
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
                 <p className="mb-2 text-xs font-medium text-slate-500">
@@ -409,7 +434,17 @@ export default function PropertyDetails() {
 
                 <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
                   <Phone className="h-3.5 w-3.5 flex-shrink-0 text-brand-gold" />
-                  <span>{property.agent?.phone || t("details.noPhone")}</span>
+                  {property.agent?.phone ? (
+                    <a
+                      href={`tel:${property.agent.phone.replace(/\s+/g, "")}`}
+                      aria-label={`${t("details.callAgent")}: ${property.agent.phone}`}
+                      className="font-medium transition hover:text-brand-navy hover:underline"
+                    >
+                      {property.agent.phone}
+                    </a>
+                  ) : (
+                    <span>{t("details.noPhone")}</span>
+                  )}
                 </p>
               </div>
             </div>
@@ -543,10 +578,6 @@ export default function PropertyDetails() {
                   {submitting ? t("details.sending") : t("details.sendInquiry")}
                 </button>
               </form>
-            ) : isUnavailable ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-800">
-                {t("details.unavailable")}
-              </div>
             ) : user ? (
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-sm leading-6 text-slate-600">
                 {t("details.customerOnly")}

@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const { Writable } = require("node:stream");
 const request = require("supertest");
-const { MongoMemoryServer } = require("mongodb-memory-server");
+const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const {
   claimCleanupJob,
@@ -18,6 +18,7 @@ process.env.JWT_SECRET = "hantiraad-isolated-automated-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
+const AgentAccount = require("../models/AgentAccount");
 const { cloudinary } = require("../config/cloudinary");
 
 let mongoServer;
@@ -149,7 +150,9 @@ cloudinary.uploader.destroy = async (publicId) => {
 };
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+  });
 
   await mongoose.connect(mongoServer.getUri(), {
     dbName: "hantiraad_property_edit_tests",
@@ -161,7 +164,9 @@ beforeEach(async () => {
     User.deleteMany({}),
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
+    AgentAccount.deleteMany({}),
   ]);
+  await mongoose.connection.collection("propertytransactions").deleteMany({});
 
   uploadCount = 0;
   deletedPublicIds = [];
@@ -220,6 +225,46 @@ test("prevents another agent from editing the property", async () => {
   assert.equal(unchanged.status, "approved");
 });
 
+test("authorizes ownership before Multer processes uploaded files", async () => {
+  // Attach an invalid MIME file that Multer would reject with 400 if it ran first.
+  const nonOwnerResponse = await editRequest(
+    property._id.toString(),
+    createToken(anotherAgent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(nonOwnerResponse.status, 403);
+  assert.equal(
+    nonOwnerResponse.body.message,
+    "You cannot edit another user's property.",
+  );
+  assert.equal(uploadCount, 0);
+
+  const missingPropertyResponse = await editRequest(
+    new mongoose.Types.ObjectId().toString(),
+    createToken(agent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(missingPropertyResponse.status, 404);
+  assert.equal(missingPropertyResponse.body.message, "Property not found.");
+
+  const invalidIdResponse = await editRequest(
+    "not-a-valid-id",
+    createToken(agent),
+  ).attach("images", Buffer.from("not an image"), {
+    filename: "evil.txt",
+    contentType: "text/plain",
+  });
+
+  assert.equal(invalidIdResponse.status, 400);
+  assert.equal(invalidIdResponse.body.message, "Invalid property ID.");
+});
+
 test("allows the owner to retain one image and queues the removed image", async () => {
   const response = await editRequest(
     property._id.toString(),
@@ -245,6 +290,7 @@ test("allows the owner to retain one image and queues the removed image", async 
 
   assert.equal(response.body.cloudinaryCleanup, "queued");
   assert.ok(response.body.cleanupJobId);
+  assert.equal(response.body.cleanupFailures, undefined);
 
   // The route must queue cleanup instead of deleting immediately.
   assert.deepEqual(deletedPublicIds, []);
@@ -258,6 +304,17 @@ test("allows the owner to retain one image and queues the removed image", async 
   assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
 
   assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
+});
+
+test("historical archive metadata no longer blocks ordinary property editing", async () => {
+  await Property.collection.updateOne({ _id: property._id }, { $set: { archivedAt: new Date("2025-01-01") } });
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    title: "Edited historical property",
+    keepImagePublicIds: JSON.stringify(property.imagePublicIds),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.property.title, "Edited historical property");
+  assert.ok((await Property.collection.findOne({ _id: property._id })).archivedAt);
 });
 
 test("uploads a new image, retains the selected image, and queues the removed image", async () => {
@@ -426,6 +483,25 @@ test("rejects land properties listed for rent", async () => {
 
   assert.equal(response.status, 400);
   assert.equal(uploadCount, 0);
+});
+
+test("resets availability when an edit changes to an incompatible listing type", async () => {
+  property.availability = "sold";
+  await property.save();
+
+  const response = await editRequest(
+    property._id.toString(),
+    createToken(agent),
+    {
+      listingType: "rent",
+      keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+    },
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.property.listingType, "rent");
+  assert.equal(response.body.property.availability, "available");
+  assert.equal(response.body.property.status, "pending");
 });
 
 test("rejects malformed retained image JSON", async () => {
@@ -696,6 +772,21 @@ test("queues Cloudinary cleanup after deleting a property", async () => {
 
   // The DELETE request only queues the assets.
   assert.deepEqual(deletedPublicIds, []);
+});
+
+test("does not delete a property that has historical transaction records", async () => {
+  await mongoose.connection.collection("propertytransactions").insertOne({
+    accountId: new mongoose.Types.ObjectId(), propertyId: property._id, recordType: "payment", createdAt: new Date(),
+  });
+
+  const response = await request(app)
+    .delete(`/api/properties/${property._id}`)
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, "PROPERTY_HAS_HISTORY");
+  assert.ok(await Property.findById(property._id));
+  assert.equal(await mongoose.connection.collection("propertytransactions").countDocuments({ propertyId: property._id }), 1);
 });
 
 test("retains only failed Cloudinary IDs and retries them successfully", async () => {

@@ -27,13 +27,12 @@ const EMPTY_FILTERS = {
 };
 
 export default function Home() {
-  const { t, language } = useLanguage();
-  const isEnglish = language === "en";
+  const { t } = useLanguage();
 
   const [properties, setProperties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeQuickTab, setActiveQuickTab] = useState("all");
-  const [searchError, setSearchError] = useState("");
+  const [searchErrorKey, setSearchErrorKey] = useState("");
 
   const [filters, setFilters] = useState(EMPTY_FILTERS);
 
@@ -55,7 +54,7 @@ export default function Home() {
       const requestId = ++requestIdRef.current;
 
       setLoading(true);
-      setSearchError("");
+      setSearchErrorKey("");
 
       try {
         const params = new URLSearchParams();
@@ -107,11 +106,7 @@ export default function Home() {
 
         console.error("Could not fetch properties:", error);
 
-        setSearchError(
-          isEnglish
-            ? "Unable to load properties. Please try again."
-            : "Hantida lama soo rari karin. Fadlan mar kale isku day.",
-        );
+setSearchErrorKey("home.loadError");
 
         setProperties([]);
         setTotalCount(0);
@@ -122,7 +117,7 @@ export default function Home() {
         }
       }
     },
-    [isEnglish],
+    [],
   );
 
   // Initial API request.
@@ -152,18 +147,14 @@ export default function Home() {
 
         setCurrentPage(1);
         setTotalPages(Number.isInteger(pages) && pages > 0 ? pages : 1);
-        setSearchError("");
+        setSearchErrorKey("");
       })
       .catch((error) => {
         if (!active || requestId !== requestIdRef.current) return;
 
         console.error("Could not fetch properties:", error);
 
-        setSearchError(
-          isEnglish
-            ? "Unable to load properties. Please try again."
-            : "Hantida lama soo rari karin. Fadlan mar kale isku day.",
-        );
+setSearchErrorKey("home.loadError");
       })
       .finally(() => {
         if (active && requestId === requestIdRef.current) {
@@ -175,7 +166,7 @@ export default function Home() {
       active = false;
       requestIdRef.current += 1;
     };
-  }, [isEnglish]);
+  }, []);
 
   const handleSearch = (event) => {
     event.preventDefault();
@@ -187,20 +178,12 @@ export default function Home() {
       (minimum !== null && (!Number.isFinite(minimum) || minimum < 0)) ||
       (maximum !== null && (!Number.isFinite(maximum) || maximum < 0))
     ) {
-      setSearchError(
-        isEnglish
-          ? "Please enter valid non-negative prices."
-          : "Fadlan geli qiime sax ah oo aan ka yarayn eber.",
-      );
+setSearchErrorKey("home.invalidPrice");
       return;
     }
 
     if (minimum !== null && maximum !== null && minimum > maximum) {
-      setSearchError(
-        isEnglish
-          ? "Minimum price cannot be greater than maximum price."
-          : "Qiimaha ugu yar kama badnaan karo qiimaha ugu badan.",
-      );
+setSearchErrorKey("home.minGreaterMax");
       return;
     }
 
@@ -219,6 +202,8 @@ export default function Home() {
     } else if (tab === "sale_house") {
       updated.listingType = "sale";
       updated.propertyCategory = "house";
+    } else if (tab === "sale") {
+      updated.listingType = "sale";
     } else if (tab === "land") {
       updated.propertyCategory = "land";
     }
@@ -232,7 +217,7 @@ export default function Home() {
     setFilters(EMPTY_FILTERS);
     setActiveQuickTab("all");
     setCurrentPage(1);
-    setSearchError("");
+    setSearchErrorKey("");
     fetchProperties(EMPTY_FILTERS, 1);
   };
 
@@ -286,9 +271,7 @@ export default function Home() {
             </div>
 
             <h1 className="mb-6 text-3xl leading-tight font-extrabold tracking-tight sm:text-5xl lg:text-6xl">
-              {isEnglish
-                ? "Find Your Future Home or Land with"
-                : "Ka Hel Hantiraad Hoygaaga ama Dhulkaaga"}{" "}
+{t("home.titleLead")}{" "}
               <span className="text-brand-gold">Hantiraad</span>
             </h1>
 
@@ -352,8 +335,8 @@ export default function Home() {
                 min="0"
                 max="100000000000"
                 step="any"
-                placeholder={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
-                aria-label={isEnglish ? "Minimum Price" : "Qiimaha ugu yar"}
+                placeholder={t("home.minPrice")}
+                aria-label={t("home.minPrice")}
                 className={inputClassName}
                 value={filters.minPrice}
                 onChange={(event) =>
@@ -390,12 +373,12 @@ export default function Home() {
             </button>
           </form>
 
-          {searchError && (
+          {searchErrorKey && (
             <p
               className="mx-auto mt-4 max-w-6xl rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-left text-sm font-medium text-red-700"
               role="alert"
             >
-              {searchError}
+              {t(searchErrorKey)}
             </p>
           )}
         </div>
@@ -490,6 +473,15 @@ export default function Home() {
 
             <button
               type="button"
+              onClick={() => handleQuickTab("sale")}
+              className={quickTabClass("sale")}
+            >
+              <Building2 className="h-4 w-4" />
+              {t("home.saleAllProperties")}
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleQuickTab("land")}
               className={quickTabClass("land", "bg-brand-gold")}
             >
@@ -514,9 +506,7 @@ export default function Home() {
         {loading ? (
           <div
             className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3"
-            aria-label={
-              isEnglish ? "Loading properties" : "Hantida ayaa la soo rarayaa"
-            }
+aria-label={t("home.loadingProperties")}
             aria-busy="true"
           >
             {[1, 2, 3, 4, 5, 6].map((number) => (
@@ -572,7 +562,7 @@ export default function Home() {
             {totalPages > 1 && (
               <nav
                 className="mt-12 flex flex-wrap items-center justify-center gap-2"
-                aria-label={isEnglish ? "Property pages" : "Bogagga hantida"}
+                aria-label={t("home.propertyPages")}
               >
                 <button
                   type="button"
@@ -581,15 +571,14 @@ export default function Home() {
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition duration-200 hover:border-brand-gold/50 hover:bg-brand-silver disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronLeft className="h-4 w-4" />
-                  {isEnglish ? "Previous" : "Hore"}
+                  {t("home.previous")}
                 </button>
 
                 <span
                   className="rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white"
                   aria-current="page"
                 >
-                  {isEnglish ? "Page" : "Bogga"} {currentPage}{" "}
-                  {isEnglish ? "of" : "ee"} {totalPages}
+{t("home.pageWord")} {currentPage} {t("home.ofWord")} {totalPages}
                 </span>
 
                 <button
@@ -598,7 +587,7 @@ export default function Home() {
                   disabled={currentPage >= totalPages || loading}
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition duration-200 hover:border-brand-gold/50 hover:bg-brand-silver disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {isEnglish ? "Next" : "Xiga"}
+                  {t("home.next")}
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </nav>

@@ -1,7 +1,41 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import API from "../api/axios";
+import {
+  createAgentProperty,
+  deleteAgentProperty,
+  fetchAgentPropertyVideo,
+  updateAgentProperty,
+  updateAgentPropertyAvailability,
+} from "../api/agentProperties.js";
+import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
+import AccountContextSelector from "../components/AccountContextSelector.jsx";
+import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
+import {
+  shouldLoadAgentAccountContexts,
+  useAgentAccountContext,
+} from "../hooks/useAgentAccountContext.js";
+import {
+  runRevisionGuardedMutation,
+} from "../utils/accountContextRevision.js";
 import { useLanguage } from "../context/useLanguage";
+import { useAuth } from "../context/useAuth.js";
+import { getApiErrorKey, getApiErrorMessage } from "../utils/localizedError";
+import {
+  getAgentDashboardMetricCards,
+  getCurrentAgentDashboardMetrics,
+  parseAgentDashboardData,
+} from "../utils/agentDashboardData";
+import { MAX_PROPERTY_IMAGES } from "../utils/propertyMediaLimits.js";
+import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
+import {
+  MAX_PROPERTY_VIDEO_SIZE,
+  validatePropertyVideo,
+} from "../utils/propertyVideo";
+import {
+  MAX_PROPERTY_DOCUMENTS,
+  validatePropertyDocumentSelection,
+} from "../utils/propertyDocuments";
 import {
   PlusCircle,
   Building2,
@@ -40,7 +74,6 @@ const INITIAL_FORM = {
   areaSize: "",
 };
 
-const MAX_IMAGES = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -120,7 +153,21 @@ const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-brand-navy outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-brand-gold focus:ring-2 focus:ring-brand-gold/20 disabled:cursor-not-allowed disabled:bg-slate-100";
 
 export default function AgentDashboard() {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
+  const { user } = useAuth();
+  const dashboardRole = user?.role;
+  const isGlobalAdmin = dashboardRole === "admin";
+  const accountContext = useAgentAccountContext({
+    enabled: shouldLoadAgentAccountContexts(dashboardRole),
+  });
+  const selectedAccount = accountContext.selectedAccount;
+  const maxImages = MAX_PROPERTY_IMAGES;
+  const videoEnabled = true;
+  const { selectAccount } = accountContext;
+  const accountContextRef = useRef(accountContext);
+  useEffect(() => {
+    accountContextRef.current = accountContext;
+  }, [accountContext]);
   const isEnglish = language === "en";
 
   const tr = useCallback(
@@ -128,15 +175,44 @@ export default function AgentDashboard() {
     [isEnglish],
   );
 
+  const trRef = useRef(tr);
+  useEffect(() => {
+    trRef.current = tr;
+  }, [tr]);
+
+  const toMessageState = useCallback(
+    (error, so, en) => ({ key: getApiErrorKey(error), error, so, en }),
+    [],
+  );
+
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (typeof message === "string") return message;
+    if (message.error) {
+      return getApiErrorMessage(message.error, t, isEnglish ? message.en : message.so);
+    }
+    if (message.key) return t(message.key);
+    return isEnglish ? message.en : message.so;
+  };
+
   const [activeTab, setActiveTab] = useState("add");
   const [myProperties, setMyProperties] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dataLoading, setDataLoading] = useState(true);
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [editingPropertyId, setEditingPropertyId] = useState(null);
   const [existingImages, setExistingImages] = useState([]);
   const [newImages, setNewImages] = useState([]);
+  const [existingDocuments, setExistingDocuments] = useState([]);
+  const [newDocuments, setNewDocuments] = useState([]);
+  const [removedDocumentIds, setRemovedDocumentIds] = useState([]);
+  const [existingVideo, setExistingVideo] = useState(null);
+  const [newVideo, setNewVideo] = useState(null);
+  const [removeExistingVideo, setRemoveExistingVideo] = useState(false);
+  const [savedVideoUrl, setSavedVideoUrl] = useState("");
+  const [videoLoading, setVideoLoading] = useState(false);
 
   const [uploading, setUploading] = useState(false);
   const [errors, setErrors] = useState({});
@@ -159,7 +235,8 @@ export default function AgentDashboard() {
 
   const [availabilityMessage, setAvailabilityMessage] = useState({
     type: "",
-    text: "",
+    so: "",
+    en: "",
   });
 
   const [notification, setNotification] = useState(null);
@@ -182,6 +259,10 @@ export default function AgentDashboard() {
       })),
     [newImages],
   );
+  const newVideoPreview = useMemo(
+    () => (newVideo ? URL.createObjectURL(newVideo) : ""),
+    [newVideo],
+  );
 
   useEffect(() => {
     return () => {
@@ -191,6 +272,10 @@ export default function AgentDashboard() {
     };
   }, [newImagePreviews]);
 
+  useEffect(() => () => {
+    if (newVideoPreview) URL.revokeObjectURL(newVideoPreview);
+  }, [newVideoPreview]);
+
   useEffect(() => {
     return () => {
       if (notificationTimerRef.current) {
@@ -199,9 +284,7 @@ export default function AgentDashboard() {
     };
   }, []);
 
-  const showNotification = useCallback((type, message) => {
-    setNotification({ type, message });
-
+  const scheduleNotificationClear = useCallback(() => {
     if (notificationTimerRef.current) {
       clearTimeout(notificationTimerRef.current);
     }
@@ -211,71 +294,179 @@ export default function AgentDashboard() {
     }, 5000);
   }, []);
 
+  const showNotification = useCallback(
+    (type, so, en) => {
+      setNotification({ type, so, en });
+      scheduleNotificationClear();
+    },
+    [scheduleNotificationClear],
+  );
+
+  const showErrorNotification = useCallback(
+    (type, error, so, en) => {
+      setNotification({ type, key: getApiErrorKey(error), error, so, en });
+      scheduleNotificationClear();
+    },
+    [scheduleNotificationClear],
+  );
+
   // LOAD DASHBOARD DATA
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (
+    accountId = accountContextRef.current.selectedAccountId,
+    revision = accountContextRef.current.revision,
+  ) => {
+    if (!accountId && !isGlobalAdmin) {
+      setDataLoading(false);
+      return;
+    }
     try {
-      const [propRes, inqRes] = await Promise.all([
-        API.get("/properties/agent/my-properties"),
-        API.get("/inquiries/agent"),
-      ]);
+      const { properties, inquiries: inquiryData, metrics: metricResponse } =
+        await fetchAgentDashboardData({ role: dashboardRole, accountId });
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
 
-      if (!isMountedRef.current) return;
+      if (
+        !isMountedRef.current ||
+        !isCurrentContext
+      ) return;
 
-      if (!Array.isArray(propRes.data) || !Array.isArray(inqRes.data)) {
+      const dashboardData = parseAgentDashboardData(properties, inquiryData, metricResponse);
+
+      if (!dashboardData) {
         throw new Error(
-          tr(
+          trRef.current(
             "Xogta dashboard-ka ma laha qaab sax ah.",
             "Dashboard data has an invalid format.",
           ),
         );
       }
 
-      setMyProperties(propRes.data);
-      setInquiries(inqRes.data);
+      setMyProperties(dashboardData.properties);
+      setInquiries(dashboardData.inquiries);
+      setDashboardMetrics({ accountId, revision, metrics: dashboardData.metrics });
       setPageError("");
     } catch (error) {
       console.error("Failed to load agent dashboard:", error);
 
-      if (isMountedRef.current) {
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
+      if (
+        isMountedRef.current &&
+        isCurrentContext
+      ) {
         setPageError(
-          error.response?.data?.message ||
-            error.message ||
-            tr(
-              "Xogta dashboard-ka lama soo heli karin.",
-              "Dashboard data could not be loaded.",
-            ),
+          toMessageState(
+            error,
+            "Xogta dashboard-ka lama soo heli karin.",
+            "Dashboard data could not be loaded.",
+          ),
         );
       }
     } finally {
-      if (isMountedRef.current) {
+      const currentContext = accountContextRef.current;
+      const isCurrentContext =
+        currentContext.revision === revision &&
+        (isGlobalAdmin
+          ? currentContext.selectedAccountId === null
+          : currentContext.selectedAccountId === accountId);
+      if (
+        isMountedRef.current &&
+        isCurrentContext
+      ) {
         setDataLoading(false);
       }
     }
-  }, [tr]);
+  }, [toMessageState, dashboardRole, isGlobalAdmin]);
 
   useEffect(() => {
     isMountedRef.current = true;
-
-    Promise.resolve().then(() => {
-      if (isMountedRef.current) {
-        loadData();
-      }
-    });
-
     return () => {
       isMountedRef.current = false;
     };
-  }, [loadData]);
+  }, []);
 
   // FORM RESET
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     setForm(INITIAL_FORM);
     setEditingPropertyId(null);
     setExistingImages([]);
     setNewImages([]);
+    setExistingDocuments([]);
+    setNewDocuments([]);
+    setRemovedDocumentIds([]);
+    setExistingVideo(null);
+    setNewVideo(null);
+    setRemoveExistingVideo(false);
+    setSavedVideoUrl("");
+    setVideoLoading(false);
     setErrors({});
+  }, []);
+
+  useEffect(() => {
+    if (accountContext.loading) return;
+
+    if (!accountContext.selectedAccount && !isGlobalAdmin) {
+      Promise.resolve().then(() => {
+        if (isMountedRef.current) setDataLoading(false);
+      });
+      return;
+    }
+
+    Promise.resolve().then(() => {
+      loadData(accountContext.selectedAccount?._id || null, accountContext.revision);
+    });
+  }, [
+    accountContext.loading,
+    accountContext.selectedAccount,
+    accountContext.revision,
+    loadData,
+    isGlobalAdmin,
+  ]);
+
+  const handleAccountSelect = useCallback((accountId) => {
+    if (accountId === accountContextRef.current.selectedAccountId) return;
+    const nextAccount = accountContextRef.current.accounts.find(
+      (account) => account._id === accountId,
+    );
+    if (!nextAccount || nextAccount.status !== "active") {
+      selectAccount(accountId);
+      return;
+    }
+    accountContextRef.current = {
+      ...accountContextRef.current,
+      selectedAccountId: accountId,
+      revision: accountContextRef.current.revision + 1,
+      scopedData: {},
+    };
+    setMyProperties([]);
+    setInquiries([]);
+    setDashboardMetrics(null);
+    setPageError("");
+    setAvailabilityMessage({ type: "", so: "", en: "" });
+    setProcessingAvailabilityIds(new Set());
+    setProcessingDeleteIds(new Set());
+    setUploading(false);
+    submitLockRef.current = null;
+    availabilityLocksRef.current.clear();
+    deleteLocksRef.current.clear();
+    setDataLoading(true);
+    resetForm();
+    selectAccount(accountId);
+  }, [selectAccount, resetForm]);
+
+  const refreshAgentAccountContexts = async (preferredAccountId) => {
+    await accountContext.reload();
+    if (preferredAccountId) accountContext.selectAccount(preferredAccountId);
   };
 
   // FORM VALIDATION
@@ -361,10 +552,10 @@ export default function AgentDashboard() {
       );
     }
 
-    if (totalImages > MAX_IMAGES) {
+    if (totalImages > maxImages) {
       newErrors.images = tr(
-        "Ugu badnaan 5 sawir ayaa la oggol yahay.",
-        "A maximum of 5 images is allowed.",
+        `Qorshaha akoonkan wuxuu oggol yahay ugu badnaan ${maxImages} sawir.`,
+        `A property can have up to ${maxImages} images.`,
       );
     }
 
@@ -392,12 +583,16 @@ export default function AgentDashboard() {
       ...current,
       propertyCategory: category,
       listingType: category === "land" ? "sale" : current.listingType,
+      bedrooms: category === "land" ? "" : current.bedrooms,
+      bathrooms: category === "land" ? "" : current.bathrooms,
     }));
 
     setErrors((current) => ({
       ...current,
       propertyCategory: null,
       listingType: null,
+      bedrooms: null,
+      bathrooms: null,
     }));
   };
 
@@ -410,14 +605,14 @@ export default function AgentDashboard() {
     if (selectedFiles.length === 0) return;
 
     const remainingSlots =
-      MAX_IMAGES - existingImages.length - newImages.length;
+      maxImages - existingImages.length - newImages.length;
 
     if (remainingSlots <= 0) {
       setErrors((current) => ({
         ...current,
         images: tr(
-          "Waxaad gaartay xadka 5 sawir.",
-          "You have reached the 5-image limit.",
+          `Waxaad gaartay xadka ${maxImages} sawir ee qorshahaaga hadda.`,
+          `A property can have up to ${maxImages} images.`,
         ),
       }));
       return;
@@ -471,8 +666,8 @@ export default function AgentDashboard() {
     if (exceededLimit) {
       messages.push(
         tr(
-          "Qaar ka mid ah sawirrada lama darin sababtoo ah xadka guud waa 5.",
-          "Some images were not added because the total limit is 5.",
+          `Qaar ka mid ah sawirrada lama darin sababtoo ah xadka guud waa ${maxImages}.`,
+          `Some images were not added because the total limit is ${maxImages}.`,
         ),
       );
     }
@@ -499,9 +694,57 @@ export default function AgentDashboard() {
     setErrors((current) => ({ ...current, images: null }));
   };
 
+  const handleDocumentChange = (event) => {
+    const selectedFiles = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!selectedFiles.length) return;
+    const result = validatePropertyDocumentSelection(
+      selectedFiles,
+      existingDocuments.length + newDocuments.length,
+    );
+    if (result.files.length) setNewDocuments((current) => [...current, ...result.files]);
+    const messages = [];
+    if (result.invalidTypes.length) messages.push(tr("Dukumentiyada waa inay noqdaan PDF, JPG ama PNG.", "Documents must be PDF, JPG or PNG files."));
+    if (result.oversized.length) messages.push(tr("Dukumenti kasta waa inuu ka yar yahay 10MB.", "Each document must be 10MB or smaller."));
+    if (result.exceededLimit) messages.push(tr("Ugu badnaan 5 dukumenti ayaa la oggol yahay.", "A maximum of 5 documents is allowed."));
+    setErrors((current) => ({ ...current, documents: messages.length ? messages.join(" ") : null }));
+  };
+
+  const removeNewDocument = (index) => {
+    setNewDocuments((current) => current.filter((_, currentIndex) => currentIndex !== index));
+  };
+
+  const removeExistingDocument = (document) => {
+    setExistingDocuments((current) => current.filter((item) => item.documentId !== document.documentId));
+    setRemovedDocumentIds((current) => [...current, document.documentId]);
+  };
+
+  const handleVideoChange = (event) => {
+    const selectedFile = event.target.files?.[0];
+    event.target.value = "";
+    if (!selectedFile) return;
+    const validation = validatePropertyVideo(selectedFile);
+    if (!validation.valid) {
+      setErrors((current) => ({
+        ...current,
+        video: validation.error === "size"
+          ? tr("Fiidiyowgu kama badnaan karo 50MB.", "Video must be 50MB or smaller.")
+          : tr("Isticmaal fiidiyow MP4 ama QuickTime oo sax ah.", "Choose a valid MP4 or QuickTime video."),
+      }));
+      return;
+    }
+    setNewVideo(selectedFile);
+    setRemoveExistingVideo(false);
+    setErrors((current) => ({ ...current, video: null }));
+  };
+
+  const removeNewVideo = () => setNewVideo(null);
+
   // EDIT PROPERTY
 
-  const startEditing = (property) => {
+  const startEditing = async (property) => {
+    const accountId = accountContextRef.current.selectedAccountId;
+    const revision = accountContextRef.current.revision;
     const images = Array.isArray(property.images) ? property.images : [];
     const publicIds = Array.isArray(property.imagePublicIds)
       ? property.imagePublicIds
@@ -515,6 +758,15 @@ export default function AgentDashboard() {
 
     setExistingImages(mappedImages);
     setNewImages([]);
+    setExistingDocuments(Array.isArray(property.documents) ? property.documents : []);
+    setNewDocuments([]);
+    setRemovedDocumentIds([]);
+    setExistingVideo(property.video || null);
+    setNewVideo(null);
+    setRemoveExistingVideo(false);
+    setSavedVideoUrl("");
+
+    const isLand = property.propertyCategory === "land";
 
     setForm({
       title: property.title || "",
@@ -524,14 +776,43 @@ export default function AgentDashboard() {
       propertyCategory: property.propertyCategory || "house",
       district: property.location?.district || "",
       landmark: property.location?.landmark || "",
-      bedrooms: String(property.specifications?.bedrooms ?? ""),
-      bathrooms: String(property.specifications?.bathrooms ?? ""),
+      bedrooms: isLand ? "" : String(property.specifications?.bedrooms ?? ""),
+      bathrooms: isLand
+        ? ""
+        : String(property.specifications?.bathrooms ?? ""),
       areaSize: property.specifications?.areaSize || "",
     });
 
     setEditingPropertyId(property._id);
     setErrors({});
     setActiveTab("add");
+
+    if (property.video?.videoId) {
+      setVideoLoading(true);
+      try {
+        const { data } = await fetchAgentPropertyVideo(
+          dashboardRole,
+          accountId,
+          property._id,
+        );
+        if (
+          isMountedRef.current &&
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) setSavedVideoUrl(data.url || "");
+      } catch (error) {
+        if (
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) showErrorNotification("error", error, "Fiidiyowga lama soo bandhigi karin.", "The current video could not be previewed.");
+      } finally {
+        if (
+          isMountedRef.current &&
+          accountContextRef.current.selectedAccountId === accountId &&
+          accountContextRef.current.revision === revision
+        ) setVideoLoading(false);
+      }
+    }
 
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -543,96 +824,96 @@ export default function AgentDashboard() {
 
     if (submitLockRef.current || !validateForm()) return;
 
-    submitLockRef.current = true;
+    const submissionToken = Symbol("property-submission");
+    submitLockRef.current = submissionToken;
     setUploading(true);
 
-    try {
-      const formData = new FormData();
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: async ({ accountId }) => {
+        const formData = new FormData();
 
-      formData.append("title", form.title.trim());
-      formData.append("description", form.description.trim());
-      formData.append("price", form.price);
-      formData.append("listingType", form.listingType);
-      formData.append("propertyCategory", form.propertyCategory);
-
-      formData.append(
-        "location",
-        JSON.stringify({
-          district: form.district.trim(),
-          landmark: form.landmark.trim(),
-        }),
-      );
-
-      formData.append(
-        "specifications",
-        JSON.stringify({
-          bedrooms: Number(form.bedrooms) || 0,
-          bathrooms: Number(form.bathrooms) || 0,
-          areaSize: form.areaSize.trim(),
-        }),
-      );
-
-      if (isEditing) {
-        const retainedPublicIds = existingImages
-          .filter((image) => image.publicId)
-          .map((image) => image.publicId);
+        formData.append("title", form.title.trim());
+        formData.append("description", form.description.trim());
+        formData.append("price", form.price);
+        formData.append("listingType", form.listingType);
+        formData.append("propertyCategory", form.propertyCategory);
 
         formData.append(
-          "keepImagePublicIds",
-          JSON.stringify(retainedPublicIds),
+          "location",
+          JSON.stringify({
+            district: form.district.trim(),
+            landmark: form.landmark.trim(),
+          }),
         );
-      }
 
-      newImages.forEach((file) => {
-        formData.append("images", file);
-      });
+        const isLand = form.propertyCategory === "land";
+        formData.append(
+          "specifications",
+          JSON.stringify({
+            bedrooms: isLand ? 0 : Number(form.bedrooms) || 0,
+            bathrooms: isLand ? 0 : Number(form.bathrooms) || 0,
+            areaSize: form.areaSize.trim(),
+          }),
+        );
 
-      if (isEditing) {
-        await API.put(`/properties/${editingPropertyId}`, formData);
+        if (isEditing) {
+          const retainedPublicIds = existingImages
+            .filter((image) => image.publicId)
+            .map((image) => image.publicId);
+          formData.append("keepImagePublicIds", JSON.stringify(retainedPublicIds));
+          if (removedDocumentIds.length) {
+            formData.append("removeDocumentIds", JSON.stringify(removedDocumentIds));
+          }
+        }
 
+        newImages.forEach((file) => formData.append("images", file));
+        newDocuments.forEach((file) => formData.append("documents", file));
+        if (newVideo) formData.append("video", newVideo);
+        else if (isEditing && removeExistingVideo) formData.append("removeVideo", "true");
+
+        if (isEditing) {
+          return updateAgentProperty(
+            dashboardRole,
+            accountId,
+            editingPropertyId,
+            formData,
+          );
+        }
+        return createAgentProperty(dashboardRole, accountId, formData);
+      },
+      onSuccess: (_response, snapshot) => {
+        if (!isMountedRef.current) return;
         showNotification(
           "success",
-          tr(
-            "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka.",
-            "Property updated successfully. It is waiting for admin approval.",
-          ),
+          isEditing
+            ? "Hantida waa la cusboonaysiiyay. Waxay sugaysaa ansixinta Admin-ka."
+            : "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
+          isEditing
+            ? "Property updated successfully. It is waiting for admin approval."
+            : "Your property was submitted successfully! It is waiting for admin approval.",
         );
-      } else {
-        await API.post("/properties", formData);
-
-        showNotification(
-          "success",
-          tr(
-            "Hantidaada si guul leh ayaa loo diray! Waxay sugaysaa ansixinta Admin-ka.",
-            "Your property was submitted successfully! It is waiting for admin approval.",
-          ),
-        );
-      }
-
-      resetForm();
-      await loadData();
-
-      if (isMountedRef.current) {
+        resetForm();
+        void loadData(snapshot.accountId, snapshot.revision);
         setActiveTab("list");
-      }
-    } catch (error) {
-      console.error("Property submission failed:", error);
-
-      showNotification(
-        "error",
-        error.response?.data?.message ||
-          tr(
-            "Khalad ayaa dhacay. Fadlan mar kale isku day.",
-            "Something went wrong. Please try again.",
-          ),
-      );
-    } finally {
-      submitLockRef.current = false;
-
-      if (isMountedRef.current) {
-        setUploading(false);
-      }
-    }
+      },
+      onError: (error) => {
+        if (!isMountedRef.current) return;
+        console.error("Property submission failed:", error);
+        showErrorNotification(
+          "error",
+          error,
+          "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+          "Something went wrong. Please try again.",
+        );
+      },
+      onFinally: ({ current }) => {
+        if (submitLockRef.current === submissionToken) {
+          submitLockRef.current = null;
+        }
+        if (current && isMountedRef.current) setUploading(false);
+      },
+    });
   };
 
   // DELETE PROPERTY
@@ -643,47 +924,52 @@ export default function AgentDashboard() {
     deleteLocksRef.current.add(id);
     setProcessingDeleteIds((current) => new Set(current).add(id));
 
-    try {
-      await API.delete(`/properties/${id}`);
-      await loadData();
-
-      if (isMountedRef.current) {
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: ({ accountId }) =>
+        deleteAgentProperty(dashboardRole, accountId, id),
+      onSuccess: (_response, snapshot) => {
+        if (!isMountedRef.current) return;
+        void loadData(snapshot.accountId, snapshot.revision);
         showNotification(
           "success",
-          tr(
-            "Hantida si guul leh ayaa loo tirtiray.",
-            "Property deleted successfully.",
-          ),
+          "Hantida si guul leh ayaa loo tirtiray.",
+          "Property deleted successfully.",
         );
-      }
-    } catch (error) {
-      showNotification(
-        "error",
-        error.response?.data?.message ||
-          tr(
-            "Hantida lama tirtiri karin.",
-            "The property could not be deleted.",
-          ),
-      );
-    } finally {
-      deleteLocksRef.current.delete(id);
+      },
+      onError: (error) => {
+        if (!isMountedRef.current) return;
+        showErrorNotification(
+          "error",
+          error,
+          "Hantida lama tirtiri karin.",
+          "The property could not be deleted.",
+        );
+      },
+      onFinally: ({ current }) => {
+        deleteLocksRef.current.delete(id);
 
-      if (isMountedRef.current) {
-        setProcessingDeleteIds((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
-        });
-      }
-    }
+        if (current && isMountedRef.current) {
+          setProcessingDeleteIds((current) => {
+            const next = new Set(current);
+            next.delete(id);
+            return next;
+          });
+        }
+      },
+    });
   };
 
   // UPDATE PROPERTY AVAILABILITY
 
   const handleAvailabilityChange = async (property, availability) => {
     const id = property._id;
+    if (!isGlobalAdmin && !accountContextRef.current.selectedAccountId) return;
+    const availabilityControl = getAgentAvailabilityControl(property);
 
     if (
+      availabilityControl.disabled ||
+      !availabilityControl.values.includes(availability) ||
       property.availability === availability ||
       availabilityLocksRef.current.has(id)
     ) {
@@ -693,58 +979,67 @@ export default function AgentDashboard() {
     availabilityLocksRef.current.add(id);
     setProcessingAvailabilityIds((current) => new Set(current).add(id));
 
-    setAvailabilityMessage({ type: "", text: "" });
+    setAvailabilityMessage({ type: "", so: "", en: "" });
 
-    try {
-      const response = await API.patch(`/properties/${id}/availability`, {
-        availability,
-      });
-
-      const updatedAvailability =
-        response.data.property?.availability || availability;
-
-      setMyProperties((currentProperties) =>
-        currentProperties.map((currentProperty) =>
-          currentProperty._id === id
-            ? { ...currentProperty, availability: updatedAvailability }
-            : currentProperty,
+    await runRevisionGuardedMutation({
+      contextRef: accountContextRef,
+      task: ({ accountId }) =>
+        updateAgentPropertyAvailability(
+          dashboardRole,
+          accountId,
+          id,
+          availability,
         ),
-      );
+      onSuccess: (response) => {
+        const updatedAvailability =
+          response.data.property?.availability || availability;
 
-      const availabilityLabel = {
-        available: tr("La heli karo", "Available"),
-        rented: tr("La kireeyay", "Rented"),
-        sold: tr("La iibiyay", "Sold"),
-      };
+        setMyProperties((currentProperties) =>
+          currentProperties.map((currentProperty) =>
+            currentProperty._id === id
+              ? { ...currentProperty, availability: updatedAvailability }
+              : currentProperty,
+          ),
+        );
 
-      setAvailabilityMessage({
-        type: "success",
-        text: tr(
-          `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${availabilityLabel[availability] || availability}".`,
-          `"${property.title}" availability was successfully changed to "${availabilityLabel[availability] || availability}".`,
-        ),
-      });
-    } catch (error) {
-      setAvailabilityMessage({
-        type: "error",
-        text:
-          error.response?.data?.message ||
-          tr(
+        const soLabel = {
+          available: "La heli karo",
+          rented: "La kireeyay",
+          sold: "La iibiyay",
+        };
+        const enLabel = {
+          available: "Available",
+          rented: "Rented",
+          sold: "Sold",
+        };
+
+        setAvailabilityMessage({
+          type: "success",
+          so: `Xaaladda "${property.title}" si guul leh ayaa loogu beddelay "${soLabel[availability] || availability}".`,
+          en: `"${property.title}" availability was successfully changed to "${enLabel[availability] || availability}".`,
+        });
+      },
+      onError: (error) => {
+        setAvailabilityMessage({
+          type: "error",
+          ...toMessageState(
+            error,
             "Xaaladda hantida lama beddeli karin. Fadlan mar kale isku day.",
             "Property availability could not be updated. Please try again.",
           ),
-      });
-    } finally {
-      availabilityLocksRef.current.delete(id);
-
-      if (isMountedRef.current) {
-        setProcessingAvailabilityIds((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
         });
-      }
-    }
+      },
+      onFinally: ({ current }) => {
+        availabilityLocksRef.current.delete(id);
+        if (current && isMountedRef.current) {
+          setProcessingAvailabilityIds((currentIds) => {
+            const next = new Set(currentIds);
+            next.delete(id);
+            return next;
+          });
+        }
+      },
+    });
   };
 
   // UPDATE INQUIRY STATUS
@@ -769,22 +1064,22 @@ export default function AgentDashboard() {
 
       setInquiryActionSuccess(
         status === "contacted"
-          ? tr(
-              "Codsiga waxaa loo beddelay in lala xiriiray macmiilka.",
-              "Inquiry status changed to contacted.",
-            )
-          : tr(
-              "Codsiga si guul leh ayaa loo xiray.",
-              "Inquiry closed successfully.",
-            ),
+          ? {
+              so: "Codsiga waxaa loo beddelay in lala xiriiray macmiilka.",
+              en: "Inquiry status changed to contacted.",
+            }
+          : {
+              so: "Codsiga si guul leh ayaa loo xiray.",
+              en: "Inquiry closed successfully.",
+            },
       );
     } catch (error) {
       setInquiryActionError(
-        error.response?.data?.message ||
-          tr(
-            "Xaaladda codsiga lama beddeli karin.",
-            "Inquiry status could not be updated.",
-          ),
+        toMessageState(
+          error,
+          "Xaaladda codsiga lama beddeli karin.",
+          "Inquiry status could not be updated.",
+        ),
       );
     } finally {
       inquiryLocksRef.current.delete(id);
@@ -825,6 +1120,15 @@ export default function AgentDashboard() {
     (property) => property.availability === "available",
   ).length;
 
+  const currentDashboardMetrics = isGlobalAdmin
+    ? null
+    : getCurrentAgentDashboardMetrics(
+        dashboardMetrics,
+        selectedAccount?._id,
+        accountContext.revision,
+      );
+  const dashboardMetricCards = getAgentDashboardMetricCards(currentDashboardMetrics, selectedAccount?.role);
+
   const menuItems = [
     {
       id: "add",
@@ -844,6 +1148,13 @@ export default function AgentDashboard() {
       icon: MessageSquare,
       badge: pendingInquiries,
     },
+    ...(dashboardRole === "agent"
+      ? [{
+          id: "agency",
+          label: tr("Hay’adda", "Agency"),
+          icon: Building2,
+        }]
+      : []),
   ];
 
   const getStatusLabel = (status) => {
@@ -884,6 +1195,17 @@ export default function AgentDashboard() {
       setActiveTab={changeTab}
     >
       <div className="space-y-6">
+        {!isGlobalAdmin && (
+          <AccountContextSelector
+            accounts={accountContext.accounts}
+            selectedAccountId={accountContext.selectedAccountId}
+            onSelect={handleAccountSelect}
+            loading={accountContext.loading}
+            error={accountContext.error}
+            errorKey={accountContext.errorKey}
+          />
+        )}
+
         {/* NOTIFICATION */}
         {notification && (
           <div
@@ -901,7 +1223,7 @@ export default function AgentDashboard() {
             )}
 
             <p className="flex-1 text-sm font-medium leading-6">
-              {notification.message}
+              {renderMessage(notification)}
             </p>
 
             <button
@@ -929,7 +1251,7 @@ export default function AgentDashboard() {
                   "Dashboard data unavailable",
                 )}
               </p>
-              <p className="mt-1 leading-6">{pageError}</p>
+              <p className="mt-1 leading-6">{renderMessage(pageError)}</p>
             </div>
             <button
               type="button"
@@ -954,7 +1276,7 @@ export default function AgentDashboard() {
             <div>
               <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-brand-gold/30 bg-brand-gold/10 px-3 py-1.5 text-xs font-semibold text-brand-gold">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                HantiRaad Agent Portal
+                {tr("Bogga Dilaalka HantiRaad", "HantiRaad Agent Portal")}
               </div>
 
               <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
@@ -990,44 +1312,31 @@ export default function AgentDashboard() {
         </section>
 
         {/* SUMMARY CARDS */}
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <SummaryCard
-            icon={Building2}
-            label={tr("Wadarta Hantida", "Total Properties")}
-            value={myProperties.length}
-            description={tr(
-              "Hantida aad diiwaangelisay",
-              "Your listed properties",
-            )}
-          />
-          <SummaryCard
-            icon={ShieldCheck}
-            label={tr("La Ansixiyay", "Approved")}
-            value={approvedProperties}
-            description={tr(
-              "Hanti diyaar u ah macaamiisha",
-              "Approved listings",
-            )}
-          />
-          <SummaryCard
-            icon={Clock}
-            label={tr("Sugaya Ansixinta", "Pending Approval")}
-            value={pendingProperties}
-            description={tr(
-              "Sugaya dib-u-eegista Admin-ka",
-              "Awaiting admin review",
-            )}
-          />
-          <SummaryCard
-            icon={MessageSquare}
-            label={tr("Codsiyada Sugaya", "Pending Inquiries")}
-            value={pendingInquiries}
-            description={tr(
-              "Fariimaha u baahan jawaab",
-              "Messages awaiting a response",
-            )}
-          />
-        </section>
+        {isGlobalAdmin ? (
+          <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <SummaryCard icon={Building2} label={tr("Wadarta Hantida", "Total Properties")} value={myProperties.length} description={tr("Hantida aad diiwaangelisay", "Your listed properties")} />
+            <SummaryCard icon={ShieldCheck} label={tr("La Ansixiyay", "Approved")} value={approvedProperties} description={tr("Hanti diyaar u ah macaamiisha", "Approved listings")} />
+            <SummaryCard icon={Clock} label={tr("Sugaya Ansixinta", "Pending Approval")} value={pendingProperties} description={tr("Sugaya dib-u-eegista Admin-ka", "Awaiting admin review")} />
+            <SummaryCard icon={MessageSquare} label={tr("Codsiyada Sugaya", "Pending Inquiries")} value={pendingInquiries} description={tr("Fariimaha u baahan jawaab", "Messages awaiting a response")} />
+          </section>
+        ) : currentDashboardMetrics ? (
+          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {dashboardMetricCards.map((card) => (
+              <SummaryCard
+                key={card.labelKey}
+                icon={Building2}
+                label={t(`agentDashboardMetrics.${card.labelKey}`)}
+                value={card.value}
+              />
+            ))}
+          </section>
+        ) : (
+          <section role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            {accountContext.loading || dataLoading
+              ? t("agentDashboardMetrics.loading")
+              : t("agentDashboardMetrics.metricsUnavailable")}
+          </section>
+        )}
 
         {/* QUICK STATUS */}
         {!dataLoading && (
@@ -1362,7 +1671,7 @@ export default function AgentDashboard() {
                           />
                           {image.legacy ? (
                             <span className="block bg-slate-50 px-2 py-1.5 text-center text-[10px] text-slate-500">
-                              Legacy image
+                              {tr("Sawir hore", "Legacy image")}
                             </span>
                           ) : (
                             <button
@@ -1405,7 +1714,7 @@ export default function AgentDashboard() {
                     </h3>
                   </div>
                   <span className="text-xs font-semibold text-slate-500">
-                    {existingImages.length + newImages.length}/{MAX_IMAGES}
+                    {existingImages.length + newImages.length}/{maxImages}
                   </span>
                 </div>
 
@@ -1415,7 +1724,7 @@ export default function AgentDashboard() {
                       ? "border-red-300 bg-red-50/50"
                       : "border-brand-gold/40 bg-brand-silver/40 hover:border-brand-gold hover:bg-brand-silver"
                   } ${
-                    existingImages.length + newImages.length >= MAX_IMAGES
+                    existingImages.length + newImages.length >= maxImages
                       ? "cursor-not-allowed opacity-60"
                       : ""
                   }`}
@@ -1424,14 +1733,10 @@ export default function AgentDashboard() {
                     <Upload className="h-6 w-6" />
                   </div>
                   <span className="text-sm font-bold text-brand-navy">
-                    {tr(
-                      "Guji halkan si aad u doorato sawirro",
-                      "Click to select property images",
-                    )}
+                    {tr("Guji halkan si aad u doorato sawirro", "Click to select property images")}
                   </span>
                   <span className="mt-1 text-xs leading-5 text-slate-500">
-                    JPG, PNG, WebP ·{" "}
-                    {tr("Ugu badnaan 5 sawir", "Maximum 5 images")} · 5MB
+                    JPG, PNG, WebP · {tr(`Ugu badnaan ${maxImages} sawir`, `Maximum ${maxImages} images`)} · 5MB
                   </span>
                   <input
                     type="file"
@@ -1440,7 +1745,7 @@ export default function AgentDashboard() {
                     className="hidden"
                     onChange={handleImageChange}
                     disabled={
-                      existingImages.length + newImages.length >= MAX_IMAGES
+                      existingImages.length + newImages.length >= maxImages
                     }
                   />
                 </label>
@@ -1484,6 +1789,57 @@ export default function AgentDashboard() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold text-brand-navy">{tr("Dukumentiyada Taageerada", "Supporting Documents")}</h3>
+                  <span className="text-xs font-semibold text-slate-500">{existingDocuments.length + newDocuments.length}/{MAX_PROPERTY_DOCUMENTS}</span>
+                </div>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
+                  <Upload className="mb-2 h-5 w-5 text-brand-navy" />
+                  <span className="text-sm font-bold text-brand-navy">{tr("Dooro dukumentiyo", "Select documents")}</span>
+                  <span className="mt-1 text-xs text-slate-500">PDF, JPG, PNG · {tr(`Ugu badnaan ${MAX_PROPERTY_DOCUMENTS} fayl, 10MB midkiiba`, `Up to ${MAX_PROPERTY_DOCUMENTS} files, 10MB each`)}</span>
+                  <input type="file" multiple accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={handleDocumentChange} disabled={existingDocuments.length + newDocuments.length >= MAX_PROPERTY_DOCUMENTS || uploading} />
+                </label>
+                {errors.documents && <p role="alert" className="mt-2 text-xs text-red-600">{errors.documents}</p>}
+                {(existingDocuments.length > 0 || newDocuments.length > 0) && <ul className="mt-3 space-y-2">
+                  {existingDocuments.map((document) => <li key={document.documentId} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                    <span className="truncate">{document.filename} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                    <button type="button" disabled={uploading} onClick={() => removeExistingDocument(document)} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </li>)}
+                  {newDocuments.map((document, index) => <li key={`${document.name}-${document.lastModified}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                    <span className="truncate">{document.name} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                    <button type="button" disabled={uploading} onClick={() => removeNewDocument(index)} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </li>)}
+                </ul>}
+                <p className="mt-2 text-xs text-slate-500">{tr("Dukumentiyada waxaa arki kara adiga iyo maamulka oo keliya.", "Documents are visible only to you and administrators.")}</p>
+              </div>
+
+              <div>
+                <h3 className="mb-3 text-sm font-bold text-brand-navy">{tr("Fiidiyowga Hantida", "Property Video")}</h3>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
+                  <Upload className="mb-2 h-5 w-5 text-brand-navy" />
+                  <span className="text-sm font-bold text-brand-navy">{existingVideo ? tr("Beddel Fiidiyowga", "Replace Video") : tr("Dooro Fiidiyow", "Select Video")}</span>
+                  <span className="mt-1 text-xs text-slate-500">MP4, QuickTime · {tr("Hal fiidiyow, ugu badnaan 50MB", "One video, up to 50MB")}</span>
+                  <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={handleVideoChange} disabled={uploading || !videoEnabled} />
+                </label>
+                {errors.video && <p role="alert" className="mt-2 text-xs text-red-600">{errors.video}</p>}
+                {existingVideo && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs">
+                  <span className="truncate">{existingVideo.filename} · {(existingVideo.size / (1024 * 1024)).toFixed(1)} MB · {tr("Fiidiyow jira", "Current video")}</span>
+                  {!removeExistingVideo ? <button type="button" disabled={uploading} onClick={() => { setRemoveExistingVideo(true); setSavedVideoUrl(""); setNewVideo(null); }} className="shrink-0 text-red-600">{tr("Tirtir fiidiyowga", "Delete video")}</button> : <button type="button" disabled={uploading} onClick={() => setRemoveExistingVideo(false)} className="shrink-0 text-emerald-700">{tr("Soo celi", "Keep video")}</button>}
+                </div>}
+                {newVideo && <div className="mt-3 rounded-lg border border-slate-200 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate">{newVideo.name} · {(newVideo.size / (1024 * 1024)).toFixed(1)} MB · {existingVideo ? tr("Beddel cusub", "Replacement") : tr("Fiidiyow cusub", "New video")}</span>
+                    <button type="button" disabled={uploading} onClick={removeNewVideo} className="shrink-0 text-red-600">{tr("Ka saar", "Remove")}</button>
+                  </div>
+                  <video src={newVideoPreview} controls playsInline className="max-h-64 w-full rounded-lg bg-black" />
+                </div>}
+                {!newVideo && existingVideo && !removeExistingVideo && <div className="mt-3">
+                  {videoLoading ? <p className="text-xs text-slate-500">{tr("Fiidiyowga waa la soo rarayaa...", "Loading video preview...")}</p> : savedVideoUrl ? <video src={savedVideoUrl} controls playsInline className="max-h-64 w-full rounded-lg bg-black" /> : <p className="text-xs text-slate-500">{tr("Fiidiyowga diyaar uma aha daawasho hadda.", "The video preview is currently unavailable.")}</p>}
+                </div>}
+                <p className="mt-2 text-xs text-slate-500">{tr(`Xadka fiidiyowgu waa ${Math.round(MAX_PROPERTY_VIDEO_SIZE / (1024 * 1024))}MB.`, `Video size limit: ${Math.round(MAX_PROPERTY_VIDEO_SIZE / (1024 * 1024))}MB.`)}</p>
               </div>
 
               <div className="h-px bg-slate-100" />
@@ -1569,7 +1925,7 @@ export default function AgentDashboard() {
         {/* MY PROPERTIES */}
         {activeTab === "list" && (
           <section className="space-y-4">
-            {availabilityMessage.text && (
+            {availabilityMessage.so && (
               <div
                 role={availabilityMessage.type === "error" ? "alert" : "status"}
                 className={`flex items-start gap-2 rounded-xl border p-4 text-sm leading-6 ${
@@ -1583,7 +1939,7 @@ export default function AgentDashboard() {
                 ) : (
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 )}
-                {availabilityMessage.text}
+                {renderMessage(availabilityMessage)}
               </div>
             )}
 
@@ -1689,7 +2045,7 @@ export default function AgentDashboard() {
                                     property.images?.[0] ||
                                     DEFAULT_PROPERTY_IMAGE
                                   }
-                                  alt={property.title || "Property"}
+                                  alt={property.title || tr("Hanti", "Property")}
                                   onError={(event) => {
                                     event.currentTarget.onerror = null;
                                     event.currentTarget.src =
@@ -1742,7 +2098,7 @@ export default function AgentDashboard() {
                                 value={property.availability || "available"}
                                 disabled={processingAvailabilityIds.has(
                                   property._id,
-                                )}
+                                ) || getAgentAvailabilityControl(property).disabled}
                                 onChange={(event) =>
                                   handleAvailabilityChange(
                                     property,
@@ -1752,18 +2108,36 @@ export default function AgentDashboard() {
                                 className="min-w-32 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
                                 aria-label={`${tr("Beddel xaaladda", "Change availability")} ${property.title}`}
                               >
-                                <option value="available">
-                                  {tr("La heli karo", "Available")}
-                                </option>
-                                {property.propertyCategory !== "land" && (
-                                  <option value="rented">
-                                    {tr("La kireeyay", "Rented")}
-                                  </option>
+                                {getAgentAvailabilityControl(property).values.map(
+                                  (value) => (
+                                    <option key={value} value={value}>
+                                      {value === "available"
+                                        ? tr("La heli karo", "Available")
+                                        : value === "rented"
+                                          ? tr("La kireeyay", "Rented")
+                                          : tr("La iibiyay", "Sold")}
+                                    </option>
+                                  ),
                                 )}
-                                <option value="sold">
-                                  {tr("La iibiyay", "Sold")}
-                                </option>
                               </select>
+                              {getAgentAvailabilityControl(property).reason && (
+                                <p className="mt-1 max-w-48 text-xs text-slate-500">
+                                  {getAgentAvailabilityControl(property).reason === "approval"
+                                    ? tr(
+                                        "Sug ansixinta maamulka ka hor intaadan beddelin xaaladda.",
+                                        "Wait for admin approval before changing availability.",
+                                      )
+                                    : getAgentAvailabilityControl(property).reason === "sold"
+                                      ? tr(
+                                          "Hanti la iibiyay dib looma furi karo.",
+                                          "Sold properties cannot be reopened.",
+                                        )
+                                      : tr(
+                                          "Xaaladdan kama waafaqsana nooca hantida.",
+                                          "This status does not match the property listing type.",
+                                        )}
+                                </p>
+                              )}
                               {processingAvailabilityIds.has(property._id) && (
                                 <p className="mt-1 text-xs text-brand-gold">
                                   {tr(
@@ -1816,7 +2190,7 @@ export default function AgentDashboard() {
                       <div className="flex gap-3 p-4">
                         <img
                           src={property.images?.[0] || DEFAULT_PROPERTY_IMAGE}
-                          alt={property.title || "Property"}
+                          alt={property.title || tr("Hanti", "Property")}
                           onError={(event) => {
                             event.currentTarget.onerror = null;
                             event.currentTarget.src = DEFAULT_PROPERTY_IMAGE;
@@ -1875,7 +2249,7 @@ export default function AgentDashboard() {
                             value={property.availability || "available"}
                             disabled={processingAvailabilityIds.has(
                               property._id,
-                            )}
+                            ) || getAgentAvailabilityControl(property).disabled}
                             onChange={(event) =>
                               handleAvailabilityChange(
                                 property,
@@ -1884,18 +2258,36 @@ export default function AgentDashboard() {
                             }
                             className="max-w-44 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-brand-navy outline-none focus:border-brand-gold disabled:opacity-50"
                           >
-                            <option value="available">
-                              {tr("La heli karo", "Available")}
-                            </option>
-                            {property.propertyCategory !== "land" && (
-                              <option value="rented">
-                                {tr("La kireeyay", "Rented")}
-                              </option>
+                            {getAgentAvailabilityControl(property).values.map(
+                              (value) => (
+                                <option key={value} value={value}>
+                                  {value === "available"
+                                    ? tr("La heli karo", "Available")
+                                    : value === "rented"
+                                      ? tr("La kireeyay", "Rented")
+                                      : tr("La iibiyay", "Sold")}
+                                </option>
+                              ),
                             )}
-                            <option value="sold">
-                              {tr("La iibiyay", "Sold")}
-                            </option>
                           </select>
+                          {getAgentAvailabilityControl(property).reason && (
+                            <p className="w-full text-xs text-slate-500">
+                              {getAgentAvailabilityControl(property).reason === "approval"
+                                ? tr(
+                                    "Sug ansixinta maamulka ka hor intaadan beddelin xaaladda.",
+                                    "Wait for admin approval before changing availability.",
+                                  )
+                                : getAgentAvailabilityControl(property).reason === "sold"
+                                  ? tr(
+                                      "Hanti la iibiyay dib looma furi karo.",
+                                      "Sold properties cannot be reopened.",
+                                    )
+                                  : tr(
+                                      "Xaaladdan kama waafaqsana nooca hantida.",
+                                      "This status does not match the property listing type.",
+                                    )}
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex gap-2 border-t border-slate-100 pt-3">
@@ -1935,7 +2327,7 @@ export default function AgentDashboard() {
                 className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                {inquiryActionError}
+                {renderMessage(inquiryActionError)}
               </div>
             )}
 
@@ -1945,7 +2337,7 @@ export default function AgentDashboard() {
                 className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
               >
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                {inquiryActionSuccess}
+                {renderMessage(inquiryActionSuccess)}
               </div>
             )}
 
@@ -2028,7 +2420,7 @@ export default function AgentDashboard() {
                               </div>
                               <div>
                                 <p className="font-bold text-brand-navy">
-                                  {inquiry.user?.name || "Customer"}
+                                  {inquiry.user?.name || tr("Macmiil", "Customer")}
                                 </p>
                                 <p className="text-xs text-slate-500">
                                   {inquiry.phone ||
@@ -2136,6 +2528,18 @@ export default function AgentDashboard() {
             )}
           </section>
         )}
+
+        {activeTab === "agency" && dashboardRole === "agent" && (
+          <AgencyWorkspace
+            account={accountContext.selectedAccount}
+            accountId={accountContext.selectedAccountId}
+            revision={accountContext.revision}
+            accounts={accountContext.accounts}
+            properties={myProperties}
+            onAccountContextChanged={refreshAgentAccountContexts}
+          />
+        )}
+
       </div>
 
       {/* DELETE CONFIRMATION MODAL */}

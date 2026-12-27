@@ -11,6 +11,8 @@ import API from "../api/axios";
 import DashboardLayout from "../components/DashboardLayout";
 import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
+import { getApiErrorKey } from "../utils/localizedError";
+import { getPropertyMedia } from "../utils/propertyVideo";
 
 import {
   LayoutDashboard,
@@ -27,14 +29,11 @@ import {
   AlertCircle,
   CheckCircle,
   MessageSquare,
-  Wallet,
 } from "lucide-react";
+import AdminVerificationPanel from "../components/AdminVerificationPanel.jsx";
 
 const AdminCharts = lazy(() => import("../components/AdminCharts"));
 
-const FinancialDashboard = lazy(
-  () => import("../components/FinancialDashboard"),
-);
 
 const createInitialProcessingState = () => ({
   properties: [],
@@ -43,9 +42,11 @@ const createInitialProcessingState = () => ({
   inquiries: [],
 });
 
+const emptyPagination = { page: 1, limit: 20, total: 0, totalPages: 0 };
+
 export default function AdminDashboard() {
   const { user: currentUser } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
 
   const isEnglish = language === "en";
   const tr = (somali, english) => (isEnglish ? english : somali);
@@ -55,6 +56,11 @@ export default function AdminDashboard() {
   const [properties, setProperties] = useState([]);
   const [users, setUsers] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [collectionPages, setCollectionPages] = useState({ properties: 1, users: 1, inquiries: 1 });
+  const [collectionPagination, setCollectionPagination] = useState({ properties: emptyPagination, users: emptyPagination, inquiries: emptyPagination });
+  const [collectionSummary, setCollectionSummary] = useState({ properties: {}, users: {}, inquiries: {} });
+  const [documentPreview, setDocumentPreview] = useState(null);
+  const [mediaPreview, setMediaPreview] = useState(null);
 
   const [processing, setProcessing] = useState(createInitialProcessingState);
 
@@ -76,6 +82,20 @@ export default function AdminDashboard() {
   const [userRoleFilter, setUserRoleFilter] = useState("all");
   const [userStatusFilter, setUserStatusFilter] = useState("all");
 
+  const changeCollectionPage = (collection, page) => setCollectionPages((previous) => ({ ...previous, [collection]: page }));
+  const renderPagination = (collection) => {
+    const meta = collectionPagination[collection];
+    return (
+      <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3 text-sm text-slate-600">
+        <span>{tr("Bogga", "Page")} {meta.page} / {Math.max(meta.totalPages, 1)} · {meta.total} {tr("diiwaan", "records")}</span>
+        <div className="flex gap-2">
+          <button type="button" disabled={meta.page <= 1} onClick={() => changeCollectionPage(collection, meta.page - 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Hore", "Previous")}</button>
+          <button type="button" disabled={meta.page >= meta.totalPages} onClick={() => changeCollectionPage(collection, meta.page + 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Xiga", "Next")}</button>
+        </div>
+      </div>
+    );
+  };
+
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [pageError, setPageError] = useState("");
@@ -85,13 +105,37 @@ export default function AdminDashboard() {
   const [rejectionReason, setRejectionReason] = useState("");
   const [rejectionError, setRejectionError] = useState("");
 
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
   const rejectionInputRef = useRef(null);
   const rejectionTriggerRef = useRef(null);
   const mountedRef = useRef(false);
 
-  const showMessage = useCallback((type, message) => {
-    setActionMessage({ type, message });
+  useEffect(() => () => {
+    if (documentPreview?.url) URL.revokeObjectURL(documentPreview.url);
+  }, [documentPreview]);
+
+  const showMessage = useCallback((type, so, en) => {
+    setActionMessage({ type, so, en });
   }, []);
+
+  const toMessageState = useCallback(
+    (error, so, en) => ({ key: getApiErrorKey(error), so, en }),
+    [],
+  );
+
+  const showErrorMessage = useCallback(
+    (type, error, so, en) => {
+      setActionMessage({ type, key: getApiErrorKey(error), so, en });
+    },
+    [],
+  );
+
+  const renderMessage = (message) => {
+    if (!message) return "";
+    if (message.key) return t(message.key);
+    return isEnglish ? message.en : message.so;
+  };
 
   const setProcessingItem = useCallback((type, id, isProcessing) => {
     const locks = processingLocksRef.current[type];
@@ -116,15 +160,17 @@ export default function AdminDashboard() {
   // Load all admin dashboard data from one source.
   const loadAdminData = useCallback(async () => {
     const [propRes, userRes, inquiryRes] = await Promise.all([
-      API.get("/properties/admin/all"),
-      API.get("/auth/users"),
-      API.get("/inquiries/agent"),
+      API.get("/properties/admin/all", { params: { page: collectionPages.properties, limit: 20, search: searchTerm, status: statusFilter === "all" ? undefined : statusFilter } }),
+      API.get("/auth/users", { params: { page: collectionPages.users, limit: 20, search: userSearch, role: userRoleFilter === "all" ? undefined : userRoleFilter, status: userStatusFilter === "all" ? undefined : userStatusFilter } }),
+      API.get("/inquiries/agent", { params: { page: collectionPages.inquiries, limit: 20, status: inquiryFilter === "all" ? undefined : inquiryFilter } }),
     ]);
 
-    setProperties(Array.isArray(propRes.data) ? propRes.data : []);
-    setUsers(Array.isArray(userRes.data) ? userRes.data : []);
-    setInquiries(Array.isArray(inquiryRes.data) ? inquiryRes.data : []);
-  }, []);
+    setProperties(propRes.data.properties || []);
+    setUsers(userRes.data.users || []);
+    setInquiries(inquiryRes.data.inquiries || []);
+    setCollectionPagination({ properties: propRes.data.pagination, users: userRes.data.pagination, inquiries: inquiryRes.data.pagination });
+    setCollectionSummary({ properties: propRes.data.summary || {}, users: userRes.data.summary || {}, inquiries: inquiryRes.data.summary || {} });
+  }, [collectionPages, searchTerm, statusFilter, userSearch, userRoleFilter, userStatusFilter, inquiryFilter]);
 
   // Initial data loading.
   useEffect(() => {
@@ -140,8 +186,11 @@ export default function AdminDashboard() {
         if (!isActive) return;
 
         setPageError(
-          error.response?.data?.message ||
+          toMessageState(
+            error,
             "Dashboard-ka lama soo gelin karin. Fadlan isku day mar kale.",
+            "The dashboard could not be loaded. Please try again.",
+          ),
         );
       } finally {
         if (isActive) {
@@ -155,7 +204,7 @@ export default function AdminDashboard() {
     return () => {
       isActive = false;
     };
-  }, [loadAdminData]);
+  }, [loadAdminData, toMessageState]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -174,15 +223,17 @@ export default function AdminDashboard() {
       await loadAdminData();
       return true;
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Xogta lama cusboonaysiin karin.",
+        error,
+        "Xogta lama cusboonaysiin karin.",
+        "Data could not be refreshed.",
       );
       return false;
     } finally {
       setRefreshing(false);
     }
-  }, [loadAdminData, showMessage]);
+  }, [loadAdminData, showErrorMessage]);
 
   // Property moderation.
   const updateStatus = async (id, status, triggerElement) => {
@@ -202,16 +253,45 @@ export default function AdminDashboard() {
     try {
       await API.patch(`/properties/${id}/status`, { status });
 
-      showMessage("success", "Hantida si guul leh ayaa loo ansixiyay.");
+      showMessage(
+        "success",
+        "Hantida si guul leh ayaa loo ansixiyay.",
+        "Property approved successfully.",
+      );
 
       await refreshAdminData();
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Xaaladda hantida lama beddeli karin.",
+        error,
+        "Xaaladda hantida lama beddeli karin.",
+        "Property status could not be updated.",
       );
     } finally {
       setProcessingItem("properties", id, false);
+    }
+  };
+
+  const previewDocument = async (property, document) => {
+    setDocumentPreview((current) => {
+      if (current?.url) URL.revokeObjectURL(current.url);
+      return { loading: true, filename: document.filename };
+    });
+    try {
+      const response = await API.get(`/properties/documents/${property._id}/${document.documentId}`, { responseType: "blob" });
+      setDocumentPreview({ url: URL.createObjectURL(response.data), mimeType: document.mimeType, filename: document.filename });
+    } catch {
+      setDocumentPreview(null);
+      showMessage("error", "Dukumentiga lama furi karin. Fadlan mar kale isku day.", "The document could not be opened. Please try again.");
+    }
+  };
+
+  const previewPropertyVideo = async (property) => {
+    try {
+      const { data } = await API.get(`/properties/videos/${property._id}`);
+      setMediaPreview({ type: "video", url: data.url, name: property.video?.filename || tr("Fiidiyowga hantida", "Property video") });
+    } catch {
+      showMessage("error", "Fiidiyowga lama furi karin. Fadlan mar kale isku day.", "The property video could not be opened. Please try again.");
     }
   };
 
@@ -251,9 +331,10 @@ export default function AdminDashboard() {
     const trimmedReason = rejectionReason.trim();
 
     if (trimmedReason.length < 5 || trimmedReason.length > 1000) {
-      setRejectionError(
-        "Sababta diidmada waa inay u dhexeysaa 5 ilaa 1000 xaraf.",
-      );
+      setRejectionError({
+        so: "Sababta diidmada waa inay u dhexeysaa 5 ilaa 1000 xaraf.",
+        en: "The rejection reason must contain between 5 and 1000 characters.",
+      });
       return;
     }
 
@@ -279,27 +360,24 @@ export default function AdminDashboard() {
       showMessage(
         "success",
         "Hantida waa la diiday, sababtana waa la kaydiyay.",
+        "Property rejected and the reason was saved.",
       );
 
       await refreshAdminData();
     } catch (error) {
       setRejectionError(
-        error.response?.data?.message ||
+        toMessageState(
+          error,
           "Hantida lama diidi karin. Fadlan mar kale isku day.",
+          "The property could not be rejected. Please try again.",
+        ),
       );
     } finally {
       setProcessingItem("properties", propertyId, false);
     }
   };
 
-  const deleteProperty = async (id) => {
-    if (isProcessingItem("properties", id)) return;
-
-    const confirmed = window.confirm(
-      "Ma hubtaa inaad si joogto ah u tirtirto hantidan?",
-    );
-
-    if (!confirmed) return;
+  const performDeleteProperty = async (id) => {
 
     setProcessingItem("properties", id, true);
     setActionMessage(null);
@@ -307,17 +385,37 @@ export default function AdminDashboard() {
     try {
       await API.delete(`/properties/${id}`);
 
-      showMessage("success", "Hantida si guul leh ayaa loo tirtiray.");
+      showMessage(
+        "success",
+        "Hantida si guul leh ayaa loo tirtiray.",
+        "Property deleted successfully.",
+      );
 
       await refreshAdminData();
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message || "Hantida lama tirtiri karin.",
+        error,
+        "Hantida lama tirtiri karin.",
+        "The property could not be deleted.",
       );
     } finally {
       setProcessingItem("properties", id, false);
     }
+  };
+
+  const deleteProperty = (id) => {
+    if (isProcessingItem("properties", id)) return;
+
+    setConfirmDialog({
+      soTitle: "Tirtir hantida",
+      enTitle: "Delete property",
+      soMessage:
+        "Ma hubtaa inaad si joogto ah u tirtirto hantidan? Ficilkan dib looma celin karo.",
+      enMessage:
+        "Are you sure you want to permanently delete this property? This cannot be undone.",
+      onConfirm: () => performDeleteProperty(id),
+    });
   };
 
   // User account management.
@@ -331,18 +429,28 @@ export default function AdminDashboard() {
     if (!nextStatus && userId === currentUser?._id) {
       showMessage(
         "error",
-        "Ma deactivate-gareyn kartid account-ka aad hadda isticmaalayso.",
+        "Ma joojin kartid akoonkaaga aad hadda isticmaalayso.",
+        "You cannot deactivate the account you are currently using.",
       );
       return;
     }
 
-    const confirmed = window.confirm(
-      nextStatus
-        ? `Ma hubtaa inaad activate-gareyso account-ka ${targetUser.name}?`
-        : `Ma hubtaa inaad deactivate-gareyso account-ka ${targetUser.name}?`,
-    );
+    setConfirmDialog({
+      soTitle: nextStatus ? "Dhaqaaji akoonka" : "Jooji akoonka",
+      enTitle: nextStatus ? "Activate account" : "Deactivate account",
+      soMessage: nextStatus
+        ? `Ma hubtaa inaad dhaqaajiso akoonka ${targetUser.name}?`
+        : `Ma hubtaa inaad joojiso akoonka ${targetUser.name}?`,
+      enMessage: nextStatus
+        ? `Are you sure you want to activate ${targetUser.name}'s account?`
+        : `Are you sure you want to deactivate ${targetUser.name}'s account?`,
+      onConfirm: () => performToggleUserStatus(targetUser, nextStatus),
+    });
+    return;
+  };
 
-    if (!confirmed) return;
+  const performToggleUserStatus = async (targetUser, nextStatus) => {
+    const userId = targetUser._id;
 
     setProcessingItem("users", userId, true);
     setActionMessage(null);
@@ -362,14 +470,19 @@ export default function AdminDashboard() {
 
       showMessage(
         "success",
-        response.data.message ||
-          "Account status-ka si guul leh ayaa loo beddelay.",
+        nextStatus
+          ? "Akoonka si guul leh ayaa loo dhaqaajiyay."
+          : "Akoonka si guul leh ayaa loo joojiyay.",
+        nextStatus
+          ? "Account activated successfully."
+          : "Account deactivated successfully.",
       );
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message ||
-          "Account status-ka lama beddeli karin.",
+        error,
+        "Xaaladda akoonka lama beddeli karin.",
+        "Account status could not be updated.",
       );
     } finally {
       setProcessingItem("users", userId, false);
@@ -398,11 +511,23 @@ export default function AdminDashboard() {
       );
 
       setInquirySuccess(
-        data.message || "Xaaladda codsiga si guul leh ayaa loo beddelay.",
+        status === "closed"
+          ? {
+              so: "Codsiga si guul leh ayaa loo xiray.",
+              en: "Inquiry closed successfully.",
+            }
+          : {
+              so: "Codsiga waxaa loo calaamadeeyay in lala xiriiray.",
+              en: "Inquiry marked as contacted.",
+            },
       );
     } catch (error) {
       setInquiryError(
-        error.response?.data?.message || "Xaaladda codsiga lama beddeli karin.",
+        toMessageState(
+          error,
+          "Xaaladda codsiga lama beddeli karin.",
+          "Inquiry status could not be updated.",
+        ),
       );
     } finally {
       setProcessingItem("inquiries", id, false);
@@ -411,63 +536,45 @@ export default function AdminDashboard() {
 
   // Dashboard statistics.
   const stats = useMemo(() => {
-    const pendingCount = properties.filter(
-      (property) => property.status === "pending",
-    ).length;
+    const pendingCount = collectionSummary.properties.pendingCount || 0;
 
-    const approvedCount = properties.filter(
-      (property) => property.status === "approved",
-    ).length;
+    const approvedCount = collectionSummary.properties.approvedCount || 0;
 
-    const activeUsers = users.filter((item) => item.isActive !== false).length;
+    const activeUsers = collectionSummary.users.activeUsers || 0;
 
-    const inactiveUsers = users.length - activeUsers;
+    const inactiveUsers = collectionSummary.users.inactiveUsers || 0;
 
     const categoryData = [
       {
-        name: "Guryo (House)",
-        count: properties.filter(
-          (property) => property.propertyCategory === "house",
-        ).length,
+        name: isEnglish ? "House" : "Guryo",
+        count: collectionSummary.properties.houses || 0,
       },
       {
-        name: "Dhulal (Land)",
-        count: properties.filter(
-          (property) => property.propertyCategory === "land",
-        ).length,
+        name: isEnglish ? "Land" : "Dhulal",
+        count: collectionSummary.properties.lands || 0,
       },
       {
-        name: "Apartments",
-        count: properties.filter(
-          (property) => property.propertyCategory === "apartment",
-        ).length,
+        name: isEnglish ? "Apartments" : "Apartment-yada",
+        count: collectionSummary.properties.apartments || 0,
       },
     ];
 
     const typeData = [
       {
-        name: "Kiro (Rent)",
-        value: properties.filter((property) => property.listingType === "rent")
-          .length,
+        name: isEnglish ? "Rent" : "Kiro",
+        value: collectionSummary.properties.rent || 0,
       },
       {
-        name: "Iib (Sale)",
-        value: properties.filter((property) => property.listingType === "sale")
-          .length,
+        name: isEnglish ? "Sale" : "Iib",
+        value: collectionSummary.properties.sale || 0,
       },
     ];
 
-    const pendingInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "pending",
-    ).length;
+    const pendingInquiries = collectionSummary.inquiries.pending || 0;
 
-    const contactedInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "contacted",
-    ).length;
+    const contactedInquiries = collectionSummary.inquiries.contacted || 0;
 
-    const closedInquiries = inquiries.filter(
-      (inquiry) => inquiry.status === "closed",
-    ).length;
+    const closedInquiries = collectionSummary.inquiries.closed || 0;
 
     return {
       pendingCount,
@@ -480,7 +587,7 @@ export default function AdminDashboard() {
       contactedInquiries,
       closedInquiries,
     };
-  }, [properties, users, inquiries]);
+  }, [collectionSummary, isEnglish]);
 
   const pendingAgents = useMemo(
     () =>
@@ -491,33 +598,32 @@ export default function AdminDashboard() {
     [users],
   );
 
-  const updateAgentApproval = async (agent, status) => {
+  const updateAgentApproval = (agent, status) => {
+    if (isProcessingItem("agents", agent._id)) return;
+
+    setConfirmDialog({
+      soTitle: status === "approved" ? "Ansixi codsiga" : "Diid codsiga",
+      enTitle: status === "approved" ? "Approve application" : "Reject application",
+      soMessage:
+        status === "approved"
+          ? `Ma hubtaa inaad ansixiso codsiga ${agent.name}?`
+          : `Ma hubtaa inaad diiddo codsiga ${agent.name}?`,
+      enMessage:
+        status === "approved"
+          ? `Are you sure you want to approve ${agent.name}'s application?`
+          : `Are you sure you want to reject ${agent.name}'s application?`,
+      onConfirm: () => performAgentApproval(agent, status),
+    });
+  };
+
+  const performAgentApproval = async (agent, status) => {
     const agentId = agent._id;
-
-    if (isProcessingItem("agents", agentId)) return;
-
-    const confirmed = window.confirm(
-      status === "approved"
-        ? tr(
-            `Ma hubtaa inaad ansixinayso codsiga ${agent.name}?`,
-            `Are you sure you want to approve ${agent.name}'s application?`,
-          )
-        : tr(
-            `Ma hubtaa inaad diidayso codsiga ${agent.name}?`,
-            `Are you sure you want to reject ${agent.name}'s application?`,
-          ),
-    );
-
-    if (!confirmed) return;
 
     setProcessingItem("agents", agentId, true);
     setActionMessage(null);
 
     try {
-      const { data } = await API.patch(
-        `/auth/users/${agentId}/agent-approval`,
-        { status },
-      );
+      await API.patch(`/auth/users/${agentId}/agent-approval`, { status });
 
       setUsers((previousUsers) =>
         previousUsers.map((item) =>
@@ -529,25 +635,19 @@ export default function AdminDashboard() {
 
       showMessage(
         "success",
-        data.message ||
-          (status === "approved"
-            ? tr(
-                "Codsiga dilaalka waa la ansixiyey.",
-                "Agent application approved.",
-              )
-            : tr(
-                "Codsiga dilaalka waa la diiday.",
-                "Agent application rejected.",
-              )),
+        status === "approved"
+          ? "Codsiga dilaalka waa la ansixiyey."
+          : "Codsiga dilaalka waa la diiday.",
+        status === "approved"
+          ? "Agent application approved."
+          : "Agent application rejected.",
       );
     } catch (error) {
-      showMessage(
+      showErrorMessage(
         "error",
-        error.response?.data?.message ||
-          tr(
-            "Codsiga lama cusboonaysiin karin.",
-            "The application could not be updated.",
-          ),
+        error,
+        "Codsiga lama cusboonaysiin karin.",
+        "The application could not be updated.",
       );
     } finally {
       setProcessingItem("agents", agentId, false);
@@ -574,9 +674,9 @@ export default function AdminDashboard() {
       badge: pendingAgents.length,
     },
     {
-      id: "financial",
-      label: tr("Maamulka Maaliyadda", "Financial Management"),
-      icon: Wallet,
+      id: "verification",
+      label: tr("Codsiyada Xaqiijinta", "Verification Requests"),
+      icon: UserCheck,
     },
     {
       id: "users",
@@ -658,12 +758,12 @@ export default function AdminDashboard() {
 
     return Number.isNaN(parsedDate.getTime())
       ? "—"
-      : parsedDate.toLocaleDateString();
+      : parsedDate.toLocaleDateString(isEnglish ? "en-US" : "so-SO");
   };
 
   return (
     <DashboardLayout
-      title="Qaybta Maamulka Guud (Admin)"
+      title={tr("Qaybta Maamulka Guud", "Admin Dashboard")}
       menuItems={menuItems}
       activeTab={activeTab}
       setActiveTab={setActiveTab}
@@ -684,7 +784,7 @@ export default function AdminDashboard() {
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             )}
 
-            <p className="text-sm font-medium">{actionMessage.message}</p>
+            <p className="text-sm font-medium">{renderMessage(actionMessage)}</p>
 
             <button
               type="button"
@@ -702,7 +802,7 @@ export default function AdminDashboard() {
             role="alert"
             className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
           >
-            <p className="font-semibold">{pageError}</p>
+            <p className="font-semibold">{renderMessage(pageError)}</p>
 
             <button
               type="button"
@@ -830,6 +930,10 @@ export default function AdminDashboard() {
               </div>
             )}
 
+            {activeTab === "verification" && currentUser?.role === "admin" && (
+              <AdminVerificationPanel />
+            )}
+
             {/* PROPERTY MANAGEMENT */}
             {activeTab === "properties" && (
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -844,7 +948,7 @@ export default function AdminDashboard() {
                       )}
                       className="w-full rounded-xl border border-slate-300 py-2 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                       value={searchTerm}
-                      onChange={(event) => setSearchTerm(event.target.value)}
+                      onChange={(event) => { setSearchTerm(event.target.value); changeCollectionPage("properties", 1); }}
                     />
                   </div>
 
@@ -852,7 +956,7 @@ export default function AdminDashboard() {
                     aria-label={tr("Xaaladda hantida", "Property status")}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
                     value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
+                    onChange={(event) => { setStatusFilter(event.target.value); changeCollectionPage("properties", 1); }}
                   >
                     <option value="all">
                       {tr("Dhammaan Xaaladaha", "All Statuses")}
@@ -867,6 +971,7 @@ export default function AdminDashboard() {
                       {tr("La Diiday", "Rejected")}
                     </option>
                   </select>
+
                 </div>
 
                 <div className="overflow-x-auto">
@@ -885,6 +990,7 @@ export default function AdminDashboard() {
 
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {filteredProperties.map((property) => {
+                        const propertyMedia = getPropertyMedia(property);
                         const isProcessing = isProcessingItem(
                           "properties",
                           property._id,
@@ -902,7 +1008,7 @@ export default function AdminDashboard() {
                                     property.images?.[0] ||
                                     "https://placehold.co/60x60?text=No+Image"
                                   }
-                                  alt={property.title || "Property"}
+                                  alt={property.title || tr("Hanti", "Property")}
                                   loading="lazy"
                                   onError={(event) => {
                                     event.currentTarget.onerror = null;
@@ -920,6 +1026,26 @@ export default function AdminDashboard() {
                                     {property.location?.district || "—"} •{" "}
                                     {property.propertyCategory || "—"}
                                   </p>
+                                  <section className="mt-3 rounded-lg border border-slate-200 p-2" aria-label={tr("Kaydka Warbaahinta", "Media Gallery")}>
+                                    <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">{tr("Kaydka Warbaahinta", "Media Gallery")}</h3>
+                                    {propertyMedia.isEmpty ? <p className="text-[11px] text-slate-400">{tr("Sawirro ama fiidiyow ma jiraan.", "No images or video uploaded.")}</p> : <>
+                                      {propertyMedia.images.length > 0 && <div className="grid grid-cols-4 gap-1.5">
+                                        {propertyMedia.images.map((image, index) => <button type="button" key={`${image}-${index}`} onClick={() => setMediaPreview({ type: "image", url: image, name: `${property.title || tr("Hanti", "Property")} ${index + 1}` })} aria-label={tr(`Fiiri sawirka ${index + 1}`, `Preview image ${index + 1}`)} className="h-12 overflow-hidden rounded border border-slate-200 focus-visible:outline-2 focus-visible:outline-emerald-600">
+                                          <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
+                                        </button>)}
+                                      </div>}
+                                      {propertyMedia.video && <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                                        <span className="min-w-0 truncate text-slate-600">{propertyMedia.video.filename}</span>
+                                        <button type="button" onClick={() => previewPropertyVideo(property)} className="shrink-0 font-semibold text-emerald-700 underline">{tr("Daawo", "Play")}</button>
+                                      </div>}
+                                    </>}
+                                  </section>
+                                  <div className="mt-2 space-y-1">
+                                    {(property.documents || []).length === 0 ? <p className="text-[11px] text-slate-400">{tr("Dukumenti ma jiraan", "No documents")}</p> : (property.documents || []).map((document) => <div key={document.documentId} className="flex items-center gap-2 text-[11px]">
+                                      <span className="max-w-32 truncate text-slate-600" title={document.filename}>{document.filename} · {document.mimeType === "application/pdf" ? "PDF" : document.mimeType.split("/")[1]?.toUpperCase()} · {(document.size / (1024 * 1024)).toFixed(1)} MB</span>
+                                      <button type="button" onClick={() => previewDocument(property, document)} className="font-semibold text-emerald-700 underline">{tr("Fiiri", "View")}</button>
+                                    </div>)}
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -962,6 +1088,7 @@ export default function AdminDashboard() {
                                     {property.rejectionReason}
                                   </p>
                                 )}
+
                             </td>
 
                             <td className="whitespace-nowrap p-4 text-right">
@@ -1047,6 +1174,7 @@ export default function AdminDashboard() {
                     </tbody>
                   </table>
                 </div>
+                {renderPagination("properties")}
               </div>
             )}
 
@@ -1099,7 +1227,7 @@ export default function AdminDashboard() {
                   <select
                     aria-label={tr("Filter codsiyada", "Filter inquiries")}
                     value={inquiryFilter}
-                    onChange={(event) => setInquiryFilter(event.target.value)}
+                    onChange={(event) => { setInquiryFilter(event.target.value); changeCollectionPage("inquiries", 1); }}
                     className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
                   >
                     <option value="all">
@@ -1118,7 +1246,7 @@ export default function AdminDashboard() {
                     role="alert"
                     className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
                   >
-                    {inquiryError}
+                    {renderMessage(inquiryError)}
                   </div>
                 )}
 
@@ -1127,7 +1255,7 @@ export default function AdminDashboard() {
                     role="status"
                     className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
                   >
-                    {inquirySuccess}
+                    {renderMessage(inquirySuccess)}
                   </div>
                 )}
 
@@ -1262,6 +1390,7 @@ export default function AdminDashboard() {
                     );
                   })
                 )}
+                {renderPagination("inquiries")}
               </div>
             )}
 
@@ -1438,26 +1567,9 @@ export default function AdminDashboard() {
                       })}
                     </div>
                   )}
+                  {renderPagination("users")}
                 </div>
               </div>
-            )}
-
-            {/* FINANCIAL MANAGEMENT */}
-            {activeTab === "financial" && (
-              <Suspense
-                fallback={
-                  <div className="flex min-h-[300px] items-center justify-center">
-                    <div className="text-sm font-medium text-slate-500">
-                      {tr(
-                        "Waa la soo rarayaa...",
-                        "Loading financial dashboard...",
-                      )}
-                    </div>
-                  </div>
-                }
-              >
-                <FinancialDashboard language={language} />
-              </Suspense>
             )}
 
             {/* USER MANAGEMENT */}
@@ -1516,9 +1628,7 @@ export default function AdminDashboard() {
                             "Search name, email, or phone...",
                           )}
                           value={userSearch}
-                          onChange={(event) =>
-                            setUserSearch(event.target.value)
-                          }
+                          onChange={(event) => { setUserSearch(event.target.value); changeCollectionPage("users", 1); }}
                           className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
                         />
                       </div>
@@ -1526,9 +1636,7 @@ export default function AdminDashboard() {
                       <select
                         aria-label={tr("Doorka", "Role")}
                         value={userRoleFilter}
-                        onChange={(event) =>
-                          setUserRoleFilter(event.target.value)
-                        }
+                        onChange={(event) => { setUserRoleFilter(event.target.value); changeCollectionPage("users", 1); }}
                         className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
@@ -1542,9 +1650,7 @@ export default function AdminDashboard() {
                       <select
                         aria-label={tr("Xaaladda account-ka", "Account status")}
                         value={userStatusFilter}
-                        onChange={(event) =>
-                          setUserStatusFilter(event.target.value)
-                        }
+                        onChange={(event) => { setUserStatusFilter(event.target.value); changeCollectionPage("users", 1); }}
                         className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
                       >
                         <option value="all">
@@ -1720,12 +1826,58 @@ export default function AdminDashboard() {
                       </tbody>
                     </table>
                   </div>
+                  {renderPagination("users")}
                 </div>
               </div>
             )}
           </>
         )}
       </div>
+
+      {/* GENERIC CONFIRMATION MODAL */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmDialog(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            aria-describedby="confirm-dialog-message"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="confirm-dialog-title" className="text-lg font-bold text-slate-900">
+              {isEnglish ? confirmDialog.enTitle : confirmDialog.soTitle}
+            </h2>
+            <p id="confirm-dialog-message" className="mt-2 text-sm leading-6 text-slate-600">
+              {isEnglish ? confirmDialog.enMessage : confirmDialog.soMessage}
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                {tr("Ka noqo", "Cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await action();
+                }}
+                className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+              >
+                {tr("Xaqiiji", "Confirm")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* PROPERTY REJECTION MODAL */}
       {rejectionModal && (
@@ -1839,7 +1991,7 @@ export default function AdminDashboard() {
                   role="alert"
                   className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"
                 >
-                  {rejectionError}
+                  {renderMessage(rejectionError)}
                 </p>
               )}
 
@@ -1875,6 +2027,29 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+      {documentPreview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-label={tr("Dukumentiga hantida", "Property document")}>
+        <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 p-4">
+            <h2 className="truncate font-bold text-slate-900">{documentPreview.filename}</h2>
+            <div className="flex items-center gap-3">
+              {documentPreview.url && <a href={documentPreview.url} download={documentPreview.filename} className="text-sm font-semibold text-emerald-700">{tr("Soo dejiso", "Download")}</a>}
+              <button type="button" onClick={() => setDocumentPreview(null)} aria-label={tr("Xir", "Close")} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">×</button>
+            </div>
+          </div>
+          <div className="min-h-80 flex-1 bg-slate-100">
+            {documentPreview.loading ? <p className="p-8 text-center text-slate-600">{tr("Dukumentiga waa la soo gelinayaa...", "Loading document...")}</p> : documentPreview.mimeType?.startsWith("image/") ? <img src={documentPreview.url} alt={documentPreview.filename} className="mx-auto max-h-[78vh] max-w-full object-contain" /> : <iframe title={documentPreview.filename} src={documentPreview.url} className="h-[78vh] w-full" />}
+          </div>
+        </div>
+      </div>}
+      {mediaPreview && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4" role="dialog" aria-modal="true" aria-label={tr("Kaydka Warbaahinta", "Property media preview")}>
+        <div className="w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 p-4">
+            <h2 className="truncate font-bold text-slate-900">{mediaPreview.name}</h2>
+            <button type="button" onClick={() => setMediaPreview(null)} aria-label={tr("Xir", "Close")} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100">×</button>
+          </div>
+          {mediaPreview.type === "image" ? <img src={mediaPreview.url} alt={mediaPreview.name} className="mx-auto max-h-[78vh] max-w-full object-contain" /> : <video src={mediaPreview.url} controls autoPlay playsInline className="max-h-[78vh] w-full bg-black" onError={() => showMessage("error", "Fiidiyowga lama ciyaari karin.", "The video could not be played.")} />}
+        </div>
+      </div>}
     </DashboardLayout>
   );
 }
