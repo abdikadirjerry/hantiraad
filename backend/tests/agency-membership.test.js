@@ -9,7 +9,6 @@ process.env.JWT_SECRET = "hantiraad-phase1-agency-test-secret-2026";
 const { app } = require("../server");
 const User = require("../models/User");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const AccountMembership = require("../models/AccountMembership");
 const AgencyContactAudit = require("../models/AgencyContactAudit");
 const Property = require("../models/Property");
@@ -32,13 +31,12 @@ before(async () => {
 });
 after(async () => { await mongoose.disconnect(); await mongo.stop(); });
 beforeEach(async () => {
-  await Promise.all([User.deleteMany({}), AgentAccount.deleteMany({}), AgentSubscription.deleteMany({}), AccountMembership.deleteMany({}), Property.deleteMany({})]);
+  await Promise.all([User.deleteMany({}), AgentAccount.deleteMany({}), AccountMembership.deleteMany({}), Property.deleteMany({})]);
   await AgencyContactAudit.collection.deleteMany({});
   owner = await User.create({ name: "Agency Owner", email: "agency-owner@example.com", phone: "+252610000101", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
   member = await User.create({ name: "Agency Member", email: "agency-member@example.com", phone: "+252610000102", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
   adminMember = await User.create({ name: "Agency Admin", email: "agency-admin@example.com", phone: "+252610000103", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
   agency = await AgentAccount.create({ type: "agency", ownerUserId: owner._id, name: "Test Agency" });
-  await AgentSubscription.create({ accountId: agency._id, planCode: "agency", planVersion: 1, status: "active", periodStartAt: new Date(Date.now() - 86400000), periodEndAt: new Date(Date.now() + 20 * 86400000), graceEndsAt: new Date(Date.now() + 23 * 86400000), billingAnchorDay: new Date().getUTCDate() });
   await AccountMembership.create([
     { accountId: agency._id, userId: owner._id, normalizedEmail: owner.email, role: "owner", status: "active", invitedBy: owner._id, acceptedAt: new Date() },
     { accountId: agency._id, userId: member._id, normalizedEmail: member.email, role: "member", status: "active", invitedBy: owner._id, acceptedAt: new Date() },
@@ -49,9 +47,7 @@ beforeEach(async () => {
   adminMemberToken = tokenFor(adminMember);
 });
 
-test("Owner-only billing and membership boundaries do not grant global Admin", async () => {
-  const billing = await request(app).get("/api/subscription/payments").set("Authorization", `Bearer ${memberToken}`).set("x-agent-account-id", String(agency._id));
-  assert.equal(billing.status, 403);
+test("membership boundaries do not grant global Admin", async () => {
   const role = await request(app).patch(`/api/agency/members/${String((await AccountMembership.findOne({ accountId: agency._id, userId: member._id }))._id)}`).set("Authorization", `Bearer ${adminMemberToken}`).set("x-agent-account-id", String(agency._id)).send({ role: "admin" });
   assert.equal(role.status, 403);
   assert.equal((await User.findById(adminMember._id)).role, "agent");
@@ -71,7 +67,7 @@ test("member public contacts must be reassigned before removal and every reassig
   assert.equal(removed.status, 200);
 });
 
-test("pending invitations reserve a seat and require a registered matching Agent email", async () => {
+test("invitations require a registered matching Agent email and support membership acceptance", async () => {
   const response = await request(app).post("/api/agency/invitations").set("Authorization", `Bearer ${ownerToken}`).set("x-agent-account-id", String(agency._id)).send({ email: "missing@example.com", role: "member" });
   assert.equal(response.status, 404);
   const existing = await User.create({ name: "Invitee", email: "invitee@example.com", phone: "+252610000104", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
@@ -87,13 +83,7 @@ test("pending invitations reserve a seat and require a registered matching Agent
   assert.equal(mine.body.invitations.length, 1);
   const accepted = await request(app).post(`/api/agency/invitations/${record._id}/accept`).set("Authorization", `Bearer ${tokenFor(existing)}`);
   assert.equal(accepted.status, 200);
-  const fifth = await User.create({ name: "Fifth Seat", email: "fifth-seat@example.com", phone: "+252610000105", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
-  const fifthInvite = await request(app).post("/api/agency/invitations").set("Authorization", `Bearer ${ownerToken}`).set("x-agent-account-id", String(agency._id)).send({ email: fifth.email, role: "member" });
-  assert.equal(fifthInvite.status, 201);
-  const sixth = await User.create({ name: "Sixth Seat", email: "sixth-seat@example.com", phone: "+252610000106", password: "hash", role: "agent", isActive: true, agentApprovalStatus: "approved" });
-  const sixthInvite = await request(app).post("/api/agency/invitations").set("Authorization", `Bearer ${ownerToken}`).set("x-agent-account-id", String(agency._id)).send({ email: sixth.email, role: "member" });
-  assert.equal(sixthInvite.status, 409);
-  assert.equal(sixthInvite.body.code, "AGENCY_SEAT_LIMIT");
+  assert.equal(await AccountMembership.countDocuments({ accountId: agency._id, status: "active" }), 4);
   const secondAgency = await AgentAccount.create({ type: "agency", ownerUserId: new mongoose.Types.ObjectId(), name: "Other Agency" });
   await assert.rejects(AccountMembership.create({ accountId: secondAgency._id, userId: existing._id, normalizedEmail: existing.email, role: "member", status: "active", invitedBy: owner._id, acceptedAt: new Date() }), (error) => error.code === 11000);
 });

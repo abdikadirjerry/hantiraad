@@ -1,0 +1,11 @@
+# Current release scope
+
+The current HantiRaad release is a property marketplace. It has no payment recording, subscription plans, paid-plan requirements, financial dashboard, revenue reporting, or payment provider integration. Approved agents can use core listing and property-management features without a paid subscription.
+
+The marketplace retains normal authentication, agent approval, property ownership and account isolation, agency roles, moderation, listing lifecycle, inquiries, and search/discovery rules. Agency management permissions are based on account role and ownership. Normal ownership of properties within personal and Agency accounts remains part of account management; account-to-account property ownership transfer is out of scope.
+
+Property Ownership Transfer and Property Archive, including archive/restore operations, are out of the current release scope and are not available through active application routes or interfaces. Existing property and transfer records, archive metadata, transaction history, database collections, and backups are preserved. Deletion of a property with transaction history is blocked to preserve the property and its historical records.
+
+Payments, subscriptions, plans, billing, entitlements, finance, revenue, refunds, adjustments, property transactions, ownership transfers, and archive/restore are outside the current release. Their dedicated application source, tests, workers, APIs, and feature documentation have been removed. No payment, subscription, transfer, archive, or property transaction collection is dropped, and no historical records are deleted or migrated. The active server does not mount these routes or run feature-specific background processing. Property deletion still checks the historical `propertytransactions` collection and blocks deletion when a record exists; this read-only compatibility check preserves linked property history without loading a retired transaction model.
+
+Older audit documents describe historical implementation plans and findings. They remain as historical records and do not describe current release functionality. Backup files `backend/routes/propertyRoutes.js.backup` and `frontend/src/pages/AgentDashboard.jsx.backup` are preserved unchanged.

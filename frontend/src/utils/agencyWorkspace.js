@@ -8,8 +8,6 @@ export function agencyWorkspaceCapabilities(account, selectedAccountId) {
   return {
     isAgency,
     isOwner,
-    canViewSubscription: isAgency,
-    canManageBilling: isOwner,
     canManageMembership: isOwner,
   };
 }

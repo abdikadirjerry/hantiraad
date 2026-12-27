@@ -8,7 +8,6 @@ const CODE_TO_KEY = {
   INVALID_ID: "errors.invalidId",
   INVALID_PROPERTY_ID: "errors.invalidPropertyId",
   INVALID_INQUIRY_ID: "errors.invalidInquiryId",
-  INVALID_TRANSACTION_ID: "errors.invalidTransactionId",
   PROPERTY_NOT_FOUND: "errors.propertyNotFound",
   NOT_FOUND: "errors.notFound",
   INVALID_PHONE: "errors.invalidPhone",
@@ -30,16 +29,6 @@ const CODE_TO_KEY = {
   ACCOUNT_FORBIDDEN: "errors.accountForbidden",
   ACCOUNT_INACTIVE: "errors.accountInactive",
   ACCOUNT_PERMISSION_DENIED: "errors.accountPermissionDenied",
-  AGENCY_PLAN_REQUIRED: "errors.agencyPlanRequired",
-  VIDEO_NOT_ENTITLED: "errors.videoPlanRequired",
-  VIDEO_PLAN_REQUIRED: "errors.videoPlanRequired",
-  NO_ACTIVE_PAID_PERIOD: "errors.subscriptionNoActivePaidPeriod",
-  CANCELLATION_SCHEDULED: "errors.subscriptionCancellationScheduled",
-  PAYMENT_REQUIRED: "errors.subscriptionPaymentRequired",
-  MOCK_PAYMENTS_DISABLED: "errors.mockPaymentsDisabled",
-  MOCK_PAYMENTS_PRODUCTION_DISABLED: "errors.mockPaymentsProductionDisabled",
-  IDEMPOTENCY_CONFLICT: "errors.paymentIdempotencyConflict",
-  AGENCY_SEAT_LIMIT: "errors.agencySeatLimit",
   INVITEE_NOT_FOUND: "errors.inviteeNotFound",
   INVITEE_INELIGIBLE: "errors.inviteeIneligible",
   AGENCY_ALREADY_JOINED: "errors.agencyAlreadyJoined",
@@ -51,29 +40,10 @@ const CODE_TO_KEY = {
   INVITATION_FORBIDDEN: "errors.invitationForbidden",
   INVALID_CONTACT: "errors.invalidContact",
   AGENCY_REQUIRED: "errors.agencyRequired",
-  INVALID_PROVIDER: "errors.paymentInvalidProvider",
-  INVALID_OUTCOME: "errors.paymentInvalidOutcome",
-  INVALID_PLAN: "errors.paymentInvalidPlan",
-  SUBSCRIPTION_CONFLICT: "errors.paymentSubscriptionConflict",
   INVALID_CREDENTIALS: "errors.invalidCredentials",
   FAVORITE_ID_MISSING: "errors.favoriteIdMissing",
   FAVORITE_AUTH_REQUIRED: "errors.favoriteAuthRequired",
   IDEMPOTENCY_KEY_REUSED: "errors.idempotencyKeyReused",
-  REFUND_LIMIT_EXCEEDED: "errors.refundLimitExceeded",
-  PROPERTY_TRANSACTION_NOT_ALLOWED: "errors.propertyTransactionNotAllowed",
-  PAYMENT_STORAGE_UNAVAILABLE: "errors.financialUnavailable",
-  REVENUE_UNAVAILABLE: "errors.financialUnavailable",
-  FINANCIAL_PLAN_REQUIRED: "errors.financialPlanRequired",
-  TRANSFER_FORBIDDEN: "errors.transferForbidden",
-  TRANSFER_STATE_CONFLICT: "errors.transferConflict",
-  TRANSFER_NOT_FOUND: "errors.transferNotFound",
-  PROPERTY_ALREADY_ARCHIVED: "errors.propertyAlreadyArchived",
-  TRANSACTION_NOT_FOUND: "errors.transactionNotFound",
-  TRANSFER_TARGET_NOT_FOUND: "errors.transferNotFound",
-  TRANSFER_STORAGE_UNAVAILABLE: "errors.transferUnavailable",
-  EXPORT_LIMIT_EXCEEDED: "errors.exportLimitExceeded",
-  INVALID_PAYMENT_RESPONSE: "errors.invalidPaymentResponse",
-  VERIFICATION_PLAN_REQUIRED: "errors.verificationPlanRequired",
   VERIFICATION_REQUEST_EXISTS: "errors.verificationRequestExists",
   ACCOUNT_OWNER_REQUIRED: "errors.accountOwnerRequired",
   INVITATION_NOT_FOUND: "errors.invitationNotFound",
@@ -83,36 +53,6 @@ const CODE_TO_KEY = {
   USER_NOT_FOUND: "errors.userNotFound",
   ACCOUNT_NOT_FOUND: "errors.notFound",
 };
-
-const ENTITLEMENT_ERROR_KEYS = {
-  LISTING_LIMIT_REACHED: {
-    free: "errors.listingLimitFree",
-    pro: "errors.listingLimitPro",
-    agency: "errors.listingLimitAgency",
-  },
-  IMAGE_LIMIT_EXCEEDED: {
-    free: "errors.imageLimitFree",
-    pro: "errors.imageLimitPaid",
-    agency: "errors.imageLimitPaid",
-  },
-};
-
-function entitlementErrorKey(code, data) {
-  if (code === "FEATURED_CREDITS_UNAVAILABLE") {
-    return "errors.featuredUnavailableFree";
-  }
-  if (code === "NO_FEATURED_CREDITS") return "errors.noFeaturedCredits";
-  if (code === "LISTING_LIMIT_REACHED" || code === "IMAGE_LIMIT_EXCEEDED") {
-    if (Number.isFinite(data?.details?.limit)) {
-      const planKey = ENTITLEMENT_ERROR_KEYS[code]?.[data.details.planCode];
-      if (planKey) return planKey;
-    }
-    return code === "LISTING_LIMIT_REACHED"
-      ? "errors.listingLimitReached"
-      : "errors.imageLimitReached";
-  }
-  return null;
-}
 
 // Order matters: more specific patterns first.
 const MESSAGE_PATTERNS = [
@@ -145,9 +85,6 @@ function keyForError(error) {
     return "errors.agentApprovalPending";
   }
 
-  const entitlementKey = entitlementErrorKey(code, data);
-  if (entitlementKey) return entitlementKey;
-
   if (code && CODE_TO_KEY[code]) return CODE_TO_KEY[code];
 
   const message = String(data?.message || error?.message || "");
@@ -175,6 +112,5 @@ export function getApiErrorMessage(error, t, fallbackMessage) {
   if (localized === key) return fallback;
   const details = error?.response?.data?.details || {};
   return localized
-    .replaceAll("{limit}", String(Number.isFinite(details.limit) ? details.limit : ""))
-    .replaceAll("{plan}", String(details.planCode || ""));
+    .replaceAll("{limit}", String(Number.isFinite(details.limit) ? details.limit : ""));
 }

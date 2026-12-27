@@ -1,3 +1,5 @@
+> **Historical document:** This report records an earlier implementation or audit state. It is not a description of the current application scope or active APIs. See [Current release scope](../CURRENT_RELEASE_SCOPE.md) for the present feature boundary.
+
 # Phase 2 — Functionality & UI/UX Audit Report
 
 - **Project:** HantiRaad (bilingual Somali/English real-estate marketplace, Hargeisa)

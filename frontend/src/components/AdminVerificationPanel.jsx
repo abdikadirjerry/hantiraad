@@ -145,10 +145,6 @@ export default function AdminVerificationPanel() {
                   <p className="font-mono text-[10px] text-slate-500">{String(item.accountId?._id || item.accountId || "")}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500">{t("verification.planAtRequest")}</p>
-                  <p className="font-semibold uppercase text-slate-900">{item.planCodeAtRequest || "—"}</p>
-                </div>
-                <div>
                   <p className="text-xs text-slate-500">{t("verification.requestedAt")}</p>
                   <p className="font-semibold text-slate-900">{formatDate(item.createdAt, language)}</p>
                 </div>

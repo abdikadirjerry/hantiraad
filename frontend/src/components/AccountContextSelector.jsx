@@ -7,12 +7,6 @@ const ROLE_KEYS = {
   member: "accountContext.role_member",
 };
 
-const PLAN_KEYS = {
-  free: "accountContext.plan_free",
-  pro: "accountContext.plan_pro",
-  agency: "accountContext.plan_agency",
-};
-
 export default function AccountContextSelector({
   accounts,
   selectedAccountId,
@@ -74,12 +68,6 @@ export default function AccountContextSelector({
             <span>
               <strong className="text-brand-navy">{t("accountContext.role")}</strong>{" "}
               {ROLE_KEYS[selectedAccount.role] ? t(ROLE_KEYS[selectedAccount.role]) : "—"}
-            </span>
-            <span>
-              <strong className="text-brand-navy">{t("accountContext.effectivePlan")}</strong>{" "}
-              {PLAN_KEYS[selectedAccount.effectivePlan]
-                ? t(PLAN_KEYS[selectedAccount.effectivePlan])
-                : "—"}
             </span>
           </div>
         )}

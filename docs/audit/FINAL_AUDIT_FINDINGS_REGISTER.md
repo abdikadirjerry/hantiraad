@@ -1,3 +1,5 @@
+> **Historical document:** This report records an earlier implementation or audit state. It is not a description of the current application scope or active APIs. See [Current release scope](../CURRENT_RELEASE_SCOPE.md) for the present feature boundary.
+
 # HantiRaad — Final Audit Findings Register
 
 | ID | Severity | Category | Finding | File/Location | Release blocker | Recommended phase |

@@ -13,7 +13,6 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 
 let mongoServer;
 let agent;
@@ -88,7 +87,6 @@ beforeEach(async () => {
     User.deleteMany({}),
     Property.deleteMany({}),
     AgentAccount.deleteMany({}),
-    AgentSubscription.deleteMany({}),
   ]);
 
   agent = await createUser();

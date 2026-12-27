@@ -19,7 +19,6 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const { cloudinary } = require("../config/cloudinary");
 
 let mongoServer;
@@ -166,8 +165,8 @@ beforeEach(async () => {
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
     AgentAccount.deleteMany({}),
-    AgentSubscription.deleteMany({}),
   ]);
+  await mongoose.connection.collection("propertytransactions").deleteMany({});
 
   uploadCount = 0;
   deletedPublicIds = [];
@@ -305,6 +304,17 @@ test("allows the owner to retain one image and queues the removed image", async 
   assert.equal(cleanupJob.deleteOnlyIfPropertyMissing, false);
 
   assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
+});
+
+test("historical archive metadata no longer blocks ordinary property editing", async () => {
+  await Property.collection.updateOne({ _id: property._id }, { $set: { archivedAt: new Date("2025-01-01") } });
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    title: "Edited historical property",
+    keepImagePublicIds: JSON.stringify(property.imagePublicIds),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.property.title, "Edited historical property");
+  assert.ok((await Property.collection.findOne({ _id: property._id })).archivedAt);
 });
 
 test("uploads a new image, retains the selected image, and queues the removed image", async () => {
@@ -762,6 +772,21 @@ test("queues Cloudinary cleanup after deleting a property", async () => {
 
   // The DELETE request only queues the assets.
   assert.deepEqual(deletedPublicIds, []);
+});
+
+test("does not delete a property that has historical transaction records", async () => {
+  await mongoose.connection.collection("propertytransactions").insertOne({
+    accountId: new mongoose.Types.ObjectId(), propertyId: property._id, recordType: "payment", createdAt: new Date(),
+  });
+
+  const response = await request(app)
+    .delete(`/api/properties/${property._id}`)
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.code, "PROPERTY_HAS_HISTORY");
+  assert.ok(await Property.findById(property._id));
+  assert.equal(await mongoose.connection.collection("propertytransactions").countDocuments({ propertyId: property._id }), 1);
 });
 
 test("retains only failed Cloudinary IDs and retries them successfully", async () => {

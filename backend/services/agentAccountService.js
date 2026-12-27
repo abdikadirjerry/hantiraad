@@ -1,9 +1,6 @@
 const mongoose = require("mongoose");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const AccountMembership = require("../models/AccountMembership");
-const { getPlan } = require("../config/subscriptionPlans");
-const { resolveEffectivePlan } = require("../utils/subscriptionBilling");
 
 class AccountAccessError extends Error {
   constructor(code, message, status = 403) {
@@ -28,11 +25,6 @@ async function ensurePersonalAccount(user, options = {}) {
     account = await AgentAccount.findOne({ type: "personal", ownerUserId: user._id }).session(options.session || null);
   }
   if (!account) throw new Error("Could not resolve the personal Agent account.");
-  await AgentSubscription.updateOne(
-    { accountId: account._id },
-    { $setOnInsert: { accountId: account._id, planCode: "free", planVersion: 1, status: "free" } },
-    { upsert: true, session: options.session },
-  );
   return account;
 }
 
@@ -52,21 +44,13 @@ async function listAccountContexts(user) {
   for (const membership of memberships) {
     if (membership.accountId?.status === "active") contexts.push({ account: membership.accountId, role: membership.role });
   }
-  const subscriptions = await AgentSubscription.find({ accountId: mongoose.trusted({ $in: contexts.map(({ account }) => account._id) }) });
-  const subscriptionByAccount = new Map(subscriptions.map((subscription) => [String(subscription.accountId), subscription]));
-  return contexts.map((context) => {
-    const subscription = subscriptionByAccount.get(String(context.account._id)) || null;
-    const effective = resolveEffectivePlan(subscription);
-    return { ...context, subscription, effectivePlan: getPlan(effective.planCode), effectivePlanCode: effective.planCode, effectiveReason: effective.reason };
-  });
+  return contexts;
 }
 
 const PERMISSIONS = Object.freeze({
   read: ["owner", "admin", "member"],
   property: ["owner", "admin", "member"],
-  financial: ["owner", "admin"],
   contact: ["owner"],
-  billing: ["owner"],
   membership: ["owner"],
 });
 
@@ -87,12 +71,7 @@ async function resolveAccountContext(user, requestedAccountId, permission = "pro
   if (selected.account.status !== "active") throw new AccountAccessError("ACCOUNT_INACTIVE", "This account is inactive.");
   if (!PERMISSIONS[permission].includes(selected.role)) throw new AccountAccessError("ACCOUNT_PERMISSION_DENIED", "Your Agency role cannot perform this operation.");
 
-  const subscription = selected.subscription || await AgentSubscription.findOne({ accountId: selected.account._id }).session(options.session || null);
-  const effective = resolveEffectivePlan(subscription, options.now || new Date());
-  if (selected.account.type === "agency" && effective.planCode !== "agency" && selected.role !== "owner") {
-    throw new AccountAccessError("AGENCY_PLAN_REQUIRED", "Agency member operations require an active Agency plan.");
-  }
-  return { ...selected, subscription, effectivePlan: getPlan(effective.planCode), effectivePlanCode: effective.planCode, effectiveReason: effective.reason };
+  return selected;
 }
 
 function accountContextMiddleware(permission = "property", { source = "header" } = {}) {
@@ -117,9 +96,8 @@ async function createAgencyAccount(owner, name) {
       const otherAgency = await AccountMembership.findOne({ userId: owner._id, status: "active" }).session(session);
       if (otherAgency) throw new AccountAccessError("AGENCY_ALREADY_JOINED", "You already own or belong to an active Agency.", 409);
       const [account] = await AgentAccount.create([{ type: "agency", ownerUserId: owner._id, name: String(name || "").trim().slice(0, 120), status: "active" }], { session });
-      const [subscription] = await AgentSubscription.create([{ accountId: account._id, planCode: "free", planVersion: 1, status: "free" }], { session });
       await AccountMembership.create([{ accountId: account._id, userId: owner._id, normalizedEmail: owner.email.toLowerCase(), role: "owner", status: "active", invitedBy: owner._id, acceptedAt: new Date() }], { session });
-      result = { account, subscription };
+      result = { account };
     });
     return result;
   } finally {

@@ -15,7 +15,6 @@ import {
 import { useLanguage } from "../context/useLanguage.js";
 import { agencyWorkspaceCapabilities, isAgencyWorkspaceContextCurrent } from "../utils/agencyWorkspace.js";
 import { getApiErrorMessage } from "../utils/localizedError.js";
-import AgentSubscriptionPanel from "./AgentSubscriptionPanel.jsx";
 
 function formattedDate(value, language) {
   const date = new Date(value);
@@ -30,7 +29,6 @@ export default function AgencyWorkspace({
   properties = [],
   accounts = [],
   onAccountContextChanged,
-  onPropertiesChanged,
 }) {
   const { language, t } = useLanguage();
   const { isAgency, isOwner } = agencyWorkspaceCapabilities(account, accountId);
@@ -175,7 +173,6 @@ export default function AgencyWorkspace({
   const feedbackForContext = !feedback?.accountId || (feedback.accountId === agencyId && feedback.revision === revision)
     ? feedback
     : null;
-  const agencyPlan = account?.effectivePlan === "agency" || visibleState.overview?.account?.effectivePlan === "agency";
   const members = visibleState.members || [];
   const activeMembers = members.filter((member) => member.status === "active");
   const pendingInvitations = members.filter((member) => member.status === "invited");
@@ -232,15 +229,13 @@ export default function AgencyWorkspace({
 
       {visibleState.status === "ready" && isAgency && (
         <>
-          <AgentSubscriptionPanel accountId={accountId} account={account} revision={revision} properties={properties} onPropertiesChanged={onPropertiesChanged} />
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-lg font-bold text-brand-navy">{t("agencyWorkspace.title")}</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
               <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("agencyWorkspace.accountName")}</p><p className="mt-1 font-semibold">{visibleState.overview?.account?.name || account.name || t("agencyWorkspace.unnamed")}</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("agencyWorkspace.seats")}</p><p className="mt-1 font-semibold">{visibleState.overview?.seats?.active ?? activeMembers.length} / {visibleState.overview?.seats?.maximum ?? t("agencyWorkspace.notAvailable")}</p></div>
+              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("agencyWorkspace.seats")}</p><p className="mt-1 font-semibold">{visibleState.overview?.seats?.active ?? activeMembers.length}</p></div>
               <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("agencyWorkspace.reservedSeats")}</p><p className="mt-1 font-semibold">{visibleState.overview?.seats?.reserved ?? pendingInvitations.length}</p></div>
             </div>
-            {!agencyPlan && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{t("agencyWorkspace.agencyPlanRequired")}</p>}
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -280,9 +275,9 @@ export default function AgencyWorkspace({
               <h3 className="text-base font-bold text-brand-navy">{t("agencyWorkspace.inviteMember")}</h3>
               <p className="mt-1 text-sm text-slate-500">{t("agencyWorkspace.inviteRegisteredOnly")}</p>
               <form onSubmit={(event) => { event.preventDefault(); runAction("invitation-create", async () => { await createAgencyInvitation(accountId, { email: email.trim().toLowerCase(), role: inviteRole }); setEmail(""); }); }} className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
-                <label className="text-sm font-semibold text-slate-700">{t("agencyWorkspace.email")}<input type="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} disabled={!agencyPlan || Boolean(actionForContext)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" /></label>
-                <label className="text-sm font-semibold text-slate-700">{t("agencyWorkspace.roleLabel")}<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)} disabled={!agencyPlan || Boolean(actionForContext)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5"><option value="member">{t("agencyWorkspace.role.member")}</option><option value="admin">{t("agencyWorkspace.role.admin")}</option></select></label>
-                <button type="submit" disabled={!agencyPlan || Boolean(actionForContext) || !email.trim()} className="self-end rounded-lg bg-brand-navy px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t(actionForContext?.label === "invitation-create" ? "agencyWorkspace.processing" : "agencyWorkspace.invite")}</button>
+                <label className="text-sm font-semibold text-slate-700">{t("agencyWorkspace.email")}<input type="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} disabled={Boolean(actionForContext)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" /></label>
+                <label className="text-sm font-semibold text-slate-700">{t("agencyWorkspace.roleLabel")}<select value={inviteRole} onChange={(event) => setInviteRole(event.target.value)} disabled={Boolean(actionForContext)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5"><option value="member">{t("agencyWorkspace.role.member")}</option><option value="admin">{t("agencyWorkspace.role.admin")}</option></select></label>
+                <button type="submit" disabled={Boolean(actionForContext) || !email.trim()} className="self-end rounded-lg bg-brand-navy px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{t(actionForContext?.label === "invitation-create" ? "agencyWorkspace.processing" : "agencyWorkspace.invite")}</button>
               </form>
             </section>
           )}
@@ -298,7 +293,7 @@ export default function AgencyWorkspace({
                     return (
                       <label key={property._id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
                         <span className="min-w-0 flex-1 truncate font-medium">{property.title}</span>
-                        <select aria-label={`${t("agencyWorkspace.publicContact")} ${property.title}`} value={currentContactId ? String(currentContactId) : ""} disabled={!agencyPlan || Boolean(actionForContext)} onChange={(event) => runAction("contact-reassign", () => reassignPropertyContact(accountId, property._id, event.target.value))} className="max-w-full rounded-lg border px-3 py-2 disabled:opacity-50">
+                        <select aria-label={`${t("agencyWorkspace.publicContact")} ${property.title}`} value={currentContactId ? String(currentContactId) : ""} disabled={Boolean(actionForContext)} onChange={(event) => runAction("contact-reassign", () => reassignPropertyContact(accountId, property._id, event.target.value))} className="max-w-full rounded-lg border px-3 py-2 disabled:opacity-50">
                           <option value="">{t("agencyWorkspace.selectContact")}</option>
                           {activeMembers.map((member) => <option key={member._id} value={String(member.userId?._id || member.userId)}>{member.userId?.name || member.normalizedEmail} · {member.normalizedEmail}</option>)}
                         </select>

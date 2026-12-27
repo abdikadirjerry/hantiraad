@@ -15,7 +15,7 @@ const connectDB = async () => {
 };
 
 // Application startup must never deploy model indexes implicitly. Index rollout
-// is an operator-controlled operation; the Payment API separately checks readiness.
+// is an operator-controlled operation.
 const DATABASE_OPTIONS = Object.freeze({
   serverSelectionTimeoutMS: 10000,
   autoIndex: false,

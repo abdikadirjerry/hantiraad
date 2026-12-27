@@ -15,9 +15,7 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const Inquiry = require("../models/Inquiry");
-const FinancialTransaction = require("../models/FinancialTransaction");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const {
   isValidPhone,
   isValidObjectId,
@@ -96,9 +94,7 @@ beforeEach(async () => {
     User.deleteMany({}),
     Property.deleteMany({}),
     Inquiry.deleteMany({}),
-    FinancialTransaction.deleteMany({}),
     AgentAccount.deleteMany({}),
-    AgentSubscription.deleteMany({}),
   ]);
 });
 
@@ -709,89 +705,6 @@ test("rate limits inquiry creation per customer", async () => {
 
   assert.equal(blockedResponse.status, 429);
   assert.equal(await Inquiry.countDocuments(), 10);
-});
-
-test("financial routes reject malformed pagination, invalid calendar dates, and unknown users", async () => {
-  const admin = await createUser({ name: "Finance Admin", role: "admin" });
-  const adminToken = createToken(admin);
-  const baseTransaction = {
-    type: "platform_commission",
-    amount: 125.5,
-    description: "Commission recorded for Phase 1 validation testing.",
-    reference: "PHASE1-001",
-  };
-
-  const invalidPage = await request(app)
-    .get("/api/financial/transactions?page=1abc")
-    .set(authHeader(adminToken));
-  const invalidLimit = await request(app)
-    .get("/api/financial/transactions?limit=1.5")
-    .set(authHeader(adminToken));
-  const negativePage = await request(app)
-    .get("/api/financial/transactions?page=-1")
-    .set(authHeader(adminToken));
-  const invalidListDate = await request(app)
-    .get("/api/financial/transactions?from=2026-02-31")
-    .set(authHeader(adminToken));
-  const invalidSummaryDate = await request(app)
-    .get("/api/financial/summary?to=2026-02-31")
-    .set(authHeader(adminToken));
-  const invalidExportDate = await request(app)
-    .get("/api/financial/export?from=2026-02-31")
-    .set(authHeader(adminToken));
-
-  assert.equal(invalidPage.status, 400);
-  assert.equal(invalidLimit.status, 400);
-  assert.equal(negativePage.status, 400);
-  assert.equal(invalidListDate.status, 400);
-  assert.equal(invalidSummaryDate.status, 400);
-  assert.equal(invalidExportDate.status, 400);
-
-  const validList = await request(app)
-    .get("/api/financial/transactions?from=2026-01-01&to=2026-01-31")
-    .set(authHeader(adminToken));
-  assert.equal(validList.status, 200);
-
-  const invalidPaymentDate = await request(app)
-    .post("/api/financial/transactions")
-    .set(authHeader(adminToken))
-    .send({ ...baseTransaction, paymentDate: "2026-02-31" });
-
-  assert.equal(invalidPaymentDate.status, 400);
-  assert.equal(invalidPaymentDate.body.message, "Invalid payment date.");
-
-  const missingPayer = await request(app)
-    .post("/api/financial/transactions")
-    .set(authHeader(adminToken))
-    .send({
-      ...baseTransaction,
-      payer: new mongoose.Types.ObjectId().toString(),
-    });
-
-  assert.equal(missingPayer.status, 404);
-  assert.equal(missingPayer.body.message, "Payer not found.");
-
-  const missingPayee = await request(app)
-    .post("/api/financial/transactions")
-    .set(authHeader(adminToken))
-    .send({
-      ...baseTransaction,
-      payee: new mongoose.Types.ObjectId().toString(),
-    });
-
-  assert.equal(missingPayee.status, 404);
-  assert.equal(missingPayee.body.message, "Payee not found.");
-
-  const validTransaction = await request(app)
-    .post("/api/financial/transactions")
-    .set(authHeader(adminToken))
-    .send({ ...baseTransaction, paymentDate: "2026-01-15" });
-
-  assert.equal(validTransaction.status, 201);
-  assert.equal(
-    new Date(validTransaction.body.transaction.paymentDate).toISOString(),
-    "2026-01-15T00:00:00.000Z",
-  );
 });
 
 test("property model zeroes land room counts and rejects non-HTTPS image URLs", async () => {

@@ -6,7 +6,6 @@ export function normalizeAgentDashboardMetrics(response) {
   if (
     typeof response?.accountId !== "string" ||
     !response.accountId ||
-    !["free", "pro", "agency"].includes(response.planCode) ||
     !raw ||
     !isCount(raw.totalProperties)
   ) {
@@ -15,32 +14,11 @@ export function normalizeAgentDashboardMetrics(response) {
 
   const normalized = {
     accountId: response.accountId,
-    planCode: response.planCode,
     totalProperties: raw.totalProperties,
   };
-  if (response.planCode === "free" || response.planCode === "agency") {
-    if (!isCount(raw.totalSaleProperties) || !isCount(raw.totalRentProperties)) return null;
-    normalized.totalSaleProperties = raw.totalSaleProperties;
-    normalized.totalRentProperties = raw.totalRentProperties;
-  }
-  if (response.planCode !== "free") {
-    if (raw.financialMetricsUnavailable === true) {
-      normalized.financialMetricsUnavailable = true;
-    } else if ([raw.grossPaymentsCents, raw.adjustmentsCents, raw.refundsCents, raw.netRevenueCents].every(isCents)) {
-      normalized.grossPaymentsCents = raw.grossPaymentsCents;
-      normalized.adjustmentsCents = raw.adjustmentsCents;
-      normalized.refundsCents = raw.refundsCents;
-      normalized.netRevenueCents = raw.netRevenueCents;
-      if (response.planCode === "agency") {
-        const validBreakdown = (item) => item && [item.grossPaymentsCents, item.adjustmentsCents, item.refundsCents, item.netRevenueCents].every(isCents);
-        if (!validBreakdown(raw.saleRevenue) || !validBreakdown(raw.rentRevenue)) return null;
-        normalized.saleRevenue = raw.saleRevenue;
-        normalized.rentRevenue = raw.rentRevenue;
-      }
-    } else {
-      normalized.financialMetricsUnavailable = true;
-    }
-  }
+  if (!isCount(raw.totalSaleProperties) || !isCount(raw.totalRentProperties)) return null;
+  normalized.totalSaleProperties = raw.totalSaleProperties;
+  normalized.totalRentProperties = raw.totalRentProperties;
   return normalized;
 }
 
@@ -59,41 +37,13 @@ export function formatUsdCents(value, language = "en") {
   return `${minus}${whole}${decimal}${fraction}`;
 }
 
-export function getAgentDashboardMetricCards(metrics, role = "owner") {
+export function getAgentDashboardMetricCards(metrics) {
   if (!metrics) return [];
-  const cards = [
+  return [
     { labelKey: "totalProperties", value: metrics.totalProperties },
+    { labelKey: "totalSaleProperties", value: metrics.totalSaleProperties },
+    { labelKey: "totalRentProperties", value: metrics.totalRentProperties },
   ];
-  if (metrics.planCode === "free" || metrics.planCode === "agency") {
-    cards.push(
-      { labelKey: "totalSaleProperties", value: metrics.totalSaleProperties },
-      { labelKey: "totalRentProperties", value: metrics.totalRentProperties },
-    );
-  }
-  const financialRole = role === "owner" || role === "admin";
-  if (metrics.planCode !== "free" && financialRole) {
-    if (metrics.financialMetricsUnavailable) {
-      cards.push({ labelKey: "netRevenue", revenueUnavailable: true });
-    } else {
-      cards.push(
-        { labelKey: "grossPayments", cents: metrics.grossPaymentsCents },
-        { labelKey: "adjustments", cents: metrics.adjustmentsCents },
-        { labelKey: "refunds", cents: metrics.refundsCents },
-        { labelKey: "netRevenue", cents: metrics.netRevenueCents },
-      );
-    }
-  }
-  if (metrics.planCode === "agency" && financialRole && metrics.saleRevenue && metrics.rentRevenue) {
-    for (const [label, revenue] of [["sale", metrics.saleRevenue], ["rent", metrics.rentRevenue]]) {
-      cards.push(
-        { labelKey: `${label}GrossPayments`, cents: revenue.grossPaymentsCents },
-        { labelKey: `${label}Adjustments`, cents: revenue.adjustmentsCents },
-        { labelKey: `${label}Refunds`, cents: revenue.refundsCents },
-        { labelKey: `${label}NetRevenue`, cents: revenue.netRevenueCents },
-      );
-    }
-  }
-  return cards;
 }
 
 export function getCurrentAgentDashboardMetrics(state, accountId, revision) {

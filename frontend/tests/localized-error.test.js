@@ -28,19 +28,12 @@ test("maps stable backend codes to Somali and English messages", () => {
   assert.equal(getApiErrorMessage(notFound, makeT("en"), "FB"), "Property not found.");
 });
 
-test("maps subscription cancellation and active-period errors in Somali and English", () => {
+test("retired subscription errors no longer have user-facing translations", () => {
   const noPaidPeriod = apiError("NO_ACTIVE_PAID_PERIOD", "There is no active paid period.");
   const cancellationScheduled = apiError("CANCELLATION_SCHEDULED", "Cancellation is already scheduled.");
-  assert.equal(getApiErrorKey(noPaidPeriod), "errors.subscriptionNoActivePaidPeriod");
-  assert.equal(getApiErrorKey(cancellationScheduled), "errors.subscriptionCancellationScheduled");
-  assert.notEqual(
-    getApiErrorMessage(noPaidPeriod, makeT("so"), "fallback"),
-    getApiErrorMessage(noPaidPeriod, makeT("en"), "fallback"),
-  );
-  assert.notEqual(
-    getApiErrorMessage(cancellationScheduled, makeT("so"), "fallback"),
-    getApiErrorMessage(cancellationScheduled, makeT("en"), "fallback"),
-  );
+  assert.equal(getApiErrorKey(noPaidPeriod), null);
+  assert.equal(getApiErrorKey(cancellationScheduled), null);
+  assert.equal(getApiErrorMessage(noPaidPeriod, makeT("en"), "fallback"), "fallback");
 });
 
 test("maps legacy English backend messages when no code is present", () => {

@@ -2,14 +2,11 @@ const express = require("express");
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const AccountMembership = require("../models/AccountMembership");
 const AgencyContactAudit = require("../models/AgencyContactAudit");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { resolveAccountContext, createAgencyAccount, AccountAccessError } = require("../services/agentAccountService");
-const { getPlan } = require("../config/subscriptionPlans");
-const { resolveEffectivePlan } = require("../utils/subscriptionBilling");
 
 const router = express.Router();
 router.use(protect, authorize("agent"));
@@ -22,15 +19,12 @@ const fail = (res, error) => {
 const getRequestedId = (req) => req.get("x-agent-account-id") || req.query.accountId || req.body?.accountId;
 const normalizedEmail = (value) => typeof value === "string" ? value.trim().toLowerCase() : "";
 const isOwner = (context) => context.account.type === "agency" && context.role === "owner";
-const requireAgencyPlan = (context) => context.account.type === "agency" && context.effectivePlanCode === "agency";
 const publicAccount = (context) => ({
   _id: context.account._id,
   type: context.account.type,
   name: context.account.name,
   ownerUserId: context.account.ownerUserId,
   role: context.role,
-  effectivePlan: context.effectivePlanCode,
-  planLimits: context.effectivePlan,
   status: context.account.status,
 });
 
@@ -48,7 +42,7 @@ router.post("/", async (req, res, next) => {
       return res.status(400).json({ code: "VALIDATION_ERROR", message: "Agency name must contain 2 to 120 characters." });
     }
     const result = await createAgencyAccount(req.user, req.body.name.trim());
-    return res.status(201).json({ account: result.account, subscription: result.subscription });
+    return res.status(201).json({ account: result.account });
   } catch (error) { return fail(res, error) || next(error); }
 });
 
@@ -58,7 +52,7 @@ router.get("/", async (req, res, next) => {
     if (context.account.type !== "agency") return res.status(400).json({ code: "AGENCY_REQUIRED", message: "Selected account is not an Agency." });
     const activeSeats = await AccountMembership.countDocuments({ accountId: context.account._id, status: "active" });
     const invitedSeats = await AccountMembership.countDocuments({ accountId: context.account._id, status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) });
-    return res.json({ account: publicAccount(context), seats: { active: activeSeats, reserved: invitedSeats, maximum: 5 } });
+    return res.json({ account: publicAccount(context), seats: { active: activeSeats, reserved: invitedSeats } });
   } catch (error) { return fail(res, error) || next(error); }
 });
 
@@ -89,7 +83,6 @@ router.post("/invitations", async (req, res, next) => {
   try {
     const context = await resolveAccountContext(req.user, getRequestedId(req), "membership", { session });
     if (!isOwner(context)) return res.status(403).json({ code: "OWNER_REQUIRED", message: "Only the Agency Owner can invite members." });
-    if (!requireAgencyPlan(context)) return res.status(403).json({ code: "AGENCY_PLAN_REQUIRED", message: "An active Agency plan is required to invite members." });
     const email = normalizedEmail(req.body?.email);
     const role = req.body?.role || "member";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || !["admin", "member"].includes(role)) {
@@ -109,7 +102,6 @@ router.post("/invitations", async (req, res, next) => {
       if (!account) throw Object.assign(new Error("Agency membership changed concurrently. Retry the request."), { status: 409, code: "MEMBERSHIP_CONFLICT" });
       await AccountMembership.updateMany({ accountId: account._id, status: "invited", expiresAt: mongoose.trusted({ $lte: new Date() }) }, { $set: { status: "revoked", revokedAt: new Date() } }, { session });
       const seats = await AccountMembership.countDocuments({ accountId: account._id, $or: [{ status: "active" }, { status: "invited", expiresAt: mongoose.trusted({ $gt: new Date() }) }] }).session(session);
-      if (seats >= 5) throw Object.assign(new Error("The Agency has reached its five-account limit."), { status: 409, code: "AGENCY_SEAT_LIMIT" });
       const existingActive = await AccountMembership.findOne({ userId: invitedUser._id, status: "active" }).session(session);
       if (existingActive) throw Object.assign(new Error("This user already belongs to an active Agency."), { status: 409, code: "AGENCY_ALREADY_JOINED" });
       const existingInvite = await AccountMembership.findOne({ accountId: account._id, normalizedEmail: email, status: "invited" }).session(session);
@@ -146,8 +138,7 @@ router.post("/invitations/:id/accept", async (req, res, next) => {
       if (String(invite.userId) !== String(req.user._id) || invite.normalizedEmail !== req.user.email.toLowerCase()) throw Object.assign(new Error("Invitation does not match this account."), { status: 403, code: "INVITATION_FORBIDDEN" });
       if (req.user.role !== "agent" || !req.user.isActive) throw Object.assign(new Error("An active Agent account is required."), { status: 403, code: "INVITEE_INELIGIBLE" });
       const account = await AgentAccount.findOne({ _id: invite.accountId, type: "agency", status: "active" }).session(session);
-      const subscription = account ? await AgentSubscription.findOne({ accountId: account._id }).session(session) : null;
-      if (!account || resolveEffectivePlan(subscription).planCode !== "agency") throw Object.assign(new Error("An active Agency plan is required to accept membership."), { status: 403, code: "AGENCY_PLAN_REQUIRED" });
+      if (!account) throw Object.assign(new Error("Agency account is unavailable."), { status: 404, code: "AGENCY_NOT_FOUND" });
       const activeAgency = await AccountMembership.findOne({ userId: req.user._id, status: "active" }).session(session);
       if (activeAgency) throw Object.assign(new Error("This user already belongs to an active Agency."), { status: 409, code: "AGENCY_ALREADY_JOINED" });
       invite.status = "active";
@@ -217,7 +208,7 @@ router.patch("/properties/:propertyId/contact", async (req, res, next) => {
   const session = await mongoose.startSession();
   try {
     const context = await resolveAccountContext(req.user, getRequestedId(req), "contact", { session });
-    if (!isOwner(context) || !requireAgencyPlan(context)) return res.status(403).json({ code: "OWNER_REQUIRED", message: "An Agency Owner is required to assign a public contact." });
+    if (!isOwner(context)) return res.status(403).json({ code: "OWNER_REQUIRED", message: "An Agency Owner is required to assign a public contact." });
     if (!mongoose.isValidObjectId(req.params.propertyId) || !mongoose.isValidObjectId(req.body?.contactUserId)) return res.status(400).json({ code: "INVALID_ID", message: "Invalid property or contact ID." });
     let result;
     await session.withTransaction(async () => {

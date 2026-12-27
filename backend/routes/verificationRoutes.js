@@ -2,12 +2,10 @@ const express = require("express");
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const VerificationRequest = require("../models/VerificationRequest");
 const VerificationAudit = require("../models/VerificationAudit");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { resolveAccountContext, AccountAccessError } = require("../services/agentAccountService");
-const { resolveEffectivePlan } = require("../utils/subscriptionBilling");
 
 const router = express.Router();
 router.post("/verification-requests", protect, authorize("agent"), async (req, res, next) => {
@@ -15,9 +13,7 @@ router.post("/verification-requests", protect, authorize("agent"), async (req, r
     const accountId = req.get("x-agent-account-id") || req.body?.accountId;
     const context = await resolveAccountContext(req.user, accountId, "read");
     if (context.role !== "owner") return res.status(403).json({ code: "ACCOUNT_OWNER_REQUIRED", message: "Only the Agent account owner can request verification." });
-    const effective = resolveEffectivePlan(context.subscription);
-    if (!["pro", "agency"].includes(effective.planCode)) return res.status(403).json({ code: "VERIFICATION_PLAN_REQUIRED", message: "Pro or Agency is required to request verification." });
-    const request = await VerificationRequest.create({ accountId: context.account._id, userId: req.user._id, planCodeAtRequest: effective.planCode, status: "pending" });
+    const request = await VerificationRequest.create({ accountId: context.account._id, userId: req.user._id, status: "pending" });
     return res.status(201).json({ verificationRequest: request });
   } catch (error) {
     if (error instanceof AccountAccessError) return res.status(error.status).json({ code: error.code, message: error.message });

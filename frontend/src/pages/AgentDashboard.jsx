@@ -10,9 +10,7 @@ import {
 import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
-import AgentSubscriptionPanel from "../components/AgentSubscriptionPanel.jsx";
 import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
-import PropertyFinanceAndTransfers from "../components/PropertyFinanceAndTransfers.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -20,7 +18,6 @@ import {
 import {
   runRevisionGuardedMutation,
 } from "../utils/accountContextRevision.js";
-import { canRenderAgentSubscriptionPanel } from "../hooks/useAgentSubscriptionDashboard.js";
 import { useLanguage } from "../context/useLanguage";
 import { useAuth } from "../context/useAuth.js";
 import { getApiErrorKey, getApiErrorMessage } from "../utils/localizedError";
@@ -28,9 +25,8 @@ import {
   getAgentDashboardMetricCards,
   getCurrentAgentDashboardMetrics,
   parseAgentDashboardData,
-  formatUsdCents,
 } from "../utils/agentDashboardData";
-import { getPropertyImageLimit } from "../utils/planEntitlements.js";
+import { MAX_PROPERTY_IMAGES } from "../utils/propertyMediaLimits.js";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
   MAX_PROPERTY_VIDEO_SIZE,
@@ -165,8 +161,8 @@ export default function AgentDashboard() {
     enabled: shouldLoadAgentAccountContexts(dashboardRole),
   });
   const selectedAccount = accountContext.selectedAccount;
-  const maxImages = getPropertyImageLimit(selectedAccount);
-  const videoEnabled = dashboardRole !== "agent" || selectedAccount?.limits?.videoEnabled === true;
+  const maxImages = MAX_PROPERTY_IMAGES;
+  const videoEnabled = true;
   const { selectAccount } = accountContext;
   const accountContextRef = useRef(accountContext);
   useEffect(() => {
@@ -559,7 +555,7 @@ export default function AgentDashboard() {
     if (totalImages > maxImages) {
       newErrors.images = tr(
         `Qorshaha akoonkan wuxuu oggol yahay ugu badnaan ${maxImages} sawir.`,
-        `This account plan allows up to ${maxImages} images.`,
+        `A property can have up to ${maxImages} images.`,
       );
     }
 
@@ -616,7 +612,7 @@ export default function AgentDashboard() {
         ...current,
         images: tr(
           `Waxaad gaartay xadka ${maxImages} sawir ee qorshahaaga hadda.`,
-          `You have reached your current plan limit of ${maxImages} images.`,
+          `A property can have up to ${maxImages} images.`,
         ),
       }));
       return;
@@ -727,10 +723,6 @@ export default function AgentDashboard() {
     const selectedFile = event.target.files?.[0];
     event.target.value = "";
     if (!selectedFile) return;
-    if (!videoEnabled) {
-      setErrors((current) => ({ ...current, video: t("errors.videoPlanRequired") }));
-      return;
-    }
     const validation = validatePropertyVideo(selectedFile);
     if (!validation.valid) {
       setErrors((current) => ({
@@ -1158,20 +1150,9 @@ export default function AgentDashboard() {
     },
     ...(dashboardRole === "agent"
       ? [{
-          id: "subscription",
-          label: tr("Rukunka", "Subscription"),
-          icon: DollarSign,
-        }, {
           id: "agency",
           label: tr("Hay’adda", "Agency"),
           icon: Building2,
-        }, {
-          id: "property-finance",
-          label:
-            accountContext.selectedAccount?.role === "member"
-              ? tr("Kaydka Hantida", "Archived Properties")
-              : tr("Maaliyadda Hantida", "Property Finance"),
-          icon: DollarSign,
         }]
       : []),
   ];
@@ -1343,16 +1324,9 @@ export default function AgentDashboard() {
             {dashboardMetricCards.map((card) => (
               <SummaryCard
                 key={card.labelKey}
-                icon={card.revenueUnavailable ? DollarSign : Building2}
+                icon={Building2}
                 label={t(`agentDashboardMetrics.${card.labelKey}`)}
-                value={card.revenueUnavailable
-                  ? t("agentDashboardMetrics.financialUnavailable")
-                  : card.cents !== undefined
-                    ? formatUsdCents(card.cents, language)
-                    : card.value}
-                description={card.revenueUnavailable
-                  ? undefined
-                  : undefined}
+                value={card.value}
               />
             ))}
           </section>
@@ -1785,16 +1759,6 @@ export default function AgentDashboard() {
                     {errors.images}
                   </p>
                 )}
-                {selectedAccount?.effectivePlan === "free" &&
-                  existingImages.length + newImages.length >= maxImages && (
-                    <button
-                      type="button"
-                      onClick={() => changeTab("subscription")}
-                      className="mt-2 text-xs font-semibold text-brand-navy underline underline-offset-2"
-                    >
-                      {t("agentSubscription.viewPlans")}
-                    </button>
-                  )}
 
                 {newImages.length > 0 && (
                   <div className="mt-4">
@@ -1854,14 +1818,6 @@ export default function AgentDashboard() {
 
               <div>
                 <h3 className="mb-3 text-sm font-bold text-brand-navy">{tr("Fiidiyowga Hantida", "Property Video")}</h3>
-                {!videoEnabled && (
-                  <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                    <p>{t("errors.videoPlanRequired")}</p>
-                    <button type="button" onClick={() => changeTab("subscription")} className="mt-2 font-semibold underline underline-offset-2">
-                      {t("agentSubscription.viewPlans")}
-                    </button>
-                  </div>
-                )}
                 <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-gold/40 bg-brand-silver/40 p-5 text-center transition hover:border-brand-gold">
                   <Upload className="mb-2 h-5 w-5 text-brand-navy" />
                   <span className="text-sm font-bold text-brand-navy">{existingVideo ? tr("Beddel Fiidiyowga", "Replace Video") : tr("Dooro Fiidiyow", "Select Video")}</span>
@@ -2573,36 +2529,6 @@ export default function AgentDashboard() {
           </section>
         )}
 
-        {activeTab === "subscription" && dashboardRole === "agent" && (
-          canRenderAgentSubscriptionPanel(
-            dashboardRole,
-            accountContext.selectedAccount,
-            accountContext.selectedAccountId,
-          ) ? (
-            <AgentSubscriptionPanel
-              accountId={accountContext.selectedAccountId}
-              account={accountContext.selectedAccount}
-              revision={accountContext.revision}
-              properties={myProperties}
-              onPropertiesChanged={() => { setDataLoading(true); loadData(); }}
-            />
-          ) : (
-            <section
-              role={accountContext.loading ? "status" : "alert"}
-              className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
-            >
-              {tr(
-                accountContext.loading
-                  ? "Akoonnada waa la soo rarayaa…"
-                  : "Dooro akoon firfircoon si aad u aragto rukunkiisa.",
-                accountContext.loading
-                  ? "Loading your accounts…"
-                  : "Select an active account to view its subscription.",
-              )}
-            </section>
-          )
-        )}
-
         {activeTab === "agency" && dashboardRole === "agent" && (
           <AgencyWorkspace
             account={accountContext.selectedAccount}
@@ -2611,20 +2537,9 @@ export default function AgentDashboard() {
             accounts={accountContext.accounts}
             properties={myProperties}
             onAccountContextChanged={refreshAgentAccountContexts}
-            onPropertiesChanged={() => { setDataLoading(true); loadData(); }}
           />
         )}
 
-        {activeTab === "property-finance" && dashboardRole === "agent" && accountContext.selectedAccountId && (
-          <PropertyFinanceAndTransfers
-            accountId={accountContext.selectedAccountId}
-            revision={accountContext.revision}
-            role={accountContext.selectedAccount?.role}
-            accounts={accountContext.accounts}
-            properties={myProperties}
-            onChanged={() => { setDataLoading(true); loadData(); }}
-          />
-        )}
       </div>
 
       {/* DELETE CONFIRMATION MODAL */}

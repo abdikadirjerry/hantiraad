@@ -106,6 +106,15 @@ test("returns only approved and available properties", async () => {
   assert.equal(response.body[0]._id, visible._id.toString());
 });
 
+test("legacy archive metadata does not hide an otherwise public listing", async () => {
+  const property = await createProperty();
+  await Property.collection.updateOne({ _id: property._id }, { $set: { archivedAt: new Date("2025-01-01") } });
+  const response = await getListings();
+  assert.equal(response.status, 200);
+  assert.equal(response.body.length, 1);
+  assert.equal(response.body[0]._id, property._id.toString());
+});
+
 test("searches properties by title", async () => {
   await createProperty({ title: "Luxury Villa in Hargeisa" });
   await createProperty({ title: "Family Apartment" });

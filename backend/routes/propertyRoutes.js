@@ -5,29 +5,18 @@ const { randomUUID } = require("node:crypto");
 
 const User = require("../models/User");
 const Property = require("../models/Property");
-const PropertyTransaction = require("../models/PropertyTransaction");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { cloudinary, propertyUpload } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { isValidObjectId } = require("../utils/validators");
-const { getRevenueSummary } = require("../services/propertyTransactionService");
 const { resolveAccountContext, AccountAccessError } = require("../services/agentAccountService");
 const {
-  GLOBAL_MAX_IMAGES,
-  EntitlementError,
-  isActiveListingState,
+  PropertyAccessError,
   buildAccountOwnershipFilter,
   resolveAccountForProperty,
-  resolveEffectiveEntitlementForProperty,
-  resolveEffectiveEntitlementsForProperties,
-  runWithAccountEntitlementLock,
-  assertActiveListingQuota,
-  assertImageEntitlementOnCreate,
-  assertImageEntitlementOnEdit,
-  assertVideoEntitlement,
-  applyPublicMediaEntitlements,
-  reconcileAccountVisibility,
-} = require("../services/entitlementService");
+  sanitizePublicProperty,
+  withAccountTransaction,
+} = require("../services/propertyAccessService");
 
 const router = express.Router();
 
@@ -58,8 +47,8 @@ const sendAccountAccessError = (res, error) => {
   res.status(error.status).json({ code: error.code, message: error.message });
   return true;
 };
-const sendEntitlementError = (res, error) => {
-  if (!(error instanceof EntitlementError)) return false;
+const sendPropertyAccessError = (res, error) => {
+  if (!(error instanceof PropertyAccessError)) return false;
   const payload = { code: error.code, message: error.message };
   if (error.details !== undefined) payload.details = error.details;
   res.status(error.status).json(payload);
@@ -71,7 +60,7 @@ const ALLOWED_CATEGORIES = ["house", "land", "apartment"];
 const ALLOWED_AVAILABILITY = ["available", "rented", "sold"];
 const ALLOWED_STATUSES = ["pending", "approved", "rejected"];
 
-const MAX_IMAGES = GLOBAL_MAX_IMAGES;
+const MAX_IMAGES = 10;
 const MAX_DOCUMENTS = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
@@ -289,7 +278,6 @@ const authorizeDocumentProperty = async (req, res, next) => {
       return res.status(403).json({ code: "FORBIDDEN", message: "You cannot access media for another account's property." });
     }
 
-    if (property.archivedAt) return res.status(409).json({ code: "PROPERTY_TRANSACTION_NOT_ALLOWED", message: "Archived properties cannot be edited or reactivated." });
     req.documentProperty = property;
     next();
   } catch (error) { if (!sendAccountAccessError(res, error)) next(error); }
@@ -585,8 +573,6 @@ router.get("/", async (req, res, next) => {
     const query = {
       status: "approved",
       availability: "available",
-      archivedAt: null,
-      entitlementVisibility: mongoose.trusted({ $ne: "hidden" }),
     };
 
     if (listingType) {
@@ -715,10 +701,7 @@ router.get("/", async (req, res, next) => {
       Property.countDocuments(query),
     ]);
 
-    const entitlements = await resolveEffectiveEntitlementsForProperties(properties);
-    const publicProperties = properties.map((property) =>
-      applyPublicMediaEntitlements(property, entitlements.get(String(property._id))?.plan),
-    );
+    const publicProperties = properties.map(sanitizePublicProperty);
 
     res.set("X-Total-Count", String(total));
     res.set("X-Current-Page", String(pageNumber));
@@ -740,8 +723,6 @@ router.get("/:id", async (req, res, next) => {
       _id: req.params.id,
       status: "approved",
       availability: "available",
-      archivedAt: null,
-      entitlementVisibility: mongoose.trusted({ $ne: "hidden" }),
     })
       .select("-imagePublicIds -documents -rejectionReason -__v")
       .populate("agent", "name phone email")
@@ -751,8 +732,7 @@ router.get("/:id", async (req, res, next) => {
       return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
     }
 
-    const entitlement = await resolveEffectiveEntitlementForProperty(property);
-    return res.json(applyPublicMediaEntitlements(property, entitlement.plan));
+    return res.json(sanitizePublicProperty(property));
   } catch (error) {
     return next(error);
   }
@@ -831,15 +811,9 @@ router.get("/:id/video", async (req, res, next) => {
       _id: req.params.id,
       status: "approved",
       availability: "available",
-      archivedAt: null,
-      entitlementVisibility: mongoose.trusted({ $ne: "hidden" }),
     }).select("+video.storageId video.videoId video.filename video.mimeType video.size status availability accountId agent");
     if (!property?.video?.storageId) {
       return res.status(404).json({ code: "VIDEO_NOT_FOUND", message: "Approved property video not found." });
-    }
-    const entitlement = await resolveEffectiveEntitlementForProperty(property);
-    if (!entitlement.limits.videoEnabled) {
-      return res.status(403).json({ code: "VIDEO_NOT_ENTITLED", message: "Property video playback is not available on the current plan." });
     }
     return res.json(createVideoAccessUrl(property.video));
   } catch (error) { return next(error); }
@@ -860,19 +834,11 @@ router.get(
         requestedAccountId(req),
         "read",
       );
-      const { effectivePlanCode } = context;
-      if (!["free", "pro", "agency"].includes(effectivePlanCode)) {
-        return res.status(503).json({
-          code: "PLAN_ENTITLEMENT_UNAVAILABLE",
-          message: "Dashboard metrics are unavailable because the effective plan could not be resolved.",
-        });
-      }
-
       // Match the existing /agent/my-properties ownership and status semantics:
       // count every property in this account, including pending/rejected and
       // sold/rented records. listingType alone selects the Sale/Rent buckets.
       const [counts = {}] = await Property.aggregate([
-        { $match: { $and: [buildAccountOwnershipFilter(context.account), { archivedAt: null }] } },
+        { $match: buildAccountOwnershipFilter(context.account) },
         {
           $group: {
             _id: null,
@@ -887,33 +853,14 @@ router.get(
         },
       ]);
 
-      const metrics = { totalProperties: counts.totalProperties || 0 };
-      if (effectivePlanCode === "free" || effectivePlanCode === "agency") {
-        metrics.totalSaleProperties = counts.totalSaleProperties || 0;
-        metrics.totalRentProperties = counts.totalRentProperties || 0;
-      }
-      const maySeeFinancials = context.role === "owner" || context.role === "admin";
-      if (effectivePlanCode !== "free" && maySeeFinancials) {
-        try {
-          const revenue = await getRevenueSummary(context.account);
-          Object.assign(metrics, {
-            grossPaymentsCents: revenue.grossPaymentsCents,
-            adjustmentsCents: revenue.adjustmentsCents,
-            refundsCents: revenue.refundsCents,
-            netRevenueCents: revenue.netRevenueCents,
-          });
-          if (context.account.type === "agency") {
-            metrics.saleRevenue = revenue.saleRevenue;
-            metrics.rentRevenue = revenue.rentRevenue;
-          }
-        } catch {
-          metrics.financialMetricsUnavailable = true;
-        }
-      }
+      const metrics = {
+        totalProperties: counts.totalProperties || 0,
+        totalSaleProperties: counts.totalSaleProperties || 0,
+        totalRentProperties: counts.totalRentProperties || 0,
+      };
 
       return res.json({
         accountId: String(context.account._id),
-        planCode: effectivePlanCode,
         metrics,
       });
     } catch (error) {
@@ -933,7 +880,7 @@ router.get(
       if (req.user.role === "admin") query = {};
       else {
         const context = await resolveAccountContext(req.user, requestedAccountId(req), "read");
-        query = { $and: [buildAccountOwnershipFilter(context.account), { archivedAt: null }] };
+        query = buildAccountOwnershipFilter(context.account);
       }
       const properties = await Property.find(query).sort({ createdAt: -1 });
 
@@ -944,13 +891,6 @@ router.get(
     }
   },
 );
-
-router.get("/agent/archived-properties", protect, authorize("agent"), resolvePropertyAccount, async (req, res, next) => {
-  try {
-    const properties = await Property.find({ $and: [buildAccountOwnershipFilter(req.accountContext.account), { archivedAt: { $ne: null } }] }).sort({ archivedAt: -1, _id: -1 }).limit(100);
-    return res.json(properties);
-  } catch (error) { return next(error); }
-});
 
 // --------------------------------------------------
 // CREATE PROPERTY
@@ -1014,17 +954,6 @@ router.post(
         specifications,
       } = validation.data;
 
-      if (req.accountContext) {
-        assertImageEntitlementOnCreate({
-          effectivePlan: req.accountContext.effectivePlan,
-          incomingCount: files.length,
-        });
-        if (videoFiles.length > 0) {
-          assertVideoEntitlement({ effectivePlan: req.accountContext.effectivePlan });
-        }
-        await assertActiveListingQuota(req.accountContext.account);
-      }
-
       const uploadResults = await Promise.allSettled(
         files.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -1087,20 +1016,9 @@ router.post(
       };
 
       const property = req.accountContext
-        ? await runWithAccountEntitlementLock(
+        ? await withAccountTransaction(
           req.accountContext.account._id,
-          async ({ session, account, plan, planCode, limits }) => {
-            assertImageEntitlementOnCreate({
-              effectivePlan: plan,
-              incomingCount: uploadedImages.length,
-            });
-            if (uploadedVideos.length > 0) {
-              assertVideoEntitlement({ effectivePlan: plan });
-            }
-            await assertActiveListingQuota(account, {
-              session,
-              entitlement: { account, plan, planCode, limits },
-            });
+          async ({ session, account }) => {
             const [created] = await Property.create([{ ...propertyData, accountId: account._id }], { session });
             return created;
           },
@@ -1126,7 +1044,7 @@ router.post(
         await queueCloudinaryCleanup(uploadedVideos.map((video) => video.storageId), { resourceType: "video" });
       }
 
-      if (sendEntitlementError(res, error)) return;
+      if (sendPropertyAccessError(res, error)) return;
       return next(error);
     }
   },
@@ -1154,7 +1072,6 @@ const authorizePropertyModification = async (req, res, next) => {
       return res.status(403).json({ code: "ACCOUNT_CONTEXT_MISMATCH", message });
     }
 
-    if (property.archivedAt) return res.status(409).json({ code: "PROPERTY_TRANSACTION_NOT_ALLOWED", message: "Archived properties cannot be edited or reactivated." });
 
     req.propertyToEdit = property;
     return next();
@@ -1357,29 +1274,6 @@ router.put(
           ? "available"
           : currentAvailability;
 
-      const wasActiveBeforeEdit = isActiveListingState(property);
-      const nextAvailabilityBeforeUpload = computeNextAvailability(property.availability);
-      const willBeActiveBeforeUpload = req.user.role === "agent"
-        ? nextAvailabilityBeforeUpload === "available"
-        : isActiveListingState({ status: property.status, availability: nextAvailabilityBeforeUpload });
-
-      if (req.user.role === "agent" && req.accountContext) {
-        assertImageEntitlementOnEdit({
-          effectivePlan: req.accountContext.effectivePlan,
-          existingCount: existingImages.length,
-          retainedCount: retainedImages.length,
-          newCount: imageFiles.length,
-        });
-        if (videoFiles.length > 0) {
-          assertVideoEntitlement({ effectivePlan: req.accountContext.effectivePlan });
-        }
-        if (!wasActiveBeforeEdit && willBeActiveBeforeUpload) {
-          await assertActiveListingQuota(req.accountContext.account, {
-            excludePropertyId: property._id,
-          });
-        }
-      }
-
       const uploadResults = await Promise.allSettled(
         imageFiles.map((file) => uploadToCloudinary(file.buffer)),
       );
@@ -1448,37 +1342,19 @@ router.put(
       let previousVideo;
 
       if (req.user.role === "agent" && req.accountContext) {
-        const result = await runWithAccountEntitlementLock(
+        const result = await withAccountTransaction(
           req.accountContext.account._id,
-          async ({ session, account, plan, planCode, limits }) => {
+          async ({ session, account }) => {
             const freshProperty = await Property.findById(property._id).select("+documents.storageId +video.storageId").session(session);
             if (!freshProperty) {
-              throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
+              throw new PropertyAccessError("PROPERTY_NOT_FOUND", "Property not found.", 404);
             }
             if (freshProperty.accountId) {
               if (String(freshProperty.accountId) !== String(account._id)) {
-                throw new EntitlementError("ACCOUNT_CONTEXT_MISMATCH", "Property account ownership cannot be changed.", 403);
+                throw new PropertyAccessError("ACCOUNT_CONTEXT_MISMATCH", "Property account ownership cannot be changed.", 403);
               }
             } else if (account.type !== "personal" || String(freshProperty.agent) !== String(req.user._id)) {
-              throw new EntitlementError("ACCOUNT_CONTEXT_MISMATCH", "You cannot edit another user's property.", 403);
-            }
-            assertImageEntitlementOnEdit({
-              effectivePlan: plan,
-              existingCount: Array.isArray(freshProperty.images) ? freshProperty.images.length : 0,
-              retainedCount: retainedImages.length,
-              newCount: uploadedImages.length,
-            });
-            if (uploadedVideos.length > 0) {
-              assertVideoEntitlement({ effectivePlan: plan });
-            }
-            const freshWasActive = isActiveListingState(freshProperty);
-            const freshWillBeActive = computeNextAvailability(freshProperty.availability) === "available";
-            if (!freshWasActive && freshWillBeActive) {
-              await assertActiveListingQuota(account, {
-                session,
-                excludePropertyId: freshProperty._id,
-                entitlement: { account, plan, planCode, limits },
-              });
+              throw new PropertyAccessError("ACCOUNT_CONTEXT_MISMATCH", "You cannot edit another user's property.", 403);
             }
             const priorVideo = applyEditFields(freshProperty);
             await freshProperty.save({ session });
@@ -1490,19 +1366,15 @@ router.put(
       } else {
         const ownerAccount = await resolveAccountForProperty(property);
         if (ownerAccount) {
-          const result = await runWithAccountEntitlementLock(
+          const result = await withAccountTransaction(
             ownerAccount._id,
             async ({ session, account }) => {
               const freshProperty = await Property.findById(property._id).select("+documents.storageId +video.storageId").session(session);
               if (!freshProperty) {
-                throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
+                throw new PropertyAccessError("PROPERTY_NOT_FOUND", "Property not found.", 404);
               }
-              const freshWasActive = isActiveListingState(freshProperty);
               const priorVideo = applyEditFields(freshProperty);
               await freshProperty.save({ session });
-              if (freshWasActive !== isActiveListingState(freshProperty)) {
-                await reconcileAccountVisibility(account._id, { session });
-              }
               return { saved: freshProperty, priorVideo };
             },
             { requireActiveAccount: false },
@@ -1568,7 +1440,7 @@ router.put(
         await queueCloudinaryCleanup(uploadedVideos.map((video) => video.storageId), { propertyId: req.params.id, deleteOnlyIfPropertyMissing: false, resourceType: "video" });
       }
 
-      if (sendEntitlementError(res, error)) return;
+      if (sendPropertyAccessError(res, error)) return;
       return next(error);
     }
   },
@@ -1604,42 +1476,26 @@ router.delete(
         });
       }
 
-      if (property.archivedAt) return res.status(409).json({ code: "PROPERTY_TRANSACTION_NOT_ALLOWED", message: "Archived properties cannot be reactivated." });
 
-      const wasActive = isActiveListingState(property);
-      const ownerAccountForReconcile = await resolveAccountForProperty(property);
-      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
-      let archivedAt = null;
-      const removeOrArchive = async (session, account = null) => {
-        const fresh = await Property.findOne({ _id: property._id, archivedAt: null }).select("+financialVersion").session(session);
-        if (!fresh) throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
-        const historyExists = await PropertyTransaction.exists({ propertyId: fresh._id }).session(session);
-        if (historyExists) {
-          fresh.archivedAt = new Date();
-          fresh.archivedBy = req.user._id;
-          fresh.archiveReason = reason;
-          fresh.financialVersion = (fresh.financialVersion || 0) + 1;
-          await fresh.save({ session });
-          archivedAt = fresh.archivedAt;
-          if (wasActive && account) {
-            await reconcileAccountVisibility(account._id, { session });
-          }
-          return;
-        }
-        fresh.financialVersion = (fresh.financialVersion || 0) + 1;
-        await fresh.save({ session });
+      const ownerAccount = await resolveAccountForProperty(property);
+      const removeProperty = async (session) => {
+        const fresh = await Property.findById(property._id).session(session);
+        if (!fresh) throw new PropertyAccessError("PROPERTY_NOT_FOUND", "Property not found.", 404);
+        // Keep records in the historical propertytransactions collection intact.
+        const history = await mongoose.connection.collection("propertytransactions").findOne(
+          { propertyId: fresh._id },
+          { session },
+        );
+        if (history) throw new PropertyAccessError("PROPERTY_HAS_HISTORY", "Properties with transaction history cannot be deleted.", 409);
         await fresh.deleteOne({ session });
-        if (wasActive && account) await reconcileAccountVisibility(account._id, { session });
       };
-      if (ownerAccountForReconcile) {
-        await runWithAccountEntitlementLock(ownerAccountForReconcile._id, ({ session, account }) => removeOrArchive(session, account), { requireActiveAccount: false });
+      if (ownerAccount) {
+        await withAccountTransaction(ownerAccount._id, ({ session }) => removeProperty(session), { requireActiveAccount: false });
       } else {
         const session = await mongoose.startSession();
-        try { await session.withTransaction(() => removeOrArchive(session)); }
+        try { await session.withTransaction(() => removeProperty(session)); }
         finally { await session.endSession(); }
       }
-      if (archivedAt) return res.json({ message: "Property archived; financial history is preserved.", archivedAt });
-
       const publicIds = normalizePublicIds(
         Array.isArray(property.imagePublicIds) ? property.imagePublicIds : [],
       );
@@ -1693,7 +1549,7 @@ router.delete(
         favoritesCleanup,
       });
     } catch (error) {
-      if (sendEntitlementError(res, error)) return;
+      if (sendPropertyAccessError(res, error)) return;
       if (sendAccountAccessError(res, error)) return;
       return next(error);
     }
@@ -1726,7 +1582,6 @@ router.patch(
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
-      if (property.archivedAt) return res.status(409).json({ code: "PROPERTY_TRANSACTION_NOT_ALLOWED", message: "Archived properties cannot be reactivated." });
 
       if (!(await authorizePropertyAccount(req, property))) {
         return res.status(403).json({
@@ -1794,75 +1649,35 @@ router.patch(
         }
       }
 
-      const wasActive = isActiveListingState(property);
-      const willBeActive = isActiveListingState({ status: property.status, availability });
       const ownerAccount = req.accountContext?.account || await resolveAccountForProperty(property);
       let updatedProperty;
 
-      if (req.user.role === "agent" && !wasActive && willBeActive) {
-        updatedProperty = await runWithAccountEntitlementLock(
-          req.accountContext.account._id,
-          async ({ session, account, plan, planCode, limits }) => {
-            const freshProperty = await Property.findById(property._id).session(session);
-            if (!freshProperty) {
-              throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
-            }
-            if (freshProperty.status !== "approved") {
-              throw new EntitlementError(
-                "PROPERTY_AVAILABILITY_APPROVAL_REQUIRED",
-                "Only approved properties can have their availability changed.",
-                409,
-              );
-            }
-            if (freshProperty.availability === "sold") {
-              throw new EntitlementError(
-                "PROPERTY_AVAILABILITY_SOLD_TERMINAL",
-                "Sold properties cannot be reopened by an agent.",
-                409,
-              );
-            }
-            if (!isActiveListingState(freshProperty)) {
-              await assertActiveListingQuota(account, {
-                session,
-                excludePropertyId: freshProperty._id,
-                entitlement: { account, plan, planCode, limits },
-              });
-            }
-            freshProperty.availability = availability;
-            await freshProperty.save({ session });
-            return freshProperty;
-          },
-        );
-      } else if (wasActive !== willBeActive && ownerAccount) {
-        updatedProperty = await runWithAccountEntitlementLock(
+      if (ownerAccount) {
+        updatedProperty = await withAccountTransaction(
           ownerAccount._id,
-          async ({ session, account }) => {
+          async ({ session }) => {
             const freshProperty = await Property.findById(property._id).session(session);
             if (!freshProperty) {
-              throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
+              throw new PropertyAccessError("PROPERTY_NOT_FOUND", "Property not found.", 404);
             }
             if (req.user.role === "agent") {
               if (freshProperty.status !== "approved") {
-                throw new EntitlementError(
+                throw new PropertyAccessError(
                   "PROPERTY_AVAILABILITY_APPROVAL_REQUIRED",
                   "Only approved properties can have their availability changed.",
                   409,
                 );
               }
               if (freshProperty.availability === "sold" && availability !== "sold") {
-                throw new EntitlementError(
+                throw new PropertyAccessError(
                   "PROPERTY_AVAILABILITY_SOLD_TERMINAL",
                   "Sold properties cannot be reopened by an agent.",
                   409,
                 );
               }
             }
-            const freshWasActive = isActiveListingState(freshProperty);
             freshProperty.availability = availability;
             await freshProperty.save({ session });
-            if (freshWasActive !== isActiveListingState(freshProperty)) {
-              await reconcileAccountVisibility(account._id, { session });
-            }
             return freshProperty;
           },
           { requireActiveAccount: req.user.role === "agent" },
@@ -1878,7 +1693,7 @@ router.patch(
         property: updatedProperty,
       });
     } catch (error) {
-      if (sendEntitlementError(res, error)) return;
+      if (sendPropertyAccessError(res, error)) return;
       if (sendAccountAccessError(res, error)) return;
       return next(error);
     }
@@ -1897,23 +1712,18 @@ router.get(
     try {
       const page = Number(req.query.page ?? 1);
       const limit = Number(req.query.limit ?? 20);
-      const { status, search, visibility } = req.query;
+      const { status, search } = req.query;
       if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Page must be positive and limit must be between 1 and 100." });
       }
       if (status && !ALLOWED_STATUSES.includes(status)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Invalid property status filter." });
       }
-      if (visibility && !["visible", "hidden"].includes(visibility)) {
-        return res.status(400).json({ code: "VALIDATION_ERROR", message: "Visibility must be visible or hidden." });
-      }
       if (search !== undefined && (typeof search !== "string" || search.length > 100)) {
         return res.status(400).json({ code: "VALIDATION_ERROR", message: "Search must be 100 characters or fewer." });
       }
       const filter = {};
       if (status) filter.status = status;
-      if (visibility === "hidden") filter.entitlementVisibility = "hidden";
-      if (visibility === "visible") filter.entitlementVisibility = mongoose.trusted({ $ne: "hidden" });
       if (search?.trim()) {
         const safe = escapeRegex(search.trim());
         const searchPattern = mongoose.trusted({ $regex: safe, $options: "i" });
@@ -1932,55 +1742,7 @@ router.get(
           { $group: { _id: null, pendingCount: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } }, approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } }, houses: { $sum: { $cond: [{ $eq: ["$propertyCategory", "house"] }, 1, 0] } }, lands: { $sum: { $cond: [{ $eq: ["$propertyCategory", "land"] }, 1, 0] } }, apartments: { $sum: { $cond: [{ $eq: ["$propertyCategory", "apartment"] }, 1, 0] } }, rent: { $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] } }, sale: { $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] } } } },
         ])]);
 
-      const AgentAccount = require("../models/AgentAccount");
-      const AgentSubscription = require("../models/AgentSubscription");
-      const { getPlan } = require("../config/subscriptionPlans");
-      const { resolveEffectivePlan } = require("../utils/subscriptionBilling");
-      const ownerIds = properties.map((property) => property.agent?._id).filter(Boolean);
-      const accounts = await AgentAccount.find({ $or: [
-        { _id: mongoose.trusted({ $in: properties.map((property) => property.accountId).filter(Boolean) }) },
-        { type: "personal", ownerUserId: mongoose.trusted({ $in: ownerIds }) },
-      ] }).select("type ownerUserId name status").lean();
-      const accountById = new Map(accounts.map((account) => [String(account._id), account]));
-      const personalByOwner = new Map(accounts.filter((account) => account.type === "personal").map((account) => [String(account.ownerUserId), account]));
-      const accountIds = accounts.map((account) => account._id);
-      const [subscriptions, usageRows] = await Promise.all([
-        AgentSubscription.find({ accountId: mongoose.trusted({ $in: accountIds }) }).lean(),
-        Property.aggregate([
-          { $match: { accountId: { $in: accountIds }, archivedAt: null, availability: "available", status: { $in: ["pending", "approved"] } } },
-          { $group: { _id: "$accountId", activeListings: { $sum: 1 } } },
-        ]),
-      ]);
-      const subscriptionByAccount = new Map(subscriptions.map((subscription) => [String(subscription.accountId), subscription]));
-      const usageByAccount = new Map(usageRows.map((row) => [String(row._id), row.activeListings]));
-      const legacyUsageRows = await Property.aggregate([
-        { $match: { accountId: { $exists: false }, archivedAt: null, agent: { $in: ownerIds }, availability: "available", status: { $in: ["pending", "approved"] } } },
-        { $group: { _id: "$agent", activeListings: { $sum: 1 } } },
-      ]);
-      const legacyUsageByOwner = new Map(legacyUsageRows.map((row) => [String(row._id), row.activeListings]));
-      const now = new Date();
-      const enrichedProperties = properties.map((property) => {
-        const foundAccount = property.accountId ? accountById.get(String(property.accountId)) : personalByOwner.get(String(property.agent?._id));
-        const account = foundAccount || (!property.accountId && property.agent ? { _id: null, type: "personal", name: "", ownerUserId: property.agent._id, status: "active", legacyUnbackfilled: true } : null);
-        const subscription = account ? subscriptionByAccount.get(String(account._id)) : null;
-        const effective = resolveEffectivePlan(subscription, now);
-        const plan = getPlan(effective.planCode);
-        const hidden = property.entitlementVisibility === "hidden";
-        return {
-          ...property,
-          entitlementVisibility: hidden ? "hidden" : "visible",
-          entitlementHiddenReason: hidden ? (property.entitlementHiddenReason || "plan_limit") : null,
-          entitlementSummary: {
-            account: account ? { _id: account._id, type: account.type, name: account.name, ownerUserId: account.ownerUserId, status: account.status, legacyUnbackfilled: account.legacyUnbackfilled || false } : null,
-            effectivePlan: effective.planCode,
-            quota: plan.activeListings,
-            usage: account ? (account.legacyUnbackfilled ? (legacyUsageByOwner.get(String(account.ownerUserId)) || 0) : (usageByAccount.get(String(account._id)) || 0)) : null,
-            reason: hidden ? (property.entitlementHiddenReason || "plan_limit") : null,
-          },
-        };
-      });
-
-      return res.json({ properties: enrichedProperties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
+      return res.json({ properties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
     } catch (error) {
       return next(error);
     }
@@ -2022,7 +1784,6 @@ router.patch(
         return res.status(404).json({ code: "PROPERTY_NOT_FOUND", message: "Property not found." });
       }
 
-      if (property.archivedAt) return res.status(409).json({ code: "PROPERTY_TRANSACTION_NOT_ALLOWED", message: "Archived properties cannot be reactivated." });
 
       const ownerAccount = await resolveAccountForProperty(property);
       let updatedProperty;
@@ -2037,19 +1798,15 @@ router.patch(
       };
 
       if (ownerAccount) {
-        updatedProperty = await runWithAccountEntitlementLock(
+        updatedProperty = await withAccountTransaction(
           ownerAccount._id,
-          async ({ session, account }) => {
+          async ({ session }) => {
             const freshProperty = await Property.findById(property._id).session(session);
             if (!freshProperty) {
-              throw new EntitlementError("PROPERTY_NOT_FOUND", "Property not found.", 404);
+              throw new PropertyAccessError("PROPERTY_NOT_FOUND", "Property not found.", 404);
             }
-            const freshWasActive = isActiveListingState(freshProperty);
             applyModerationFields(freshProperty);
             await freshProperty.save({ session });
-            if (freshWasActive !== isActiveListingState(freshProperty)) {
-              await reconcileAccountVisibility(account._id, { session });
-            }
             return freshProperty;
           },
           { requireActiveAccount: false },
@@ -2065,7 +1822,7 @@ router.patch(
         property: updatedProperty,
       });
     } catch (error) {
-      if (sendEntitlementError(res, error)) return;
+      if (sendPropertyAccessError(res, error)) return;
       return next(error);
     }
   },

@@ -13,7 +13,6 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { processCleanupJob } = require("../services/cloudinaryCleanupWorker");
 const { cloudinary } = require("../config/cloudinary");
@@ -66,7 +65,6 @@ after(async () => {
 beforeEach(async () => {
   await Property.deleteMany({});
   await AgentAccount.deleteMany({});
-  await AgentSubscription.deleteMany({});
   privateUploadCount = 0;
   failPrivateUploadAt = null;
   deletedRawIds = [];

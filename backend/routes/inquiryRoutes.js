@@ -5,10 +5,7 @@ const Inquiry = require("../models/Inquiry");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { isValidPhone, isValidObjectId } = require("../utils/validators");
-const {
-  resolveEffectiveEntitlementsForProperties,
-  getEffectivePlanLimit,
-} = require("../services/entitlementService");
+const { sanitizePublicProperty } = require("../services/propertyAccessService");
 
 const router = express.Router();
 
@@ -67,7 +64,7 @@ router.post(
 
     const property = await Property.findById(propertyId);
 
-    if (!property || property.entitlementVisibility === "hidden") {
+    if (!property) {
       return res.status(404).json({
         code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });
@@ -142,22 +139,11 @@ router.get(
       .sort({ createdAt: -1 })
       .lean();
 
-    const populatedProperties = rawInquiries.map((inq) => inq.property).filter(Boolean);
-    const entitlements = await resolveEffectiveEntitlementsForProperties(populatedProperties);
     const inquiries = rawInquiries.map((inquiry) => {
       if (!inquiry.property) return inquiry;
-      const entry = entitlements.get(String(inquiry.property._id));
-      const limit = getEffectivePlanLimit(entry?.plan).imagesPerProperty;
-      const { title, price, location, images, _id } = inquiry.property;
       return {
         ...inquiry,
-        property: {
-          _id,
-          title,
-          price,
-          location,
-          images: Array.isArray(images) ? images.slice(0, limit) : [],
-        },
+        property: sanitizePublicProperty(inquiry.property),
       };
     });
 

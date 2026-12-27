@@ -7,8 +7,7 @@ export function parseAgentAccountContexts(payload) {
       typeof account._id === "string" &&
       account._id.length > 0 &&
       (account.type === "personal" || account.type === "agency") &&
-      typeof account.role === "string" &&
-      typeof account.effectivePlan === "string",
+      typeof account.role === "string",
   );
   return validAccounts ? payload.accounts : null;
 }

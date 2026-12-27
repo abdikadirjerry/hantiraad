@@ -13,7 +13,6 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 const { processCleanupJob } = require("../services/cloudinaryCleanupWorker");
 const { cloudinary } = require("../config/cloudinary");
@@ -73,21 +72,8 @@ beforeEach(async () => {
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
     AgentAccount.deleteMany({}),
-    AgentSubscription.deleteMany({}),
   ]);
   const agentAccount = await AgentAccount.create({ type: "personal", ownerUserId: agent._id, status: "active" });
-  const now = new Date();
-  const periodEndAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-  await AgentSubscription.create({
-    accountId: agentAccount._id,
-    planCode: "pro",
-    planVersion: 1,
-    status: "active",
-    periodStartAt: now,
-    periodEndAt,
-    graceEndsAt: new Date(periodEndAt.getTime() + 72 * 60 * 60 * 1000),
-    billingAnchorDay: now.getUTCDate(),
-  });
   uploadCount = 0;
   failVideoUpload = false;
   deletedVideos = [];

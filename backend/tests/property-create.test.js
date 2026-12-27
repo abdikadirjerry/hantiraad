@@ -13,7 +13,6 @@ const { app } = require("../server");
 const User = require("../models/User");
 const Property = require("../models/Property");
 const AgentAccount = require("../models/AgentAccount");
-const AgentSubscription = require("../models/AgentSubscription");
 const { cloudinary } = require("../config/cloudinary");
 const CloudinaryCleanup = require("../models/CloudinaryCleanup");
 
@@ -142,7 +141,6 @@ beforeEach(async () => {
     Property.deleteMany({}),
     CloudinaryCleanup.deleteMany({}),
     AgentAccount.deleteMany({}),
-    AgentSubscription.deleteMany({}),
   ]);
 
   uploadCount = 0;

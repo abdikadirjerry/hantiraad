@@ -14,19 +14,13 @@ const {
   startCloudinaryCleanupWorker,
   stopCloudinaryCleanupWorker,
 } = require("./services/cloudinaryCleanupWorker");
-const { startSubscriptionExpiryWorker } = require("./services/subscriptionExpiryWorker");
 
 const authRoutes = require("./routes/authRoutes");
 const propertyRoutes = require("./routes/propertyRoutes");
 const inquiryRoutes = require("./routes/inquiryRoutes");
 const favoriteRoutes = require("./routes/favoriteRoutes");
-const financialRoutes = require("./routes/financialRoutes");
-const propertyTransactionRoutes = require("./routes/propertyTransactionRoutes");
-const propertyTransferRoutes = require("./routes/propertyTransferRoutes");
 const agentAccountRoutes = require("./routes/agentAccountRoutes");
 const agencyRoutes = require("./routes/agencyRoutes");
-const subscriptionRoutes = require("./routes/subscriptionRoutes");
-const adminSubscriptionRoutes = require("./routes/adminSubscriptionRoutes");
 const verificationRoutes = require("./routes/verificationRoutes");
 
 const app = express();
@@ -159,8 +153,7 @@ app.use(express.json({ limit: "10kb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
 
 // Health check (mounted before rate limiting so uptime monitors are not throttled).
-// Reports database connectivity only; financial-write readiness (required indexes
-// and transaction capability) is enforced separately by the financial write paths.
+// Reports database connectivity only.
 app.get("/api/health", (req, res) => {
   const databaseConnected = mongoose.connection.readyState === 1;
 
@@ -170,7 +163,6 @@ app.get("/api/health", (req, res) => {
       ? "HantiRaad API is running."
       : "Database connection is unavailable.",
     database: databaseConnected ? "connected" : "disconnected",
-    financialWritesReady: "not_checked",
   });
 });
 
@@ -192,13 +184,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/properties", propertyRoutes);
 app.use("/api/inquiries", inquiryRoutes);
 app.use("/api/favorites", favoriteRoutes);
-app.use("/api/financial", financialRoutes);
-app.use("/api/property-transactions", propertyTransactionRoutes);
-app.use("/api/property-transfers", propertyTransferRoutes);
 app.use("/api/agent", agentAccountRoutes);
 app.use("/api/agency", agencyRoutes);
-app.use("/api/subscription", subscriptionRoutes);
-app.use("/api/admin", adminSubscriptionRoutes);
 app.use("/api", verificationRoutes);
 
 // Unknown API routes
@@ -284,7 +271,6 @@ const startServer = async () => {
     await connectDB();
 
     startCloudinaryCleanupWorker();
-    const stopSubscriptionExpiryWorker = startSubscriptionExpiryWorker();
 
     const PORT = Number(process.env.PORT) || 5000;
 
@@ -297,7 +283,6 @@ const startServer = async () => {
       console.log(`${signal} received. Closing server...`);
 
       stopCloudinaryCleanupWorker();
-      stopSubscriptionExpiryWorker();
 
       server.close(async () => {
         try {

@@ -7,14 +7,12 @@ router.use(protect, authorize("agent"));
 router.get("/accounts", async (req, res, next) => {
   try {
     const contexts = await listAccountContexts(req.user);
-    return res.json({ accounts: contexts.map(({ account, role, effectivePlan, effectivePlanCode }) => ({
+    return res.json({ accounts: contexts.map(({ account, role }) => ({
       _id: account._id,
       type: account.type,
       name: account.name,
       ownerUserId: account.ownerUserId,
       role,
-      effectivePlan: effectivePlanCode,
-      limits: effectivePlan,
       status: account.status,
     })) });
   } catch (error) {

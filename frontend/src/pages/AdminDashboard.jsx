@@ -29,17 +29,11 @@ import {
   AlertCircle,
   CheckCircle,
   MessageSquare,
-  Wallet,
-  CreditCard,
 } from "lucide-react";
-import AdminSubscriptionPanel from "../components/AdminSubscriptionPanel.jsx";
 import AdminVerificationPanel from "../components/AdminVerificationPanel.jsx";
 
 const AdminCharts = lazy(() => import("../components/AdminCharts"));
 
-const FinancialDashboard = lazy(
-  () => import("../components/FinancialDashboard"),
-);
 
 const createInitialProcessingState = () => ({
   properties: [],
@@ -83,7 +77,6 @@ export default function AdminDashboard() {
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [visibilityFilter, setVisibilityFilter] = useState("all");
 
   const [userSearch, setUserSearch] = useState("");
   const [userRoleFilter, setUserRoleFilter] = useState("all");
@@ -167,7 +160,7 @@ export default function AdminDashboard() {
   // Load all admin dashboard data from one source.
   const loadAdminData = useCallback(async () => {
     const [propRes, userRes, inquiryRes] = await Promise.all([
-      API.get("/properties/admin/all", { params: { page: collectionPages.properties, limit: 20, search: searchTerm, status: statusFilter === "all" ? undefined : statusFilter, visibility: visibilityFilter === "all" ? undefined : visibilityFilter } }),
+      API.get("/properties/admin/all", { params: { page: collectionPages.properties, limit: 20, search: searchTerm, status: statusFilter === "all" ? undefined : statusFilter } }),
       API.get("/auth/users", { params: { page: collectionPages.users, limit: 20, search: userSearch, role: userRoleFilter === "all" ? undefined : userRoleFilter, status: userStatusFilter === "all" ? undefined : userStatusFilter } }),
       API.get("/inquiries/agent", { params: { page: collectionPages.inquiries, limit: 20, status: inquiryFilter === "all" ? undefined : inquiryFilter } }),
     ]);
@@ -177,7 +170,7 @@ export default function AdminDashboard() {
     setInquiries(inquiryRes.data.inquiries || []);
     setCollectionPagination({ properties: propRes.data.pagination, users: userRes.data.pagination, inquiries: inquiryRes.data.pagination });
     setCollectionSummary({ properties: propRes.data.summary || {}, users: userRes.data.summary || {}, inquiries: inquiryRes.data.summary || {} });
-  }, [collectionPages, searchTerm, statusFilter, visibilityFilter, userSearch, userRoleFilter, userStatusFilter, inquiryFilter]);
+  }, [collectionPages, searchTerm, statusFilter, userSearch, userRoleFilter, userStatusFilter, inquiryFilter]);
 
   // Initial data loading.
   useEffect(() => {
@@ -681,16 +674,6 @@ export default function AdminDashboard() {
       badge: pendingAgents.length,
     },
     {
-      id: "financial",
-      label: tr("Maamulka Maaliyadda", "Financial Management"),
-      icon: Wallet,
-    },
-    {
-      id: "subscriptions",
-      label: tr("Rukunnada iyo Lacag-bixinnada", "Subscriptions & Payments"),
-      icon: CreditCard,
-    },
-    {
       id: "verification",
       label: tr("Codsiyada Xaqiijinta", "Verification Requests"),
       icon: UserCheck,
@@ -726,14 +709,9 @@ export default function AdminDashboard() {
       const matchesStatus =
         statusFilter === "all" || property.status === statusFilter;
 
-      const matchesVisibility =
-        visibilityFilter === "all" ||
-        (visibilityFilter === "hidden" && property.entitlementVisibility === "hidden") ||
-        (visibilityFilter === "visible" && property.entitlementVisibility !== "hidden");
-
-      return matchesSearch && matchesStatus && matchesVisibility;
+      return matchesSearch && matchesStatus;
     });
-  }, [properties, searchTerm, statusFilter, visibilityFilter]);
+  }, [properties, searchTerm, statusFilter]);
 
   // User filtering.
   const filteredUsers = useMemo(() => {
@@ -952,10 +930,6 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {activeTab === "subscriptions" && currentUser?.role === "admin" && (
-              <AdminSubscriptionPanel />
-            )}
-
             {activeTab === "verification" && currentUser?.role === "admin" && (
               <AdminVerificationPanel />
             )}
@@ -998,16 +972,6 @@ export default function AdminDashboard() {
                     </option>
                   </select>
 
-                  <select
-                    aria-label={t("adminVisibility.filterLabel")}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
-                    value={visibilityFilter}
-                    onChange={(event) => { setVisibilityFilter(event.target.value); changeCollectionPage("properties", 1); }}
-                  >
-                    <option value="all">{t("adminVisibility.all")}</option>
-                    <option value="visible">{t("adminVisibility.visible")}</option>
-                    <option value="hidden">{t("adminVisibility.hidden")}</option>
-                  </select>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -1125,21 +1089,6 @@ export default function AdminDashboard() {
                                   </p>
                                 )}
 
-                              {property.entitlementVisibility === "hidden" && (
-                                <div className="mt-2 space-y-0.5">
-                                  <span className="inline-block rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-700">
-                                    {t("adminVisibility.hiddenBadge")}
-                                  </span>
-                                  <p className="text-[11px] text-slate-500">
-                                    {t("adminVisibility.reasonLabel")} {property.entitlementHiddenReason || t("adminVisibility.reasonPlanLimit")}
-                                  </p>
-                                </div>
-                              )}
-                              {property.entitlementSummary && (
-                                <p className="mt-1 text-[11px] text-slate-500">
-                                  {t("adminVisibility.quotaUsage")} {property.entitlementSummary.usage ?? "—"} / {property.entitlementSummary.quota ?? "—"} ({property.entitlementSummary.effectivePlan})
-                                </p>
-                              )}
                             </td>
 
                             <td className="whitespace-nowrap p-4 text-right">
@@ -1621,24 +1570,6 @@ export default function AdminDashboard() {
                   {renderPagination("users")}
                 </div>
               </div>
-            )}
-
-            {/* FINANCIAL MANAGEMENT */}
-            {activeTab === "financial" && (
-              <Suspense
-                fallback={
-                  <div className="flex min-h-[300px] items-center justify-center">
-                    <div className="text-sm font-medium text-slate-500">
-                      {tr(
-                        "Waa la soo rarayaa...",
-                        "Loading financial dashboard...",
-                      )}
-                    </div>
-                  </div>
-                }
-              >
-                <FinancialDashboard language={language} />
-              </Suspense>
             )}
 
             {/* USER MANAGEMENT */}

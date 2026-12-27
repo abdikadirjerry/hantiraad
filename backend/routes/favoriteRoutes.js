@@ -5,10 +5,7 @@ const User = require("../models/User");
 const Property = require("../models/Property");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { isValidObjectId } = require("../utils/validators");
-const {
-  resolveEffectiveEntitlementsForProperties,
-  applyPublicMediaEntitlements,
-} = require("../services/entitlementService");
+const { sanitizePublicProperty } = require("../services/propertyAccessService");
 
 const router = express.Router();
 
@@ -38,7 +35,7 @@ router.get("/", async (req, res, next) => {
       .select("favorites")
       .populate({
         path: "favorites",
-        match: { status: "approved", entitlementVisibility: mongoose.trusted({ $ne: "hidden" }) },
+        match: { status: "approved" },
         select: favoritePropertyFields,
       });
 
@@ -48,12 +45,10 @@ router.get("/", async (req, res, next) => {
       });
     }
 
-    // Exclude deleted properties, unapproved properties, and entitlement-hidden properties.
+    // Exclude deleted and unapproved properties.
     const rawFavorites = user.favorites.filter(Boolean);
-    const entitlements = await resolveEffectiveEntitlementsForProperties(rawFavorites);
     const favorites = rawFavorites.map((property) => {
-      const entry = entitlements.get(String(property._id));
-      const safe = applyPublicMediaEntitlements(property, entry?.plan);
+      const safe = sanitizePublicProperty(property);
       delete safe.accountId;
       delete safe.agent;
       return safe;
@@ -81,11 +76,9 @@ router.post("/:propertyId", async (req, res, next) => {
       });
     }
 
-    const property = await Property.findById(propertyId).select(
-      "_id status availability entitlementVisibility",
-    );
+    const property = await Property.findById(propertyId).select("_id status availability");
 
-    if (!property || property.entitlementVisibility === "hidden") {
+    if (!property) {
       return res.status(404).json({
         code: "PROPERTY_NOT_FOUND", message: "Property not found.",
       });

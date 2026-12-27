@@ -13,7 +13,6 @@ const personal = {
   type: "personal",
   name: "Personal",
   role: "owner",
-  effectivePlan: "pro",
   status: "active",
 };
 const agency = {
@@ -21,7 +20,6 @@ const agency = {
   type: "agency",
   name: "North Agency",
   role: "admin",
-  effectivePlan: "agency",
   status: "active",
 };
 
@@ -43,17 +41,17 @@ test("switching account clears old scoped data and rejects late results from the
   const oldRevision = state.revision;
   state = agentAccountReducer(state, {
     type: "set-scoped-data",
-    key: "subscription",
-    value: { plan: "pro" },
+    key: "properties",
+    value: [{ _id: "old-property" }],
     revision: oldRevision,
   });
   state = agentAccountReducer(state, {
     type: "set-scoped-data",
-    key: "payments",
+    key: "inquiries",
     value: [{ _id: "old-payment" }],
     revision: oldRevision,
   });
-  assert.equal(state.scopedData.subscription.plan, "pro");
+  assert.equal(state.scopedData.properties[0]._id, "old-property");
 
   state = agentAccountReducer(state, { type: "select", accountId: "agency-1" });
   assert.equal(state.selectedAccountId, "agency-1");
@@ -62,7 +60,7 @@ test("switching account clears old scoped data and rejects late results from the
   const afterSwitch = state;
   state = agentAccountReducer(state, {
     type: "set-scoped-data",
-    key: "subscription",
+    key: "properties",
     value: { plan: "stale-personal-data" },
     revision: oldRevision,
   });
