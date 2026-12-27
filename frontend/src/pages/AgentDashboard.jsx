@@ -12,6 +12,7 @@ import DashboardLayout from "../components/DashboardLayout";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
 import AgentSubscriptionPanel from "../components/AgentSubscriptionPanel.jsx";
 import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
+import PropertyFinanceAndTransfers from "../components/PropertyFinanceAndTransfers.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -27,6 +28,7 @@ import {
   getAgentDashboardMetricCards,
   getCurrentAgentDashboardMetrics,
   parseAgentDashboardData,
+  formatUsdCents,
 } from "../utils/agentDashboardData";
 import { getPropertyImageLimit } from "../utils/planEntitlements.js";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
@@ -1133,7 +1135,7 @@ export default function AgentDashboard() {
         selectedAccount?._id,
         accountContext.revision,
       );
-  const dashboardMetricCards = getAgentDashboardMetricCards(currentDashboardMetrics);
+  const dashboardMetricCards = getAgentDashboardMetricCards(currentDashboardMetrics, selectedAccount?.role);
 
   const menuItems = [
     {
@@ -1163,6 +1165,13 @@ export default function AgentDashboard() {
           id: "agency",
           label: tr("Hay’adda", "Agency"),
           icon: Building2,
+        }, {
+          id: "property-finance",
+          label:
+            accountContext.selectedAccount?.role === "member"
+              ? tr("Kaydka Hantida", "Archived Properties")
+              : tr("Maaliyadda Hantida", "Property Finance"),
+          icon: DollarSign,
         }]
       : []),
   ];
@@ -1337,10 +1346,12 @@ export default function AgentDashboard() {
                 icon={card.revenueUnavailable ? DollarSign : Building2}
                 label={t(`agentDashboardMetrics.${card.labelKey}`)}
                 value={card.revenueUnavailable
-                  ? t("agentDashboardMetrics.revenueNotAvailable")
-                  : card.value}
+                  ? t("agentDashboardMetrics.financialUnavailable")
+                  : card.cents !== undefined
+                    ? formatUsdCents(card.cents, language)
+                    : card.value}
                 description={card.revenueUnavailable
-                  ? t("agentDashboardMetrics.revenueUnavailableDescription")
+                  ? undefined
                   : undefined}
               />
             ))}
@@ -2573,6 +2584,7 @@ export default function AgentDashboard() {
               account={accountContext.selectedAccount}
               revision={accountContext.revision}
               properties={myProperties}
+              onPropertiesChanged={() => { setDataLoading(true); loadData(); }}
             />
           ) : (
             <section
@@ -2599,6 +2611,18 @@ export default function AgentDashboard() {
             accounts={accountContext.accounts}
             properties={myProperties}
             onAccountContextChanged={refreshAgentAccountContexts}
+            onPropertiesChanged={() => { setDataLoading(true); loadData(); }}
+          />
+        )}
+
+        {activeTab === "property-finance" && dashboardRole === "agent" && accountContext.selectedAccountId && (
+          <PropertyFinanceAndTransfers
+            accountId={accountContext.selectedAccountId}
+            revision={accountContext.revision}
+            role={accountContext.selectedAccount?.role}
+            accounts={accountContext.accounts}
+            properties={myProperties}
+            onChanged={() => { setDataLoading(true); loadData(); }}
           />
         )}
       </div>
