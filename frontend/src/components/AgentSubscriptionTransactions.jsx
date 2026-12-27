@@ -4,6 +4,10 @@ import { fetchSubscriptionPayments } from "../api/subscriptions.js";
 import { useLanguage } from "../context/useLanguage.js";
 import { getApiErrorMessage } from "../utils/localizedError.js";
 import { createMockPaymentAttemptController } from "../utils/mockPaymentFlow.js";
+import {
+  formatPaymentProviderLabel,
+  formatSubscriptionAmountCents,
+} from "../utils/moneyDisplay.js";
 
 const PAGE_SIZE = 10;
 
@@ -16,6 +20,16 @@ function paymentOutcomeLabel(outcome, t) {
   return t(labels[outcome] || "subscriptionPayments.unknownOutcome");
 }
 
+function paymentActionLabel(action, t) {
+  const labels = {
+    purchase: "adminSubscriptions.purchase",
+    upgrade: "adminSubscriptions.upgrade",
+    renewal: "adminSubscriptions.renewal",
+    scheduled_downgrade: "adminSubscriptions.scheduledDowngrade",
+  };
+  return labels[action] ? t(labels[action]) : "—";
+}
+
 function safeDate(value, language) {
   const date = new Date(value);
   if (!value || !Number.isFinite(date.getTime())) return "—";
@@ -25,27 +39,29 @@ function safeDate(value, language) {
   }).format(date);
 }
 
-function safeAmount(payment, language) {
-  if (!Number.isFinite(payment.amountCents) || typeof payment.currency !== "string") return "—";
-  try {
-    return new Intl.NumberFormat(language === "en" ? "en-US" : "so-SO", {
-      style: "currency",
-      currency: payment.currency,
-    }).format(payment.amountCents / 100);
-  } catch {
-    return "—";
-  }
+function planName(code, t) {
+  const keys = {
+    free: "agentSubscription.planFree",
+    pro: "agentSubscription.planPro",
+    agency: "agentSubscription.planAgency",
+  };
+  return keys[code] ? t(keys[code]) : "—";
 }
 
-function planName(code, t) {
-  const keys = { free: "agentSubscription.planFree", pro: "agentSubscription.planPro", agency: "agentSubscription.planAgency" };
-  return keys[code] ? t(keys[code]) : "—";
+function DetailRow({ label, value }) {
+  return (
+    <div className="rounded-xl bg-slate-50 p-3">
+      <dt className="text-xs font-medium text-slate-500">{label}</dt>
+      <dd className="mt-1 break-words text-sm font-semibold text-brand-navy">{value}</dd>
+    </div>
+  );
 }
 
 export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadToken = 0 }) {
   const { language, t } = useLanguage();
   const [page, setPage] = useState(1);
   const [retryToken, setRetryToken] = useState(0);
+  const [selectedPayment, setSelectedPayment] = useState(null);
   const [state, setState] = useState({ status: "idle" });
   const contextRef = useRef({ accountId, revision, page, reloadToken, retryToken });
   const previousAccountRef = useRef({ accountId, revision });
@@ -55,6 +71,7 @@ export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadTok
     if (previousAccountRef.current.accountId !== accountId || previousAccountRef.current.revision !== revision) {
       previousAccountRef.current = { accountId, revision };
       setPage(1);
+      setSelectedPayment(null);
     }
     contextRef.current = { accountId, revision, page, reloadToken, retryToken };
   }, [accountId, revision, page, reloadToken, retryToken]);
@@ -99,7 +116,10 @@ export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadTok
         {t("subscriptionPayments.historyTitle")}
       </h3>
       {visible.status === "loading" && (
-        <p role="status" className="mt-3 text-sm text-slate-600">{t("subscriptionPayments.loading")}</p>
+        <p role="status" className="mt-3 text-sm text-slate-600">
+          <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-brand-gold align-[-3px]" />
+          {t("subscriptionPayments.loading")}
+        </p>
       )}
       {visible.status === "error" && (
         <div className="mt-3 space-y-3">
@@ -117,7 +137,7 @@ export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadTok
             <p role="status" className="mt-3 text-sm text-slate-600">{t("subscriptionPayments.empty")}</p>
           ) : (
             <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[42rem] text-left text-sm">
+              <table className="w-full min-w-[46rem] text-left text-sm">
                 <thead className="border-b text-xs uppercase text-slate-500">
                   <tr>
                     <th className="p-2">{t("subscriptionPayments.reference")}</th>
@@ -126,24 +146,34 @@ export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadTok
                     <th className="p-2">{t("subscriptionPayments.method")}</th>
                     <th className="p-2">{t("subscriptionPayments.status")}</th>
                     <th className="p-2">{t("subscriptionPayments.date")}</th>
+                    <th className="p-2" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visible.data.payments.map((payment) => (
                     <tr key={payment._id}>
-                      <td className="p-2 font-mono text-xs">{payment.mockReference || payment._id || "—"}</td>
+                      <td className="p-2 font-mono text-xs">{payment._id || "—"}</td>
                       <td className="p-2">{planName(payment.targetPlanCode || payment.sourcePlanCode, t)}</td>
-                      <td className="p-2">{safeAmount(payment, language)}</td>
-                      <td className="p-2">{payment.provider === "zaad" ? "ZAAD" : payment.provider === "edahab" ? "eDahab" : "—"}</td>
+                      <td className="p-2">{formatSubscriptionAmountCents(payment.amountCents, payment.currency, language)}</td>
+                      <td className="p-2">{formatPaymentProviderLabel(payment.provider)}</td>
                       <td className="p-2">{paymentOutcomeLabel(payment.outcome, t)}</td>
                       <td className="p-2">{safeDate(payment.createdAt, language)}</td>
+                      <td className="p-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPayment(payment)}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-brand-navy hover:bg-slate-50"
+                        >
+                          {t("subscriptionPayments.details")}
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-          <div className="mt-4 flex items-center justify-between gap-3 text-sm">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="text-slate-600">
               {t("subscriptionPayments.page")} {visible.data.pagination?.page || page} / {Math.max(visible.data.pagination?.totalPages || 0, 1)}
             </span>
@@ -158,17 +188,40 @@ export function AgentSubscriptionPaymentHistory({ accountId, revision, reloadTok
           </div>
         </>
       )}
+
+      {selectedPayment && current && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedPayment(null); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="subscription-payment-detail-title" className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-xl sm:p-6">
+            <header className="flex items-center justify-between gap-3">
+              <h4 id="subscription-payment-detail-title" className="text-lg font-bold text-brand-navy">
+                {t("subscriptionPayments.detailTitle")}
+              </h4>
+              <button type="button" onClick={() => setSelectedPayment(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-slate-50">
+                {t("subscriptionPayments.close")}
+              </button>
+            </header>
+            <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+              <DetailRow label={t("subscriptionPayments.paymentId")} value={<span className="font-mono text-xs">{selectedPayment._id || "—"}</span>} />
+              <DetailRow label={t("subscriptionPayments.action")} value={paymentActionLabel(selectedPayment.action, t)} />
+              <DetailRow label={t("subscriptionPayments.amount")} value={formatSubscriptionAmountCents(selectedPayment.amountCents, selectedPayment.currency, language)} />
+              <DetailRow label={t("subscriptionPayments.status")} value={paymentOutcomeLabel(selectedPayment.outcome, t)} />
+              <DetailRow label={t("subscriptionPayments.method")} value={formatPaymentProviderLabel(selectedPayment.provider)} />
+              <DetailRow label={t("subscriptionPayments.mode")} value={selectedPayment.mode || t("subscriptionPayments.modeDemo")} />
+              <DetailRow label={t("subscriptionPayments.sourcePlan")} value={planName(selectedPayment.sourcePlanCode, t)} />
+              <DetailRow label={t("subscriptionPayments.targetPlan")} value={planName(selectedPayment.targetPlanCode, t)} />
+              {selectedPayment.periodStartAt && (
+                <DetailRow label={t("subscriptionPayments.periodStart")} value={safeDate(selectedPayment.periodStartAt, language)} />
+              )}
+              {selectedPayment.periodEndAt && (
+                <DetailRow label={t("subscriptionPayments.periodEnd")} value={safeDate(selectedPayment.periodEndAt, language)} />
+              )}
+              <DetailRow label={t("subscriptionPayments.date")} value={safeDate(selectedPayment.createdAt, language)} />
+            </dl>
+          </section>
+        </div>
+      )}
     </section>
   );
-}
-
-function formattedCatalogPrice(plan, currency, language, t) {
-  if (!Number.isFinite(plan.monthlyPriceCents) || typeof currency !== "string") return t("agentSubscription.notAvailable");
-  try {
-    return new Intl.NumberFormat(language === "en" ? "en-US" : "so-SO", { style: "currency", currency }).format(plan.monthlyPriceCents / 100);
-  } catch {
-    return t("agentSubscription.notAvailable");
-  }
 }
 
 export default function AgentSubscriptionPaymentFlow({
@@ -177,6 +230,7 @@ export default function AgentSubscriptionPaymentFlow({
   plans,
   currency,
   enabled,
+  currentPlanCode = null,
   onPaymentSucceeded,
   onPaymentRecorded,
 }) {
@@ -205,6 +259,7 @@ export default function AgentSubscriptionPaymentFlow({
 
   const paidPlans = Array.isArray(plans) ? plans.filter((plan) => plan.code !== "free") : [];
   const ready = enabled === true && paidPlans.length > 0;
+  const isPaidTierDowngrade = currentPlanCode === "agency" && targetPlanCode === "pro";
 
   const submit = async (event) => {
     event.preventDefault();
@@ -233,7 +288,9 @@ export default function AgentSubscriptionPaymentFlow({
         setFeedback({ type: result.status, payment: result.payment });
         onPaymentRecorded?.();
       } else if (result.status === "error") {
-        setFeedback({ type: "error", error: result.error });
+        const status = result.error?.response?.status;
+        const ambiguous = !status || status >= 500 || result.error?.code === "INVALID_PAYMENT_RESPONSE";
+        setFeedback({ type: "error", error: result.error, ambiguous, idempotencyKey: result.idempotencyKey });
       }
     } finally {
       if (currentRef.current.accountId === accountId && currentRef.current.revision === revision && generationRef.current === generation) {
@@ -260,11 +317,16 @@ export default function AgentSubscriptionPaymentFlow({
               <option value="">{t("subscriptionPayments.choosePlan")}</option>
               {paidPlans.map((plan) => (
                 <option key={plan.code} value={plan.code}>
-                  {planName(plan.code, t)} · {formattedCatalogPrice(plan, currency, language, t)} / {t("subscriptionPayments.month")}
+                  {planName(plan.code, t)} · {formatSubscriptionAmountCents(plan.monthlyPriceCents, currency, language)} / {t("subscriptionPayments.month")}
                 </option>
               ))}
             </select>
           </label>
+          {isPaidTierDowngrade && (
+            <p role="status" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
+              {t("subscriptionPayments.paidDowngradeNotice")}
+            </p>
+          )}
           <label className="block text-sm font-semibold text-slate-700">
             {t("subscriptionPayments.method")}
             <select required value={provider} onChange={(event) => setProvider(event.target.value)} disabled={submitting} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5">
@@ -289,7 +351,7 @@ export default function AgentSubscriptionPaymentFlow({
       )}
       {feedback?.type === "success" && (
         <p role="status" className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
-          {t("subscriptionPayments.successConfirmed")} {feedback.payment?.mockReference || feedback.payment?._id || ""}
+          {t("subscriptionPayments.successConfirmed")} {feedback.payment?._id || ""}
         </p>
       )}
       {feedback?.type === "success-refresh-error" && (
@@ -309,9 +371,19 @@ export default function AgentSubscriptionPaymentFlow({
         </p>
       )}
       {feedback?.type === "error" && (
-        <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
-          {getApiErrorMessage(feedback.error, t, t("subscriptionPayments.processError"))}
-        </p>
+        <div role="alert" className="mt-3 space-y-2 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+          <p>{getApiErrorMessage(feedback.error, t, t("subscriptionPayments.processError"))}</p>
+          {feedback.ambiguous && (
+            <p className="text-xs text-amber-900 bg-amber-50 rounded p-2">
+              {t("subscriptionPayments.ambiguousWarning")}
+              {feedback.idempotencyKey && (
+                <span className="mt-1 block font-mono">
+                  {t("subscriptionPayments.pendingKeyLabel")} {feedback.idempotencyKey}
+                </span>
+              )}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

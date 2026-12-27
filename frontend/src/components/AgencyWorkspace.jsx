@@ -30,6 +30,7 @@ export default function AgencyWorkspace({
   properties = [],
   accounts = [],
   onAccountContextChanged,
+  onPropertiesChanged,
 }) {
   const { language, t } = useLanguage();
   const { isAgency, isOwner } = agencyWorkspaceCapabilities(account, accountId);
@@ -231,7 +232,7 @@ export default function AgencyWorkspace({
 
       {visibleState.status === "ready" && isAgency && (
         <>
-          <AgentSubscriptionPanel accountId={accountId} account={account} revision={revision} properties={properties} />
+          <AgentSubscriptionPanel accountId={accountId} account={account} revision={revision} properties={properties} onPropertiesChanged={onPropertiesChanged} />
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-lg font-bold text-brand-navy">{t("agencyWorkspace.title")}</h2>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">

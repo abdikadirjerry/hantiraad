@@ -1,7 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { consumeFeaturedCredit, removeFeaturedStatus } from "../api/subscriptions.js";
+import { requestVerificationBadge } from "../api/verification.js";
+import { useAuth } from "../context/useAuth.js";
 import { useLanguage } from "../context/useLanguage.js";
+import { createIdempotencyKeyController } from "../utils/idempotencyKeyController.js";
 import { getApiErrorMessage } from "../utils/localizedError.js";
+import { formatSubscriptionAmountCents } from "../utils/moneyDisplay.js";
 import AgentSubscriptionPaymentFlow, {
   AgentSubscriptionPaymentHistory,
 } from "./AgentSubscriptionTransactions.jsx";
@@ -59,22 +64,8 @@ function formattedDate(value, language, t) {
 }
 
 function formattedPrice(priceCents, currency, language, t) {
-  if (
-    typeof priceCents !== "number" ||
-    !Number.isFinite(priceCents) ||
-    priceCents < 0 ||
-    typeof currency !== "string"
-  ) {
-    return t("agentSubscription.notAvailable");
-  }
-  try {
-    return new Intl.NumberFormat(language === "en" ? "en-US" : "so-SO", {
-      style: "currency",
-      currency,
-    }).format(priceCents / 100);
-  } catch {
-    return t("agentSubscription.notAvailable");
-  }
+  const formatted = formatSubscriptionAmountCents(priceCents, currency, language);
+  return formatted === "—" ? t("agentSubscription.notAvailable") : formatted;
 }
 
 function Detail({ label, value }) {
@@ -100,7 +91,9 @@ export default function AgentSubscriptionPanel({
   account,
   revision,
   properties = [],
+  onPropertiesChanged,
 }) {
+  const { user } = useAuth();
   const { language, t } = useLanguage();
   const activeAccount =
     account?.status === "active" && account?._id === accountId ? account : null;
@@ -113,11 +106,19 @@ export default function AgentSubscriptionPanel({
     contextRef.current = { accountId: activeAccount ? accountId : null, revision };
   }, [activeAccount, accountId, revision]);
   const actionRunner = useMemo(() => createOwnerSubscriptionActionRunner(), []);
+  const featuredKeys = useMemo(() => createIdempotencyKeyController(), []);
   const [confirmationAction, setConfirmationAction] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [actionFeedback, setActionFeedback] = useState(null);
   const [paymentNotice, setPaymentNotice] = useState(null);
+  const [featuredBusyId, setFeaturedBusyId] = useState(null);
+  const [featuredFeedback, setFeaturedFeedback] = useState(null);
+  const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationFeedback, setVerificationFeedback] = useState(null);
   const [paymentHistoryReload, setPaymentHistoryReload] = useState(0);
+  useLayoutEffect(() => {
+    featuredKeys.clearAll();
+  }, [accountId, revision, featuredKeys]);
   const state = useAgentSubscriptionDashboard({
     accountId: activeAccount ? accountId : null,
     revision,
@@ -187,6 +188,61 @@ export default function AgentSubscriptionPanel({
     }
     if (result.status === "ready" && paymentNoticeForCurrentContext?.type === "success-refresh-error") {
       setPaymentNotice({ ...paymentNoticeForCurrentContext, type: "success", error: null });
+    }
+  };
+
+  const handleToggleFeatured = async (property) => {
+    if (!activeAccount || !property?._id || featuredBusyId) return;
+    const snapshot = { accountId: activeAccount._id, revision };
+    const scope = `featured:${property._id}`;
+    setFeaturedBusyId(property._id);
+    setFeaturedFeedback(null);
+    try {
+      if (property.isFeatured) {
+        await removeFeaturedStatus(snapshot.accountId, property._id);
+        if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+          setFeaturedFeedback({ ...snapshot, type: "success", textKey: "subscriptionPayments.unfeaturedSuccess" });
+        }
+      } else {
+        const idempotencyKey = featuredKeys.getKey(scope, { accountId: snapshot.accountId, propertyId: property._id });
+        await consumeFeaturedCredit(snapshot.accountId, property._id, idempotencyKey);
+        featuredKeys.settle(scope, null);
+        if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+          setFeaturedFeedback({ ...snapshot, type: "success", textKey: "subscriptionPayments.featuredSuccess" });
+        }
+      }
+      await state.refresh(snapshot);
+      onPropertiesChanged?.();
+    } catch (error) {
+      if (!property.isFeatured) featuredKeys.settle(scope, error);
+      if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+        setFeaturedFeedback({ ...snapshot, type: "error", error });
+      }
+    } finally {
+      if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+        setFeaturedBusyId(null);
+      }
+    }
+  };
+
+  const handleRequestVerification = async () => {
+    if (!activeAccount || verificationBusy) return;
+    const snapshot = { accountId: activeAccount._id, revision };
+    setVerificationBusy(true);
+    setVerificationFeedback(null);
+    try {
+      await requestVerificationBadge(snapshot.accountId);
+      if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+        setVerificationFeedback({ ...snapshot, type: "success" });
+      }
+    } catch (error) {
+      if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+        setVerificationFeedback({ ...snapshot, type: "error", error });
+      }
+    } finally {
+      if (isSubscriptionContextCurrent(contextRef.current, snapshot.accountId, snapshot.revision)) {
+        setVerificationBusy(false);
+      }
     }
   };
 
@@ -519,6 +575,7 @@ export default function AgentSubscriptionPanel({
             plans={data.plans}
             currency={data.currency}
             enabled={data.mockPaymentsEnabled}
+            currentPlanCode={data.plan.code}
             onPaymentSucceeded={handlePaymentSucceeded}
             onPaymentRecorded={() => setPaymentHistoryReload((value) => value + 1)}
           />
@@ -529,6 +586,89 @@ export default function AgentSubscriptionPanel({
           />
         </>
       )}
+
+      <section aria-labelledby="agent-featured-listings-title" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <h3 id="agent-featured-listings-title" className="text-base font-bold text-brand-navy">
+          {t("subscriptionPayments.featuredTitle")}
+        </h3>
+        <p className="mt-1 text-sm text-slate-600">{t("subscriptionPayments.featuredHint")}</p>
+        {featuredFeedback?.accountId === activeAccount._id && featuredFeedback?.revision === revision && (
+          <p role={featuredFeedback.type === "error" ? "alert" : "status"} className={`mt-3 rounded-lg p-3 text-sm ${featuredFeedback.type === "error" ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>
+            {featuredFeedback.type === "error"
+              ? getApiErrorMessage(featuredFeedback.error, t, t("subscriptionPayments.featuredError"))
+              : t(featuredFeedback.textKey)}
+          </p>
+        )}
+        {scopedProperties.filter((property) => !property.archivedAt && property.status === "approved").length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">{t("agentSubscription.noPropertiesForMediaUsage")}</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-100">
+            {scopedProperties
+              .filter((property) => !property.archivedAt && property.status === "approved")
+              .map((property) => (
+                <li key={property._id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+                  <span className="min-w-0 flex-1 truncate font-medium text-brand-navy">
+                    {property.title || t("agentSubscription.untitledProperty")}
+                    {property.isFeatured && (
+                      <span className="ml-2 rounded-full bg-brand-gold/20 px-2 py-0.5 text-xs font-semibold text-brand-navy">
+                        {t("subscriptionPayments.featuredBadge")}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={Boolean(featuredBusyId) || (!property.isFeatured && !(data.credits.balance > 0))}
+                    onClick={() => handleToggleFeatured(property)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-brand-navy hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {property.isFeatured
+                      ? t("subscriptionPayments.unfeatureProperty")
+                      : t("subscriptionPayments.featureProperty")}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="agent-verification-title" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="agent-verification-title" className="text-base font-bold text-brand-navy">
+            {t("verification.title")}
+          </h3>
+          {user?.isVerified && (
+            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+              {t("verification.verifiedBadge")}
+            </span>
+          )}
+        </div>
+        <p className="mt-1 text-sm text-slate-600">{t("verification.description")}</p>
+        {!billingActions.owner ? (
+          <p className="mt-3 text-sm text-slate-500">{t("verification.ownerOnly")}</p>
+        ) : !["pro", "agency"].includes(data.plan.code) ? (
+          <p className="mt-3 text-sm text-amber-800">{t("verification.planRequired")}</p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {!user?.isVerified && (
+              <button
+                type="button"
+                disabled={verificationBusy}
+                onClick={handleRequestVerification}
+                className="rounded-lg bg-brand-navy px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60"
+              >
+                {t(verificationBusy ? "verification.requesting" : "verification.requestButton")}
+              </button>
+            )}
+            {verificationFeedback?.accountId === activeAccount._id && verificationFeedback?.revision === revision && (
+              <p role={verificationFeedback.type === "error" ? "alert" : "status"} className={`rounded-lg p-3 text-sm ${verificationFeedback.type === "error" ? "bg-red-50 text-red-800" : "bg-emerald-50 text-emerald-800"}`}>
+                {verificationFeedback.type === "error"
+                  ? getApiErrorMessage(verificationFeedback.error, t, t("verification.requestError"))
+                  : t("verification.requestSent")}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
 
       <section aria-labelledby="agent-subscription-plans" className="space-y-3">
         <h3 id="agent-subscription-plans" className="text-base font-bold text-brand-navy">
