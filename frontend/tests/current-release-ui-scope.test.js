@@ -21,7 +21,25 @@ test("property archive and ownership transfer are absent from active UI and API"
   assert.doesNotMatch(server, /propertyTransferRoutes|propertyTransactionRoutes|subscriptionRoutes|financialRoutes/);
 });
 
-test("agency and verification workflows remain in the marketplace dashboards", () => {
-  assert.match(src("pages/AgentDashboard.jsx"), /<AgencyWorkspace/);
-  assert.match(src("pages/AdminDashboard.jsx"), /AdminVerificationPanel/);
+test("Agent Statistics has a dedicated section and Admin Overview statistics remain active", () => {
+  const agent = src("pages/AgentDashboard.jsx");
+  const admin = src("pages/AdminDashboard.jsx");
+  assert.match(agent, /id: "statistics"/);
+  assert.match(agent, /activeTab === "statistics" && dashboardRole === "agent"/);
+  assert.doesNotMatch(agent, /AgencyWorkspace|id: "agency"|activeTab === "agency"/);
+  assert.doesNotMatch(admin, /AdminVerificationPanel|id: "verification"|activeTab === "verification"/);
+  assert.match(admin, /totalPropertiesPrice/);
+  assert.match(admin, /totalSalePrice/);
+  assert.match(admin, /totalMonthlyRentPrice/);
+});
+
+test("verification backend routes and agent request helper remain available", () => {
+  const server = readFileSync(join(here, "../../backend/server.js"), "utf8");
+  const routes = readFileSync(join(here, "../../backend/routes/verificationRoutes.js"), "utf8");
+  const api = src("api/verification.js");
+  assert.match(server, /app\.use\("\/api", verificationRoutes\)/);
+  assert.match(routes, /\/admin\/verification-requests/);
+  assert.match(routes, /\/verification-requests/);
+  assert.match(api, /requestVerificationBadge/);
+  assert.doesNotMatch(api, /fetchAdminVerificationRequests|reviewUserVerification/);
 });

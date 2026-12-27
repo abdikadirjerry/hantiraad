@@ -10,7 +10,6 @@ import {
 import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
-import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -26,6 +25,7 @@ import {
   getCurrentAgentDashboardMetrics,
   parseAgentDashboardData,
 } from "../utils/agentDashboardData";
+import { formatUsdAmount } from "../utils/formatUsdAmount.js";
 import { MAX_PROPERTY_IMAGES } from "../utils/propertyMediaLimits.js";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
@@ -39,6 +39,7 @@ import {
 import {
   PlusCircle,
   Building2,
+  BarChart3,
   MessageSquare,
   Trash2,
   Upload,
@@ -48,12 +49,10 @@ import {
   X,
   ImagePlus,
   MapPin,
-  Clock,
   Home,
   DollarSign,
   RefreshCw,
   CalendarDays,
-  ShieldCheck,
   Send,
   Check,
   AlertTriangle,
@@ -463,11 +462,6 @@ export default function AgentDashboard() {
     resetForm();
     selectAccount(accountId);
   }, [selectAccount, resetForm]);
-
-  const refreshAgentAccountContexts = async (preferredAccountId) => {
-    await accountContext.reload();
-    if (preferredAccountId) accountContext.selectAccount(preferredAccountId);
-  };
 
   // FORM VALIDATION
 
@@ -1104,20 +1098,8 @@ export default function AgentDashboard() {
     (inquiry) => inquiry.status === "contacted",
   ).length;
 
-  const approvedProperties = myProperties.filter(
-    (property) => property.status === "approved",
-  ).length;
-
-  const pendingProperties = myProperties.filter(
-    (property) => property.status === "pending",
-  ).length;
-
-  const rejectedProperties = myProperties.filter(
-    (property) => property.status === "rejected",
-  ).length;
-
-  const availableProperties = myProperties.filter(
-    (property) => property.availability === "available",
+  const closedInquiries = inquiries.filter(
+    (inquiry) => inquiry.status === "closed",
   ).length;
 
   const currentDashboardMetrics = isGlobalAdmin
@@ -1142,19 +1124,19 @@ export default function AgentDashboard() {
       label: tr("Hantidayda", "My Properties"),
       icon: Building2,
     },
+    ...(dashboardRole === "agent"
+      ? [{
+          id: "statistics",
+          label: t("agentDashboardMetrics.title"),
+          icon: BarChart3,
+        }]
+      : []),
     {
       id: "inquiries",
       label: tr("Codsiyada Macaamiisha", "Customer Inquiries"),
       icon: MessageSquare,
       badge: pendingInquiries,
     },
-    ...(dashboardRole === "agent"
-      ? [{
-          id: "agency",
-          label: tr("Hay’adda", "Agency"),
-          icon: Building2,
-        }]
-      : []),
   ];
 
   const getStatusLabel = (status) => {
@@ -1196,14 +1178,16 @@ export default function AgentDashboard() {
     >
       <div className="space-y-6">
         {!isGlobalAdmin && (
-          <AccountContextSelector
-            accounts={accountContext.accounts}
-            selectedAccountId={accountContext.selectedAccountId}
-            onSelect={handleAccountSelect}
-            loading={accountContext.loading}
-            error={accountContext.error}
-            errorKey={accountContext.errorKey}
-          />
+          <div className="flex justify-end">
+            <AccountContextSelector
+              accounts={accountContext.accounts}
+              selectedAccountId={accountContext.selectedAccountId}
+              onSelect={handleAccountSelect}
+              loading={accountContext.loading}
+              error={accountContext.error}
+              errorKey={accountContext.errorKey}
+            />
+          </div>
         )}
 
         {/* NOTIFICATION */}
@@ -1267,97 +1251,48 @@ export default function AgentDashboard() {
           </div>
         )}
 
-        {/* DASHBOARD HERO */}
-        <section className="relative overflow-hidden rounded-3xl bg-brand-navy p-6 text-white shadow-lg sm:p-8">
-          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-white/10" />
-          <div className="pointer-events-none absolute -right-4 -top-8 h-44 w-44 rounded-full border border-brand-gold/20" />
-
-          <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-            <div>
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-brand-gold/30 bg-brand-gold/10 px-3 py-1.5 text-xs font-semibold text-brand-gold">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {tr("Bogga Dilaalka HantiRaad", "HantiRaad Agent Portal")}
-              </div>
-
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                {tr(
-                  "Ku soo dhowow Xarunta Dilaalka",
-                  "Welcome to Your Agent Portal",
-                )}
+        {/* AGENT STATISTICS */}
+        {activeTab === "statistics" && dashboardRole === "agent" && currentDashboardMetrics ? (
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold text-brand-navy">
+                {t("agentDashboardMetrics.title")}
               </h2>
-
-              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
-                {tr(
-                  "Maamul hantidaada, la soco codsiyada macaamiisha, kuna ilaali xogtaada mid cusub.",
-                  "Manage your properties, track customer inquiries, and keep your listings up to date.",
-                )}
-              </p>
+              <button
+                type="button"
+                onClick={() => { setDataLoading(true); loadData(); }}
+                disabled={dataLoading}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition hover:border-brand-gold disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`} />
+                {tr("Cusboonaysii", "Refresh")}
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDataLoading(true);
-                loadData();
-              }}
-              disabled={dataLoading}
-              className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/15 disabled:opacity-50 sm:self-center"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`}
-              />
-              {tr("Cusboonaysii", "Refresh")}
-            </button>
-          </div>
-        </section>
-
-        {/* SUMMARY CARDS */}
-        {isGlobalAdmin ? (
-          <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <SummaryCard icon={Building2} label={tr("Wadarta Hantida", "Total Properties")} value={myProperties.length} description={tr("Hantida aad diiwaangelisay", "Your listed properties")} />
-            <SummaryCard icon={ShieldCheck} label={tr("La Ansixiyay", "Approved")} value={approvedProperties} description={tr("Hanti diyaar u ah macaamiisha", "Approved listings")} />
-            <SummaryCard icon={Clock} label={tr("Sugaya Ansixinta", "Pending Approval")} value={pendingProperties} description={tr("Sugaya dib-u-eegista Admin-ka", "Awaiting admin review")} />
-            <SummaryCard icon={MessageSquare} label={tr("Codsiyada Sugaya", "Pending Inquiries")} value={pendingInquiries} description={tr("Fariimaha u baahan jawaab", "Messages awaiting a response")} />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {dashboardMetricCards.map((card) => (
+                <SummaryCard
+                  key={card.labelKey}
+                  icon={Building2}
+                  label={t(`agentDashboardMetrics.${card.labelKey}`)}
+                  value={card.amount ? formatUsdAmount(card.value, language) : card.value}
+                />
+              ))}
+            </div>
           </section>
-        ) : currentDashboardMetrics ? (
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {dashboardMetricCards.map((card) => (
-              <SummaryCard
-                key={card.labelKey}
-                icon={Building2}
-                label={t(`agentDashboardMetrics.${card.labelKey}`)}
-                value={card.value}
-              />
-            ))}
-          </section>
-        ) : (
+        ) : activeTab === "statistics" && dashboardRole === "agent" ? (
           <section role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-bold text-brand-navy">{t("agentDashboardMetrics.title")}</h2>
+              <button type="button" onClick={() => { setDataLoading(true); loadData(); }} disabled={dataLoading} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50">
+                <RefreshCw className={`h-3.5 w-3.5 ${dataLoading ? "animate-spin" : ""}`} />
+                {tr("Mar kale", "Retry")}
+              </button>
+            </div>
             {accountContext.loading || dataLoading
               ? t("agentDashboardMetrics.loading")
               : t("agentDashboardMetrics.metricsUnavailable")}
           </section>
-        )}
-
-        {/* QUICK STATUS */}
-        {!dataLoading && (
-          <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              {tr("Xaaladda guud", "Overview")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-emerald-700">
-              {availableProperties} {tr("La heli karo", "Available")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-red-600">
-              {rejectedProperties} {tr("La diiday", "Rejected")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-sky-700">
-              {contactedInquiries} {tr("La xiriiray", "Contacted")}
-            </span>
-          </section>
-        )}
+        ) : null}
 
         {/* TAB CONTENT */}
         {activeTab === "add" && (
@@ -2321,6 +2256,25 @@ export default function AgentDashboard() {
         {/* CUSTOMER INQUIRIES */}
         {activeTab === "inquiries" && (
           <section className="space-y-4">
+            {!dataLoading && (
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {tr("Guudmar", "Overview")} {inquiries.length}
+                </span>
+                <span className="h-1 w-1 rounded-full bg-slate-300" />
+                <span className="text-xs font-semibold text-amber-700">
+                  {pendingInquiries} {tr("Sugaya", "Pending")}
+                </span>
+                <span className="h-1 w-1 rounded-full bg-slate-300" />
+                <span className="text-xs font-semibold text-sky-700">
+                  {contactedInquiries} {tr("Lala xiriiray", "Contacted")}
+                </span>
+                <span className="h-1 w-1 rounded-full bg-slate-300" />
+                <span className="text-xs font-semibold text-slate-600">
+                  {closedInquiries} {tr("La xiray", "Closed")}
+                </span>
+              </div>
+            )}
             {inquiryActionError && (
               <div
                 role="alert"
@@ -2527,17 +2481,6 @@ export default function AgentDashboard() {
               </div>
             )}
           </section>
-        )}
-
-        {activeTab === "agency" && dashboardRole === "agent" && (
-          <AgencyWorkspace
-            account={accountContext.selectedAccount}
-            accountId={accountContext.selectedAccountId}
-            revision={accountContext.revision}
-            accounts={accountContext.accounts}
-            properties={myProperties}
-            onAccountContextChanged={refreshAgentAccountContexts}
-          />
         )}
 
       </div>

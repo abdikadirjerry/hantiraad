@@ -13,6 +13,7 @@ import { useAuth } from "../context/useAuth";
 import { useLanguage } from "../context/useLanguage";
 import { getApiErrorKey } from "../utils/localizedError";
 import { getPropertyMedia } from "../utils/propertyVideo";
+import { formatUsdAmount } from "../utils/formatUsdAmount.js";
 
 import {
   LayoutDashboard,
@@ -30,7 +31,6 @@ import {
   CheckCircle,
   MessageSquare,
 } from "lucide-react";
-import AdminVerificationPanel from "../components/AdminVerificationPanel.jsx";
 
 const AdminCharts = lazy(() => import("../components/AdminCharts"));
 
@@ -536,6 +536,12 @@ export default function AdminDashboard() {
 
   // Dashboard statistics.
   const stats = useMemo(() => {
+    const propertySummary = collectionSummary.properties || {};
+    const amountOrZero = (value) => {
+      const amount = typeof value === "number" ? value : Number(value);
+      return Number.isFinite(amount) && amount >= 0 ? amount : 0;
+    };
+    const countOrZero = (value) => Number.isInteger(value) && value >= 0 ? value : 0;
     const pendingCount = collectionSummary.properties.pendingCount || 0;
 
     const approvedCount = collectionSummary.properties.approvedCount || 0;
@@ -577,6 +583,10 @@ export default function AdminDashboard() {
     const closedInquiries = collectionSummary.inquiries.closed || 0;
 
     return {
+      totalProperties: countOrZero(propertySummary.totalProperties),
+      totalPropertiesPrice: amountOrZero(propertySummary.totalPropertiesPrice),
+      totalSalePrice: amountOrZero(propertySummary.totalSalePrice),
+      totalMonthlyRentPrice: amountOrZero(propertySummary.totalMonthlyRentPrice),
       pendingCount,
       approvedCount,
       activeUsers,
@@ -672,11 +682,6 @@ export default function AdminDashboard() {
       label: tr("Codsiyada Dilaallada", "Agent Applications"),
       icon: UserCheck,
       badge: pendingAgents.length,
-    },
-    {
-      id: "verification",
-      label: tr("Codsiyada Xaqiijinta", "Verification Requests"),
-      icon: UserCheck,
     },
     {
       id: "users",
@@ -842,7 +847,7 @@ export default function AdminDashboard() {
 
             {/* OVERVIEW & CHARTS */}
             {activeTab === "overview" && (
-              <div className="space-y-6">
+      <div className="space-y-6">
                 <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div>
@@ -850,7 +855,7 @@ export default function AdminDashboard() {
                         {tr("Wadarta Hantida", "Total Properties")}
                       </p>
                       <p className="mt-1 text-3xl font-extrabold text-slate-900">
-                        {properties.length}
+                        {stats.totalProperties}
                       </p>
                     </div>
                     <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-700">
@@ -910,6 +915,22 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                <section aria-label={tr("Qiimaha hantida", "Property price statistics")} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {[
+                    { key: "totalPropertiesPrice", label: tr("Wadarta Qiimaha Hantida", "Total Properties Price"), value: stats.totalPropertiesPrice },
+                    { key: "totalSalePrice", label: tr("Wadarta Qiimaha Iibka", "Total Sale Price"), value: stats.totalSalePrice },
+                    { key: "totalMonthlyRentPrice", label: tr("Wadarta Kirada Bishiiba", "Total Monthly Rent Price"), value: stats.totalMonthlyRentPrice },
+                  ].map((item) => (
+                    <article key={item.key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.label}</p>
+                      <p className="mt-2 text-2xl font-extrabold text-brand-navy">{formatUsdAmount(item.value, language)}</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {tr("Dhammaan xaaladaha ansixinta iyo helitaanka", "All moderation and availability statuses")}
+                      </p>
+                    </article>
+                  ))}
+                </section>
+
                 <Suspense
                   fallback={
                     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -928,10 +949,6 @@ export default function AdminDashboard() {
                   <AdminCharts stats={stats} tr={tr} />
                 </Suspense>
               </div>
-            )}
-
-            {activeTab === "verification" && currentUser?.role === "admin" && (
-              <AdminVerificationPanel />
             )}
 
             {/* PROPERTY MANAGEMENT */}

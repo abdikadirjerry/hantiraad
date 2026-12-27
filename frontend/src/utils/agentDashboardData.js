@@ -1,5 +1,5 @@
 const isCount = (value) => Number.isInteger(value) && value >= 0;
-const isCents = (value) => typeof value === "string" && /^(?:0|[1-9]\d*|-[1-9]\d*)$/.test(value);
+const isAmount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 export function normalizeAgentDashboardMetrics(response) {
   const raw = response?.metrics;
@@ -16,33 +16,30 @@ export function normalizeAgentDashboardMetrics(response) {
     accountId: response.accountId,
     totalProperties: raw.totalProperties,
   };
-  if (!isCount(raw.totalSaleProperties) || !isCount(raw.totalRentProperties)) return null;
+  if (
+    !isAmount(raw.totalPropertiesPrice) ||
+    !isCount(raw.totalSaleProperties) ||
+    !isAmount(raw.totalSalePrice) ||
+    !isCount(raw.totalRentProperties) ||
+    !isAmount(raw.totalMonthlyRentPrice)
+  ) return null;
+  normalized.totalPropertiesPrice = raw.totalPropertiesPrice;
   normalized.totalSaleProperties = raw.totalSaleProperties;
+  normalized.totalSalePrice = raw.totalSalePrice;
   normalized.totalRentProperties = raw.totalRentProperties;
+  normalized.totalMonthlyRentPrice = raw.totalMonthlyRentPrice;
   return normalized;
-}
-
-export function formatUsdCents(value, language = "en") {
-  if (!isCents(value)) return "—";
-  const cents = BigInt(value);
-  const negative = cents < 0n;
-  const absolute = negative ? -cents : cents;
-  const dollars = absolute / 100n;
-  const fraction = String(absolute % 100n).padStart(2, "0");
-  const locale = language === "en" ? "en-US" : "so-SO";
-  const formatter = new Intl.NumberFormat(locale, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-  const whole = formatter.format(dollars);
-  const minus = negative ? (formatter.formatToParts(-1n).find((part) => part.type === "minusSign")?.value || "-") : "";
-  const decimal = new Intl.NumberFormat(locale).formatToParts(1.1).find((part) => part.type === "decimal")?.value || ".";
-  return `${minus}${whole}${decimal}${fraction}`;
 }
 
 export function getAgentDashboardMetricCards(metrics) {
   if (!metrics) return [];
   return [
-    { labelKey: "totalProperties", value: metrics.totalProperties },
-    { labelKey: "totalSaleProperties", value: metrics.totalSaleProperties },
-    { labelKey: "totalRentProperties", value: metrics.totalRentProperties },
+    { labelKey: "totalProperties", value: metrics.totalProperties, amount: false },
+    { labelKey: "totalPropertiesPrice", value: metrics.totalPropertiesPrice, amount: true },
+    { labelKey: "totalSaleProperties", value: metrics.totalSaleProperties, amount: false },
+    { labelKey: "totalSalePrice", value: metrics.totalSalePrice, amount: true },
+    { labelKey: "totalRentProperties", value: metrics.totalRentProperties, amount: false },
+    { labelKey: "totalMonthlyRentPrice", value: metrics.totalMonthlyRentPrice, amount: true },
   ];
 }
 

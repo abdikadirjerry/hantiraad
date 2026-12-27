@@ -65,6 +65,50 @@ const MAX_DOCUMENTS = 5;
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE = 10 * 1024 * 1024;
 const MAX_VIDEO_SIZE = 50 * 1024 * 1024;
+const MAX_PROPERTY_PRICE = 100000000000;
+
+// Property.price is the only stored price field. Rental billing periods are
+// not stored; the existing public property card labels every rent price /month.
+// Keep that established convention and ignore malformed, non-finite, or out of
+// schema range legacy values when summing prices.
+const validPriceExpression = {
+  $let: {
+    vars: { candidate: "$price" },
+    in: {
+      $cond: [
+        {
+          $and: [
+            { $isNumber: "$$candidate" },
+            { $gte: ["$$candidate", 1] },
+            { $lte: ["$$candidate", MAX_PROPERTY_PRICE] },
+          ],
+        },
+        "$$candidate",
+        0,
+      ],
+    },
+  },
+};
+
+const propertyPriceSummaryGroup = {
+  _id: null,
+  // No status/availability match is applied: include pending, approved and
+  // rejected listings, and available, sold and rented lifecycle states.
+  totalProperties: { $sum: 1 },
+  totalPropertiesPrice: { $sum: validPriceExpression },
+  totalSaleProperties: {
+    $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] },
+  },
+  totalSalePrice: {
+    $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, validPriceExpression, 0] },
+  },
+  totalRentProperties: {
+    $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] },
+  },
+  totalMonthlyRentPrice: {
+    $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, validPriceExpression, 0] },
+  },
+};
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -839,24 +883,16 @@ router.get(
       // sold/rented records. listingType alone selects the Sale/Rent buckets.
       const [counts = {}] = await Property.aggregate([
         { $match: buildAccountOwnershipFilter(context.account) },
-        {
-          $group: {
-            _id: null,
-            totalProperties: { $sum: 1 },
-            totalSaleProperties: {
-              $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] },
-            },
-            totalRentProperties: {
-              $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] },
-            },
-          },
-        },
+        { $group: propertyPriceSummaryGroup },
       ]);
 
       const metrics = {
         totalProperties: counts.totalProperties || 0,
+        totalPropertiesPrice: counts.totalPropertiesPrice || 0,
         totalSaleProperties: counts.totalSaleProperties || 0,
+        totalSalePrice: counts.totalSalePrice || 0,
         totalRentProperties: counts.totalRentProperties || 0,
+        totalMonthlyRentPrice: counts.totalMonthlyRentPrice || 0,
       };
 
       return res.json({
@@ -1739,10 +1775,37 @@ router.get(
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit).lean(), Property.countDocuments(filter), Property.aggregate([
-          { $group: { _id: null, pendingCount: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } }, approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } }, houses: { $sum: { $cond: [{ $eq: ["$propertyCategory", "house"] }, 1, 0] } }, lands: { $sum: { $cond: [{ $eq: ["$propertyCategory", "land"] }, 1, 0] } }, apartments: { $sum: { $cond: [{ $eq: ["$propertyCategory", "apartment"] }, 1, 0] } }, rent: { $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] } }, sale: { $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] } } } },
+          { $group: {
+            ...propertyPriceSummaryGroup,
+            pendingCount: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } },
+            approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } },
+            houses: { $sum: { $cond: [{ $eq: ["$propertyCategory", "house"] }, 1, 0] } },
+            lands: { $sum: { $cond: [{ $eq: ["$propertyCategory", "land"] }, 1, 0] } },
+            apartments: { $sum: { $cond: [{ $eq: ["$propertyCategory", "apartment"] }, 1, 0] } },
+            rent: { $sum: { $cond: [{ $eq: ["$listingType", "rent"] }, 1, 0] } },
+            sale: { $sum: { $cond: [{ $eq: ["$listingType", "sale"] }, 1, 0] } },
+          } },
         ])]);
 
-      return res.json({ properties, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, summary: summaryRows[0] || {} });
+      return res.json({
+        properties,
+        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        summary: summaryRows[0] || {
+          totalProperties: 0,
+          totalPropertiesPrice: 0,
+          totalSaleProperties: 0,
+          totalSalePrice: 0,
+          totalRentProperties: 0,
+          totalMonthlyRentPrice: 0,
+          pendingCount: 0,
+          approvedCount: 0,
+          houses: 0,
+          lands: 0,
+          apartments: 0,
+          rent: 0,
+          sale: 0,
+        },
+      });
     } catch (error) {
       return next(error);
     }
