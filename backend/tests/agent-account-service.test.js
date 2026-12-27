@@ -49,3 +49,42 @@ test("Agency membership never grants global role and membership role permissions
   assert.equal(member.role, "agent");
   await assert.rejects(resolveAccountContext(member, account._id, "membership"), (error) => error.code === "ACCOUNT_PERMISSION_DENIED");
 });
+
+test("financial permission allows personal/Agency Owners and Agency Admins, denies Members, and stays distinct from read/property", async () => {
+  const personal = await ensurePersonalAccount(owner);
+  assert.equal((await resolveAccountContext(owner, personal._id, "financial")).role, "owner");
+
+  const { account: agency } = await createAgencyAccount(owner, "Financial Permission Agency");
+  await AgentSubscription.updateOne({ accountId: agency._id }, {
+    $set: {
+      planCode: "agency",
+      status: "active",
+      periodStartAt: new Date(),
+      periodEndAt: new Date(Date.now() + 30 * 86400000),
+      graceEndsAt: new Date(Date.now() + 33 * 86400000),
+    },
+  });
+  const admin = await User.create({
+    name: "Financial Admin",
+    email: "financial-admin@example.com",
+    phone: "+252610000003",
+    password: "hash",
+    role: "agent",
+    isActive: true,
+    agentApprovalStatus: "approved",
+  });
+  await AccountMembership.create([
+    { accountId: agency._id, userId: admin._id, normalizedEmail: admin.email, role: "admin", status: "active", invitedBy: owner._id, acceptedAt: new Date() },
+    { accountId: agency._id, userId: member._id, normalizedEmail: member.email, role: "member", status: "active", invitedBy: owner._id, acceptedAt: new Date() },
+  ]);
+
+  assert.equal((await resolveAccountContext(owner, agency._id, "financial")).role, "owner");
+  assert.equal((await resolveAccountContext(admin, agency._id, "financial")).role, "admin");
+  await assert.rejects(
+    resolveAccountContext(member, agency._id, "financial"),
+    (error) => error instanceof AccountAccessError && error.code === "ACCOUNT_PERMISSION_DENIED",
+  );
+  assert.equal((await resolveAccountContext(member, agency._id, "read")).role, "member");
+  assert.equal((await resolveAccountContext(member, agency._id, "property")).role, "member");
+  await assert.rejects(resolveAccountContext(owner, agency._id, "unknown-finance"), /Unknown account permission/);
+});

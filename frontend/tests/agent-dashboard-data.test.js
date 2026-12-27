@@ -6,6 +6,7 @@ import {
   getCurrentAgentDashboardMetrics,
   normalizeAgentDashboardMetrics,
   parseAgentDashboardData,
+  formatUsdCents,
 } from "../src/utils/agentDashboardData.js";
 
 const pagination = { page: 1, limit: 20, total: 1, totalPages: 1 };
@@ -37,7 +38,7 @@ test("accepts an empty paginated inquiry response", () => {
   );
 });
 
-test("normalizes plan metrics without retaining unauthorized breakdown or money fields", () => {
+test("normalizes exact revenue cents by plan and fails closed for malformed values", () => {
   const free = normalizeAgentDashboardMetrics({
     accountId: "free-1",
     planCode: "free",
@@ -51,30 +52,37 @@ test("normalizes plan metrics without retaining unauthorized breakdown or money 
   const pro = normalizeAgentDashboardMetrics({
     accountId: "pro-1",
     planCode: "pro",
-    metrics: { totalProperties: 7, revenueAvailable: false, totalSaleProperties: 3, totalRentProperties: 4, totalRevenue: 100 },
+    metrics: { totalProperties: 7, grossPaymentsCents: "900719925474099312", adjustmentsCents: "-2", refundsCents: "10", netRevenueCents: "900719925474099300", totalSaleProperties: 3, totalRentProperties: 4 },
   });
-  assert.deepEqual(pro, { accountId: "pro-1", planCode: "pro", totalProperties: 7, revenueAvailable: false });
+  assert.deepEqual(pro, { accountId: "pro-1", planCode: "pro", totalProperties: 7, grossPaymentsCents: "900719925474099312", adjustmentsCents: "-2", refundsCents: "10", netRevenueCents: "900719925474099300" });
 
   const agency = normalizeAgentDashboardMetrics({
     accountId: "agency-1",
     planCode: "agency",
-    metrics: { totalProperties: 9, totalSaleProperties: 5, totalRentProperties: 4, revenueAvailable: false },
+    metrics: { totalProperties: 9, totalSaleProperties: 5, totalRentProperties: 4, financialMetricsUnavailable: true },
   });
   assert.deepEqual(agency, {
     accountId: "agency-1", planCode: "agency", totalProperties: 9,
-    totalSaleProperties: 5, totalRentProperties: 4, revenueAvailable: false,
+    totalSaleProperties: 5, totalRentProperties: 4, financialMetricsUnavailable: true,
   });
   assert.equal(normalizeAgentDashboardMetrics({ accountId: "x", planCode: "unknown", metrics: { totalProperties: 1 } }), null);
-  assert.equal(normalizeAgentDashboardMetrics({ accountId: "x", planCode: "pro", metrics: { totalProperties: 1, revenueAvailable: true } }), null);
+  assert.equal(normalizeAgentDashboardMetrics({ accountId: "x", planCode: "pro", metrics: { totalProperties: 1, grossPaymentsCents: 1 } }).financialMetricsUnavailable, true);
 });
 
-test("metric card projection obeys Free, Pro, and Agency visibility", () => {
+test("metric cards show exact finance fields to entitled Owners/Admins, and no finance to Members", () => {
   const free = normalizeAgentDashboardMetrics({ accountId: "free-1", planCode: "free", metrics: { totalProperties: 4, totalSaleProperties: 2, totalRentProperties: 2 } });
-  const pro = normalizeAgentDashboardMetrics({ accountId: "pro-1", planCode: "pro", metrics: { totalProperties: 7, revenueAvailable: false } });
-  const agency = normalizeAgentDashboardMetrics({ accountId: "agency-1", planCode: "agency", metrics: { totalProperties: 9, totalSaleProperties: 5, totalRentProperties: 4, revenueAvailable: false } });
+  const pro = normalizeAgentDashboardMetrics({ accountId: "pro-1", planCode: "pro", metrics: { totalProperties: 7, grossPaymentsCents: "100", adjustmentsCents: "0", refundsCents: "0", netRevenueCents: "100" } });
+  const agency = normalizeAgentDashboardMetrics({ accountId: "agency-1", planCode: "agency", metrics: { totalProperties: 9, totalSaleProperties: 5, totalRentProperties: 4, grossPaymentsCents: "100", adjustmentsCents: "0", refundsCents: "0", netRevenueCents: "100", saleRevenue: { grossPaymentsCents: "60", adjustmentsCents: "0", refundsCents: "0", netRevenueCents: "60" }, rentRevenue: { grossPaymentsCents: "40", adjustmentsCents: "0", refundsCents: "0", netRevenueCents: "40" } } });
   assert.deepEqual(getAgentDashboardMetricCards(free).map(({ labelKey }) => labelKey), ["totalProperties", "totalSaleProperties", "totalRentProperties"]);
-  assert.deepEqual(getAgentDashboardMetricCards(pro).map(({ labelKey }) => labelKey), ["totalProperties", "totalRevenue"]);
-  assert.deepEqual(getAgentDashboardMetricCards(agency).map(({ labelKey }) => labelKey), ["totalProperties", "totalSaleProperties", "totalRentProperties", "totalRevenue", "totalSaleRevenue", "totalRentRevenue"]);
+  assert.deepEqual(getAgentDashboardMetricCards(pro).map(({ labelKey }) => labelKey), ["totalProperties", "grossPayments", "adjustments", "refunds", "netRevenue"]);
+  assert.deepEqual(getAgentDashboardMetricCards(agency).map(({ labelKey }) => labelKey), ["totalProperties", "totalSaleProperties", "totalRentProperties", "grossPayments", "adjustments", "refunds", "netRevenue", "saleGrossPayments", "saleAdjustments", "saleRefunds", "saleNetRevenue", "rentGrossPayments", "rentAdjustments", "rentRefunds", "rentNetRevenue"]);
+  assert.deepEqual(getAgentDashboardMetricCards(agency, "member").map(({ labelKey }) => labelKey), ["totalProperties", "totalSaleProperties", "totalRentProperties"]);
+});
+
+test("formats large integer-cent strings without floating-point conversion", () => {
+  assert.match(formatUsdCents("900719925474099312", "en"), /9,007,199,254,740,993\.12/);
+  assert.match(formatUsdCents("-5", "en"), /-\$0\.05/);
+  assert.equal(formatUsdCents("unsafe.1", "en"), "—");
 });
 
 test("metrics from a previous account or context revision are not visible", () => {

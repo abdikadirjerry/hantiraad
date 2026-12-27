@@ -138,6 +138,7 @@ test("GET /api/health is mounted before global API rate limiter", async () => {
   // Database is not connected in this isolated unit test, so 503 is expected.
   assert.equal(response.status, 503);
   assert.equal(response.body.database, "disconnected");
+  assert.equal(response.body.financialWritesReady, "not_checked");
   assert.equal(response.headers.ratelimit, undefined);
   assert.equal(response.headers["ratelimit-policy"], undefined);
 });
