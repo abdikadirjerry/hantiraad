@@ -19,6 +19,10 @@ const connectDB = async () => {
 const DATABASE_OPTIONS = Object.freeze({
   serverSelectionTimeoutMS: 10000,
   autoIndex: false,
+  monitorCommands: process.env.MANUAL_FINANCE_CAST_DIAGNOSTICS === "true",
+  ...(process.env.MANUAL_FINANCE_CAST_DIAGNOSTICS === "true"
+    ? { mongodbLogComponentSeverities: { command: "off" } }
+    : {}),
 });
 
 module.exports = connectDB;

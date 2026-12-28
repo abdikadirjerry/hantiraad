@@ -7,11 +7,14 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const src = (file) => readFileSync(join(here, "../src", file), "utf8");
 
-test("agent and admin dashboards do not expose financial or subscription navigation", () => {
+test("only the Global Admin dashboard exposes manual finance navigation", () => {
   const agent = src("pages/AgentDashboard.jsx");
   const admin = src("pages/AdminDashboard.jsx");
   assert.doesNotMatch(agent, /PropertyFinanceAndTransfers|AgentSubscriptionPanel|id: "subscription"|id: "property-finance"/);
-  assert.doesNotMatch(admin, /FinancialDashboard|AdminSubscriptionPanel|id: "financial"|id: "subscriptions"/);
+  assert.match(admin, /id: "finance"/);
+  assert.match(admin, /activeTab === "finance"/);
+  assert.doesNotMatch(admin, /FinancialDashboard|AdminSubscriptionPanel|id: "subscriptions"/);
+  assert.doesNotMatch(agent, /AdminFinance|id: "finance"/);
 });
 
 test("property archive and ownership transfer are absent from active UI and API", () => {
@@ -19,6 +22,8 @@ test("property archive and ownership transfer are absent from active UI and API"
   const server = readFileSync(join(here, "../../backend/server.js"), "utf8");
   assert.doesNotMatch(agent, /property-operations|PropertyOperations|PropertyFinanceAndTransfers/);
   assert.doesNotMatch(server, /propertyTransferRoutes|propertyTransactionRoutes|subscriptionRoutes|financialRoutes/);
+  assert.match(server, /manualFinanceRoutes/);
+  assert.doesNotMatch(server, /agency\/finance/);
 });
 
 test("Agent Statistics has a dedicated section and Admin Overview statistics remain active", () => {

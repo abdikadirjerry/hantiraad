@@ -2,12 +2,12 @@
 
 ## Software Requirements Specification (SRS)
 
-**Version:** 0.1  
+**Version:** 0.2
 **Project Type:** Real Estate Marketplace  
 **Target Market:** Hargeisa, Somaliland  
 **Currency:** USD  
 **Languages:** Somali and English  
-**Status:** Initial Draft
+**Status:** Maintained requirements baseline. Implemented current scope and verification evidence are recorded in [CURRENT_RELEASE_SCOPE.md](CURRENT_RELEASE_SCOPE.md); this document does not imply that future enhancements are implemented.
 
 ---
 
@@ -79,6 +79,14 @@ HantiRaad aims to make property discovery easier through a centralized online pl
 - Activate or deactivate user accounts.
 - View basic platform statistics.
 
+### 2.5 Agency account roles
+
+Agent users may act in personal Agent accounts or in Agency accounts through explicit account membership. Agency Owner and Agency Admin capabilities are distinct from a user's global application role. Agency Members must not access agency financial transactions or revenue. The current release does not add or expand Agency/Agent finance APIs or UI.
+
+### 2.6 Global Admin Manual Finance
+
+Manual Finance is available only to a user with the global `admin` role. This permission is separate from Agency Owner/Admin membership and cannot be granted by agency membership.
+
 ---
 
 ## 3. Functional Requirements
@@ -98,6 +106,7 @@ HantiRaad aims to make property discovery easier through a centralized online pl
 - Each listing shall contain relevant property information.
 - Sellers shall be able to optionally select a listing's coordinates on an interactive map when creating or editing it, by clicking the map or dragging its marker. They shall be able to clear the selected coordinates.
 - If coordinates are supplied, latitude and longitude shall both be present and numeric. Latitude shall be between -90 and 90, and longitude shall be between -180 and 180. Both coordinates may be omitted.
+- Coordinates are carried in the existing property create/edit requests and returned with property data; no dedicated map route is required. A property details page shows its map and Google Maps directions destination only for valid saved coordinates.
 
 ### FR-03: Property Categories
 
@@ -174,6 +183,18 @@ Listings shall have an availability status:
 - Rented
 - Sold
 
+### FR-12: Global Admin Manual Finance
+
+- Only a Global Admin shall be able to access the Manual Finance UI and API endpoints.
+- The supported categories shall be Commission, Service Fee, and Subscription. Subscription is a category for one-time manually recorded payments; it is not a subscription plan or entitlement.
+- A Global Admin shall record each payment as Pending. Only a Pending payment may transition to Verified or Rejected. Rejection shall require a reason.
+- Every created payment and every successful review transition shall have one corresponding append-only audit event with actor and timestamp, written in the same database transaction.
+- Only Verified payments shall contribute to Total Revenue and the independent category totals. Pending and Rejected totals shall remain status summaries rather than revenue.
+- USD amounts shall be parsed into integer cents and represented in the database with BSON Decimal128. Exact aggregation and an atomic ledger ceiling shall be enforced in transactions.
+- Idempotent retries with the same key and normalized payload shall replay the existing result without adding another payment or creation event. Reuse with a different normalized payload shall return a conflict.
+- New Manual Finance records shall use dedicated collections and shall not migrate, overwrite, delete, or reinterpret historical financial records.
+- Required indexes shall be explicitly provisioned and verified before Manual Finance writes are enabled. Automatic index creation shall remain disabled; writes shall fail closed if required index semantics are absent or mismatched.
+
 ---
 
 ## 4. Non-Functional Requirements
@@ -221,6 +242,14 @@ Listings shall have an availability status:
 7. A property can be approved but later marked as rented or sold.
 8. All property prices shall be represented in USD for the MVP.
 9. The MVP shall initially cover Hargeisa only.
+10. Property categories are House, Apartment, and Land; listing types are Sale and Rent.
+11. Newly submitted Agent properties start Pending. Only Approved and Available properties appear in public listing results.
+12. Moderation status is Pending, Approved, or Rejected. Rejecting a property requires a reason; approving makes it Available.
+13. Availability transitions are constrained by listing type: Sale listings may become Sold and Rent listings may become Rented; incompatible state changes are rejected by the backend.
+14. Land bedroom and bathroom counts are normalized to zero. House and Apartment room requirements are validated on create and edit.
+15. A property with historical transaction records cannot be deleted through the active property delete route.
+16. A Global Admin may manually record Commission, Service Fee, or Subscription payments; the Subscription category does not create a plan, renewal, or entitlement.
+17. Agency Owners/Admins retain the established agency-finance permission decision. Agency Members are denied agency financial transactions and revenue. This does not grant Global Admin Manual Finance access.
 
 ---
 
@@ -267,6 +296,7 @@ A property listing should contain:
 - Favorites
 - Somali and English interface
 - Responsive design
+- Global Admin Manual Finance as specified in FR-12
 
 ### Future Enhancements
 
@@ -277,6 +307,8 @@ A property listing should contain:
 - Mobile applications
 - Advanced analytics
 - Expansion to other cities
+
+Manual entry of a Subscription-category payment is in current scope; subscription plans, recurring billing, automated subscription management/entitlements, and external payment integrations are not. Online payments in Future Enhancements means a possible future provider-backed feature and is not implemented by Manual Finance.
 
 ---
 
@@ -296,7 +328,7 @@ A property listing should contain:
 | Maps              | Leaflet, React Leaflet, OpenStreetMap standard raster tiles |
 | Version Control   | Git and GitHub |
 
-### AI Integration (Proposed)
+### AI Integration (Not implemented; proposed only)
 
 The MVP may include an AI property description generator.
 

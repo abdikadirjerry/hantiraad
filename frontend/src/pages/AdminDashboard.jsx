@@ -30,9 +30,11 @@ import {
   AlertCircle,
   CheckCircle,
   MessageSquare,
+  Wallet,
 } from "lucide-react";
 
 const AdminCharts = lazy(() => import("../components/AdminCharts"));
+const AdminFinance = lazy(() => import("../components/AdminFinance"));
 
 
 const createInitialProcessingState = () => ({
@@ -86,11 +88,11 @@ export default function AdminDashboard() {
   const renderPagination = (collection) => {
     const meta = collectionPagination[collection];
     return (
-      <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3 text-sm text-slate-600">
+      <div className="flex flex-col gap-3 border-t border-slate-200 px-5 py-4 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
         <span>{tr("Bogga", "Page")} {meta.page} / {Math.max(meta.totalPages, 1)} · {meta.total} {tr("diiwaan", "records")}</span>
         <div className="flex gap-2">
-          <button type="button" disabled={meta.page <= 1} onClick={() => changeCollectionPage(collection, meta.page - 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Hore", "Previous")}</button>
-          <button type="button" disabled={meta.page >= meta.totalPages} onClick={() => changeCollectionPage(collection, meta.page + 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">{tr("Xiga", "Next")}</button>
+          <button type="button" disabled={meta.page <= 1} onClick={() => changeCollectionPage(collection, meta.page - 1)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{tr("Hore", "Previous")}</button>
+          <button type="button" disabled={meta.page >= meta.totalPages} onClick={() => changeCollectionPage(collection, meta.page + 1)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-semibold transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{tr("Xiga", "Next")}</button>
         </div>
       </div>
     );
@@ -695,7 +697,35 @@ export default function AdminDashboard() {
       icon: MessageSquare,
       badge: stats.pendingInquiries,
     },
+    {
+      id: "finance",
+      label: tr("Maamulka Maaliyadda", "Finance Management"),
+      icon: Wallet,
+    },
   ];
+
+  const sectionHeadings = {
+    overview: [
+      tr("Guudmar & Jaantusyo", "Overview & Charts"),
+      tr("Dulmar kooban oo ku saabsan hantida iyo qiimaheeda.", "A snapshot of property activity and listed values."),
+    ],
+    properties: [
+      tr("Maamulka Hantida", "Property Management"),
+      tr("Raadi hantida oo dib u eeg xaaladdeeda iyo faylalkeeda.", "Search properties and review their status and submitted files."),
+    ],
+    "agent-applications": [
+      tr("Codsiyada Dilaallada", "Agent Applications"),
+      tr("Dib u eeg codsiyada sugaya ansixinta.", "Review agent applications awaiting a decision."),
+    ],
+    users: [
+      tr("Isticmaalayaasha", "Users"),
+      tr("Raadi akoonnada oo maamul doorkooda iyo xaaladdooda.", "Find accounts and manage their role and active status."),
+    ],
+    inquiries: [
+      tr("Maamulka Weydiimaha", "Inquiry Management"),
+      tr("La soco weydiimaha macaamiisha iyo xaaladda jawaabta.", "Review customer inquiries and update their response status."),
+    ],
+  }[activeTab];
 
   // Property filtering.
   const filteredProperties = useMemo(() => {
@@ -838,37 +868,51 @@ export default function AdminDashboard() {
             {refreshing && (
               <div
                 role="status"
-                className="flex items-center gap-2 text-sm text-slate-500"
+                className="flex items-center gap-2 text-sm font-medium text-slate-500"
               >
                 <RefreshCw className="h-4 w-4 animate-spin" />
                 {tr("Xogta waa la cusboonaysiinayaa...", "Refreshing data...")}
               </div>
             )}
 
+            {sectionHeadings && (
+              <header className="mb-6 rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-white to-emerald-50/60 px-5 py-5 shadow-sm sm:px-7 sm:py-6">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">
+                  {tr("Maamulka HantiRaad", "HantiRaad administration")}
+                </p>
+                <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
+                  {sectionHeadings[0]}
+                </h2>
+                <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+                  {sectionHeadings[1]}
+                </p>
+              </header>
+            )}
+
             {/* OVERVIEW & CHARTS */}
             {activeTab === "overview" && (
-      <div className="space-y-6">
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="space-y-7">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <div className="flex min-h-32 items-center justify-between rounded-2xl border border-slate-200 border-t-4 border-t-sky-500 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                     <div>
-                      <p className="text-xs font-semibold uppercase text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         {tr("Wadarta Hantida", "Total Properties")}
                       </p>
-                      <p className="mt-1 text-3xl font-extrabold text-slate-900">
+                      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">
                         {stats.totalProperties}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-700">
+                    <div className="rounded-xl bg-sky-50 p-3.5 text-sky-700">
                       <Building2 className="h-6 w-6" />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex min-h-32 items-center justify-between rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                     <div>
-                      <p className="text-xs font-semibold uppercase text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         {tr("Sugaya Ansixin", "Awaiting Approval")}
                       </p>
-                      <p className="mt-1 text-3xl font-extrabold text-amber-600">
+                      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-amber-600">
                         {stats.pendingCount}
                       </p>
                     </div>
@@ -877,29 +921,29 @@ export default function AdminDashboard() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex min-h-32 items-center justify-between rounded-2xl border border-slate-200 border-t-4 border-t-violet-500 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                     <div>
-                      <p className="text-xs font-semibold uppercase text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         {tr("Isticmaalayaasha", "Total Users")}
                       </p>
-                      <p className="mt-1 text-3xl font-extrabold text-slate-900">
+                      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">
                         {users.length}
                       </p>
                       <p className="mt-1 text-xs text-emerald-700">
                         {stats.activeUsers} {tr("firfircoon", "active")}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-sky-50 p-3.5 text-sky-600">
+                    <div className="rounded-xl bg-violet-50 p-3.5 text-violet-700">
                       <Users className="h-6 w-6" />
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex min-h-32 items-center justify-between rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
                     <div>
-                      <p className="text-xs font-semibold uppercase text-slate-500">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                         {tr("Hantida La Ansixiyay", "Approved Properties")}
                       </p>
-                      <p className="mt-1 text-3xl font-extrabold text-emerald-700">
+                      <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-emerald-700">
                         {stats.approvedCount}
                       </p>
                       <p className="mt-1 text-xs text-slate-400">
@@ -921,9 +965,9 @@ export default function AdminDashboard() {
                     { key: "totalSalePrice", label: tr("Wadarta Qiimaha Iibka", "Total Sale Price"), value: stats.totalSalePrice },
                     { key: "totalMonthlyRentPrice", label: tr("Wadarta Kirada Bishiiba", "Total Monthly Rent Price"), value: stats.totalMonthlyRentPrice },
                   ].map((item) => (
-                    <article key={item.key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.label}</p>
-                      <p className="mt-2 text-2xl font-extrabold text-brand-navy">{formatUsdAmount(item.value, language)}</p>
+                    <article key={item.key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md">
+                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{item.label}</p>
+                      <p className="mt-2 break-words text-2xl font-extrabold tabular-nums tracking-tight text-brand-navy">{formatUsdAmount(item.value, language)}</p>
                       <p className="mt-1 text-xs text-slate-500">
                         {tr("Dhammaan xaaladaha ansixinta iyo helitaanka", "All moderation and availability statuses")}
                       </p>
@@ -951,10 +995,16 @@ export default function AdminDashboard() {
               </div>
             )}
 
+            {activeTab === "finance" && (
+              <Suspense fallback={<div role="status" className="rounded-xl border bg-white p-10 text-center text-slate-500">{tr("Maaliyadda ayaa la soo rarayaa…", "Loading finance…")}</div>}>
+                <AdminFinance language={language} />
+              </Suspense>
+            )}
+
             {/* PROPERTY MANAGEMENT */}
             {activeTab === "properties" && (
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-5 sm:flex-row">
+                <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/60 p-5 sm:flex-row sm:items-center">
                   <div className="relative max-w-md flex-1">
                     <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                     <input
@@ -963,7 +1013,7 @@ export default function AdminDashboard() {
                         "Raadi hanti, xaafad, ama magaca dilaalka...",
                         "Search property, district, or agent name...",
                       )}
-                      className="w-full rounded-xl border border-slate-300 py-2 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
+                      className="min-h-11 w-full rounded-xl border border-slate-300 bg-white py-2 pl-10 pr-4 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                       value={searchTerm}
                       onChange={(event) => { setSearchTerm(event.target.value); changeCollectionPage("properties", 1); }}
                     />
@@ -971,7 +1021,7 @@ export default function AdminDashboard() {
 
                   <select
                     aria-label={tr("Xaaladda hantida", "Property status")}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                     value={statusFilter}
                     onChange={(event) => { setStatusFilter(event.target.value); changeCollectionPage("properties", 1); }}
                   >
@@ -992,8 +1042,8 @@ export default function AdminDashboard() {
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left">
-                    <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
+                  <table className="w-full min-w-[980px] border-collapse text-left text-sm">
+                    <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="p-4">{tr("Hantida", "Property")}</th>
                         <th className="p-4">{tr("Dilaalka", "Agent")}</th>
@@ -1016,7 +1066,7 @@ export default function AdminDashboard() {
                         return (
                           <tr
                             key={property._id}
-                            className="hover:bg-slate-50/80"
+                            className="align-top transition hover:bg-slate-50/80"
                           >
                             <td className="p-4">
                               <div className="flex min-w-56 items-center gap-3">
@@ -1082,12 +1132,12 @@ export default function AdminDashboard() {
 
                             <td className="p-4">
                               <span
-                                className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                                className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${
                                   property.status === "approved"
-                                    ? "bg-emerald-100 text-emerald-700"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                                     : property.status === "rejected"
-                                      ? "bg-red-100 text-red-700"
-                                      : "bg-amber-100 text-amber-700"
+                                      ? "border-rose-200 bg-rose-50 text-rose-800"
+                                      : "border-amber-200 bg-amber-50 text-amber-800"
                                 }`}
                               >
                                 {property.status === "approved"
@@ -1199,35 +1249,35 @@ export default function AdminDashboard() {
             {activeTab === "inquiries" && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-xl border border-amber-200 bg-white p-4">
+                  <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-amber-700">
                       {tr("Codsiyada Sugaya", "Pending Inquiries")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-amber-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-amber-700">
                       {stats.pendingInquiries}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-sky-200 bg-white p-4">
+                  <div className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-sky-700">
                       {tr("Codsiyada lala Xiriiray", "Contacted Inquiries")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-sky-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-sky-700">
                       {stats.contactedInquiries}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-slate-600">
                       {tr("Codsiyada Xiran", "Closed Inquiries")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-slate-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-slate-700">
                       {stats.closedInquiries}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+                <div className="flex flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
                   <div>
                     <h2 className="font-bold text-slate-900">
                       {tr("Dhammaan Codsiyada", "All Inquiries")} (
@@ -1245,7 +1295,7 @@ export default function AdminDashboard() {
                     aria-label={tr("Filter codsiyada", "Filter inquiries")}
                     value={inquiryFilter}
                     onChange={(event) => { setInquiryFilter(event.target.value); changeCollectionPage("inquiries", 1); }}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
+                    className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                   >
                     <option value="all">
                       {tr("Dhammaan xaaladaha", "All Statuses")}
@@ -1308,12 +1358,12 @@ export default function AdminDashboard() {
                               </span>
 
                               <span
-                                className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                                  className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${
                                   inquiry.status === "pending"
-                                    ? "bg-amber-100 text-amber-700"
+                                      ? "border-amber-200 bg-amber-50 text-amber-800"
                                     : inquiry.status === "contacted"
-                                      ? "bg-sky-100 text-sky-700"
-                                      : "bg-slate-100 text-slate-700"
+                                        ? "border-sky-200 bg-sky-50 text-sky-800"
+                                        : "border-slate-200 bg-slate-50 text-slate-700"
                                 }`}
                               >
                                 {inquiry.status === "pending"
@@ -1353,7 +1403,7 @@ export default function AdminDashboard() {
                               </p>
                             </div>
 
-                            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+                            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-sm leading-6 text-slate-700">
                               {inquiry.message}
                             </div>
 
@@ -1370,7 +1420,7 @@ export default function AdminDashboard() {
                                 onClick={() =>
                                   updateInquiryStatus(inquiry._id, "contacted")
                                 }
-                                className="rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                                className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {isProcessing
                                   ? tr("Waa la fulinayaa...", "Processing...")
@@ -1388,7 +1438,7 @@ export default function AdminDashboard() {
                                 onClick={() =>
                                   updateInquiryStatus(inquiry._id, "closed")
                                 }
-                                className="rounded-xl bg-slate-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                                className="rounded-xl bg-slate-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {isProcessing
                                   ? tr("Waa la fulinayaa...", "Processing...")
@@ -1415,20 +1465,20 @@ export default function AdminDashboard() {
             {activeTab === "agent-applications" && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-xl border border-amber-200 bg-white p-4">
+                  <div className="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-amber-700">
                       {tr("Codsiyada Sugaya", "Pending Applications")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-amber-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-amber-700">
                       {pendingAgents.length}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
+                  <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
                     <p className="text-sm text-emerald-700">
                       {tr("Dilaallada La Ansixiyey", "Approved Agents")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-emerald-700">
                       {
                         users.filter(
                           (item) =>
@@ -1439,11 +1489,11 @@ export default function AdminDashboard() {
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-red-200 bg-white p-4">
-                    <p className="text-sm text-red-700">
+                  <div className="rounded-2xl border border-rose-200 bg-white p-5 shadow-sm">
+                    <p className="text-sm text-rose-700">
                       {tr("Codsiyada La Diiday", "Rejected Applications")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-red-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-rose-700">
                       {
                         users.filter(
                           (item) =>
@@ -1456,7 +1506,7 @@ export default function AdminDashboard() {
                 </div>
 
                 <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                  <div className="border-b border-slate-200 p-5">
+                  <div className="border-b border-slate-200 bg-slate-50/60 p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h3 className="font-bold text-slate-800">
@@ -1524,7 +1574,7 @@ export default function AdminDashboard() {
                                     {agent.name ||
                                       tr("Magac lama hayo", "Name unavailable")}
                                   </h4>
-                                  <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                                  <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
                                     {tr("Sugaya", "Pending")}
                                   </span>
                                 </div>
@@ -1572,7 +1622,7 @@ export default function AdminDashboard() {
                                   onClick={() =>
                                     updateAgentApproval(agent, "rejected")
                                   }
-                                  className="inline-flex items-center gap-2 rounded-xl bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                  className="inline-flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-2.5 text-sm font-bold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                   <XCircle className="h-4 w-4" />
                                   {tr("Diid", "Reject")}
@@ -1593,36 +1643,36 @@ export default function AdminDashboard() {
             {activeTab === "users" && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <p className="text-sm text-slate-500">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       {tr("Dhammaan Isticmaalayaasha", "Total Users")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-slate-900">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-slate-900">
                       {users.length}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
-                    <p className="text-sm text-emerald-700">
+                  <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
                       {tr("Akoonnada Firfircoon", "Active Accounts")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-emerald-700">
                       {stats.activeUsers}
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-red-200 bg-white p-4">
-                    <p className="text-sm text-red-700">
+                  <div className="rounded-2xl border border-rose-200 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-bold uppercase tracking-wider text-rose-700">
                       {tr("Akoonnada Aan Firfircoonayn", "Inactive Accounts")}
                     </p>
-                    <p className="mt-1 text-2xl font-bold text-red-700">
+                    <p className="mt-2 text-3xl font-extrabold tabular-nums tracking-tight text-rose-700">
                       {stats.inactiveUsers}
                     </p>
                   </div>
                 </div>
 
                 <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                  <div className="space-y-4 border-b border-slate-200 p-5">
+                  <div className="space-y-4 border-b border-slate-200 bg-slate-50/60 p-5">
                     <div>
                       <h3 className="font-bold text-slate-800">
                         {tr("Maamulka Isticmaalayaasha", "User Management")}
@@ -1646,7 +1696,7 @@ export default function AdminDashboard() {
                           )}
                           value={userSearch}
                           onChange={(event) => { setUserSearch(event.target.value); changeCollectionPage("users", 1); }}
-                          className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-emerald-600"
+                          className="min-h-11 w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                         />
                       </div>
 
@@ -1654,7 +1704,7 @@ export default function AdminDashboard() {
                         aria-label={tr("Doorka", "Role")}
                         value={userRoleFilter}
                         onChange={(event) => { setUserRoleFilter(event.target.value); changeCollectionPage("users", 1); }}
-                        className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
+                        className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                       >
                         <option value="all">
                           {tr("Dhammaan Doorarka", "All Roles")}
@@ -1668,7 +1718,7 @@ export default function AdminDashboard() {
                         aria-label={tr("Xaaladda account-ka", "Account status")}
                         value={userStatusFilter}
                         onChange={(event) => { setUserStatusFilter(event.target.value); changeCollectionPage("users", 1); }}
-                        className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none focus:border-emerald-600"
+                        className="min-h-11 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
                       >
                         <option value="all">
                           {tr("Dhammaan Akoonnada", "All Accounts")}
@@ -1691,8 +1741,8 @@ export default function AdminDashboard() {
                   </div>
 
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-sm">
-                      <thead className="border-b bg-slate-50 text-xs uppercase text-slate-600">
+                    <table className="w-full min-w-[850px] border-collapse text-left text-sm">
+                      <thead className="border-b bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                         <tr>
                           <th className="p-4">{tr("Magaca", "Name")}</th>
                           <th className="p-4">{tr("Iimayl", "Email")}</th>
@@ -1718,7 +1768,7 @@ export default function AdminDashboard() {
                           );
 
                           return (
-                            <tr key={item._id} className="hover:bg-slate-50">
+                            <tr key={item._id} className="transition hover:bg-slate-50/80">
                               <td className="p-4">
                                 <p className="font-bold text-slate-900">
                                   {item.name || tr("Lama yaqaan", "Unknown")}
@@ -1740,12 +1790,12 @@ export default function AdminDashboard() {
 
                               <td className="p-4">
                                 <span
-                                  className={`rounded-full px-2.5 py-1 text-xs font-bold uppercase ${
+                                  className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-bold uppercase ${
                                     item.role === "admin"
-                                      ? "bg-amber-100 text-amber-800"
+                                      ? "border-amber-200 bg-amber-50 text-amber-800"
                                       : item.role === "agent"
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : "bg-slate-100 text-slate-700"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                        : "border-slate-200 bg-slate-50 text-slate-700"
                                   }`}
                                 >
                                   {item.role === "admin"
@@ -1762,8 +1812,8 @@ export default function AdminDashboard() {
                                 <span
                                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${
                                     isActive
-                                      ? "bg-emerald-100 text-emerald-700"
-                                      : "bg-red-100 text-red-700"
+                                      ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                                      : "border border-rose-200 bg-rose-50 text-rose-800"
                                   }`}
                                 >
                                   <span

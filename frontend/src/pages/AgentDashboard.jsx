@@ -59,6 +59,9 @@ import {
   MapPin,
   Home,
   DollarSign,
+  CircleDollarSign,
+  BadgeDollarSign,
+  KeyRound,
   RefreshCw,
   CalendarDays,
   Send,
@@ -119,20 +122,30 @@ function StatusBadge({ status, label }) {
   );
 }
 
-function SummaryCard({ icon: Icon, label, value, description }) {
+const METRIC_VISUALS = {
+  totalProperties: { icon: Building2, accent: "bg-sky-600", surface: "bg-sky-50", foreground: "text-sky-800" },
+  totalPropertiesPrice: { icon: CircleDollarSign, accent: "bg-violet-600", surface: "bg-violet-50", foreground: "text-violet-800" },
+  totalSaleProperties: { icon: Home, accent: "bg-emerald-600", surface: "bg-emerald-50", foreground: "text-emerald-800" },
+  totalSalePrice: { icon: BadgeDollarSign, accent: "bg-indigo-600", surface: "bg-indigo-50", foreground: "text-indigo-800" },
+  totalRentProperties: { icon: KeyRound, accent: "bg-amber-600", surface: "bg-amber-50", foreground: "text-amber-900" },
+  totalMonthlyRentPrice: { icon: CalendarDays, accent: "bg-rose-600", surface: "bg-rose-50", foreground: "text-rose-800" },
+};
+
+function SummaryCard({ icon: Icon, label, value, description, visual }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
+      <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${visual.accent}`} />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-slate-500">{label}</p>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-brand-navy">
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p>
+          <p className="mt-2 break-words text-2xl font-extrabold tabular-nums tracking-tight text-brand-navy">
             {value}
           </p>
           {description && (
             <p className="mt-1 text-xs text-slate-400">{description}</p>
           )}
         </div>
-        <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+        <div className={`shrink-0 rounded-xl p-3 ${visual.surface} ${visual.foreground}`}>
           <Icon className="h-5 w-5" />
         </div>
       </div>
@@ -1207,11 +1220,16 @@ export default function AgentDashboard() {
 
         {/* AGENT STATISTICS */}
         {activeTab === "statistics" && dashboardRole === "agent" && currentDashboardMetrics ? (
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-bold text-brand-navy">
-                {t("agentDashboardMetrics.title")}
-              </h2>
+          <section aria-labelledby="agent-statistics-title" className="space-y-4">
+            <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-white to-brand-silver/50 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
+              <div>
+                <h2 id="agent-statistics-title" className="text-xl font-extrabold tracking-tight text-brand-navy sm:text-2xl">
+                  {t("agentDashboardMetrics.title")}
+                </h2>
+                <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600">
+                  {tr("Kaadhadhani waxay soo koobayaan waxqabadka hantidaada iyo macaamiisha.", "These cards summarize your property and customer activity.")}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => { setDataLoading(true); loadData(); }}
@@ -1221,12 +1239,13 @@ export default function AgentDashboard() {
                 <RefreshCw className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`} />
                 {tr("Cusboonaysii", "Refresh")}
               </button>
-            </div>
+            </header>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {dashboardMetricCards.map((card) => (
                 <SummaryCard
                   key={card.labelKey}
-                  icon={Building2}
+                  icon={METRIC_VISUALS[card.labelKey]?.icon || Building2}
+                  visual={METRIC_VISUALS[card.labelKey] || METRIC_VISUALS.totalProperties}
                   label={t(`agentDashboardMetrics.${card.labelKey}`)}
                   value={card.amount ? formatUsdAmount(card.value, language) : card.value}
                 />
@@ -1234,7 +1253,7 @@ export default function AgentDashboard() {
             </div>
           </section>
         ) : activeTab === "statistics" && dashboardRole === "agent" ? (
-          <section role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+          <section role="status" className="rounded-2xl border border-amber-200 bg-white p-4 text-sm text-slate-600 shadow-sm">
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="font-bold text-brand-navy">{t("agentDashboardMetrics.title")}</h2>
               <button type="button" onClick={() => { setDataLoading(true); loadData(); }} disabled={dataLoading} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50">
@@ -1251,10 +1270,10 @@ export default function AgentDashboard() {
         {/* TAB CONTENT */}
         {activeTab === "add" && (
           <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-100 bg-white p-5 sm:p-7">
+            <div className="border-b border-slate-200 bg-gradient-to-br from-white via-white to-brand-silver/50 p-5 sm:p-7">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+                  <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-emerald-700">
                     {isEditing ? (
                       <Pencil className="h-5 w-5" />
                     ) : (
@@ -1856,7 +1875,7 @@ export default function AgentDashboard() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-lg font-bold text-brand-navy">
                   {tr("Hantida Aad Soo Gelisay", "Your Listed Properties")}
@@ -1878,7 +1897,7 @@ export default function AgentDashboard() {
                   resetForm();
                   setActiveTab("add");
                 }}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-gold"
               >
                 <PlusCircle className="h-4 w-4" />
                 {tr("Hanti Cusub", "Add Property")}
@@ -1929,7 +1948,7 @@ export default function AgentDashboard() {
                 {/* DESKTOP TABLE */}
                 <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:block">
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-sm">
+                    <table className="w-full min-w-[900px] border-collapse text-left text-sm">
                       <thead className="border-b border-slate-200 bg-brand-silver/70 text-[11px] uppercase tracking-wide text-slate-600">
                         <tr>
                           <th className="p-4">{tr("Hantida", "Property")}</th>
@@ -2235,28 +2254,22 @@ export default function AgentDashboard() {
         {activeTab === "inquiries" && (
           <section className="space-y-4">
             {!dataLoading && (
-              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-                <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  {tr("Guudmar", "Overview")} {inquiries.length}
-                </span>
-                <span className="h-1 w-1 rounded-full bg-slate-300" />
-                <span className="text-xs font-semibold text-amber-700">
-                  {pendingInquiries} {tr("Sugaya", "Pending")}
-                </span>
-                <span className="h-1 w-1 rounded-full bg-slate-300" />
-                <span className="text-xs font-semibold text-sky-700">
-                  {contactedInquiries} {tr("Lala xiriiray", "Contacted")}
-                </span>
-                <span className="h-1 w-1 rounded-full bg-slate-300" />
-                <span className="text-xs font-semibold text-slate-600">
-                  {closedInquiries} {tr("La xiray", "Closed")}
-                </span>
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                {[
+                  { value: inquiries.length, label: tr("Guudmar", "Overview"), tone: "slate" },
+                  { value: pendingInquiries, label: tr("Sugaya", "Pending"), tone: "amber" },
+                  { value: contactedInquiries, label: tr("Lala xiriiray", "Contacted"), tone: "sky" },
+                  { value: closedInquiries, label: tr("La xiray", "Closed"), tone: "emerald" },
+                ].map((item) => <article key={item.label} className={`rounded-2xl border border-slate-200 border-t-4 ${item.tone === "amber" ? "border-t-amber-500" : item.tone === "sky" ? "border-t-sky-500" : item.tone === "emerald" ? "border-t-emerald-500" : "border-t-brand-gold"} bg-white p-4 shadow-sm`}>
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
+                  <p className={`mt-2 text-2xl font-extrabold tabular-nums ${item.tone === "amber" ? "text-amber-700" : item.tone === "sky" ? "text-sky-700" : item.tone === "emerald" ? "text-emerald-700" : "text-brand-navy"}`}>{item.value}</p>
+                </article>)}
               </div>
             )}
             {inquiryActionError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 {renderMessage(inquiryActionError)}

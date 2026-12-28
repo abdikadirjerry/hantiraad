@@ -1,110 +1,120 @@
-> **Historical document:** This report records an earlier implementation or audit state. It is not a description of the current application scope or active APIs. See [Current release scope](../CURRENT_RELEASE_SCOPE.md) for the present feature boundary.
+# Active HantiRaad API Reference
 
-# HantiRaad — Complete API Inventory & Coverage Matrix
+This is the current route inventory, checked against `backend/server.js` and the route modules on 2026-12-28. Base prefix: `/api`. The global API limiter, CORS policy, JSON body limit, and centralized error handler apply as configured in `backend/server.js`. Protected endpoints use a Bearer JWT. A valid token does not replace route-level role, ownership, account-context, or approval checks.
 
-**Total Backend Endpoints Discovered:** **32**  
-**Base Prefix:** `/api` (CORS allowlist via `CLIENT_URLS`, `express.json({ limit: "10kb" })`, global `apiLimiter` 150 req / 15 min)  
-**Authentication Mechanism:** `Authorization: Bearer <JWT>` (`HS256`, verified by `protect` in `backend/middleware/authMiddleware.js:4-66`, checks `user.isActive` and `tokenVersion`)
+This reference describes active application routes only. Dated documents in this directory with a **Historical document** banner are audit snapshots and must not be used as the active route specification. There are no active legacy `/financial`, subscription-plan, or payment-provider routes. Global Admin Manual Finance is separate from historical finance collections and does not add Agency/Agent finance routes.
 
-> **Legend:**
-> - **Verified (Test):** Covered by passing automated tests (Node v24.20.0, 167/167 pass).
-> - **Integrated (FE):** Actively called by frontend with matching HTTP method, URL, and payload shape.
-> - **Issues:** Known security, validation, pagination, or UX gap noted in the endpoint row.
+## Authentication and user administration
 
----
+Mounted at `/api/auth`.
 
-## 1. System / Health (1 endpoint)
+| Method and path | Access | Request / response summary |
+|---|---|---|
+| `POST /register` | Public; rate-limited | Registration fields; `201` returns a safe user and token. Agent registration creates a pending application. |
+| `POST /login` | Public; rate-limited | Credentials; returns a safe user and JWT on success. |
+| `GET /me` | Authenticated | Returns the authenticated safe profile. |
+| `PUT /me` | Authenticated | Updates allowed profile fields; returns `{ message, user }`. Role/email changes are not supported here. |
+| `PATCH /me/password` | Authenticated | `{ currentPassword, newPassword }`; changes the password and invalidates existing tokens. |
+| `POST /logout` | Authenticated | Invalidates current tokens; returns `{ message }`. |
+| `GET /users` | Global Admin | Query: `page`, `limit`, `role`, `status`, `search`; returns `{ users, pagination, summary }`. |
+| `PATCH /users/:id/agent-approval` | Global Admin | `{ status: "approved" \| "rejected" }`; returns `{ message, user }`. |
+| `PATCH /users/:id/status` | Global Admin | `{ isActive: boolean }`; returns the status result; self/last-active-admin safety rules apply. |
 
-| # | Method | URL | Auth / Role | Source | FE Consumer | Test Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `GET` | `/api/health` | Public | `backend/server.js:68` | None (infra) | Not tested | Returns `200` if `readyState === 1`, else `503`. **Note:** Mounted *after* `apiLimiter` (`server.js:65`), so uptime checks share the 150 req/15 min quota. |
+## Properties, ownership, moderation, and media
 
----
+Mounted at `/api/properties`.
 
-## 2. Authentication & User Management (9 endpoints)
+| Method and path | Access | Response / behavior |
+|---|---|---|
+| `GET /` | Public | Approved, available listings; filters include keyword, listing type, property category, district, price bounds, sort, page, and limit. Returns a property array and pagination headers. |
+| `GET /:id` | Public | One public property or an error response. Public fields are sanitized. |
+| `GET /:id/video` | Public | Returns access information for an approved, available property's video when present. |
+| `GET /agent/dashboard/metrics` | Approved Agent account context | Returns `{ accountId, metrics }`; metrics summarize property counts/prices by listing type. |
+| `GET /agent/my-properties` | Agent or Admin | Returns the caller's account-scoped properties, or all for Admin. |
+| `POST /` | Agent or Admin | Multipart property creation, including images and optional documents/video. Agent listings start pending; returns creation message and property. |
+| `PUT /:id` | Owning Agent or Admin | Multipart update; preserves ownership checks and returns updated property data. |
+| `DELETE /:id` | Owning Agent or Admin | Deletes only when historical transaction constraints allow; cleanup is queued for stored media. |
+| `PATCH /:id/availability` | Owning Agent or Admin | Changes availability within listing-type lifecycle rules; returns `{ message, property }`. |
+| `GET /documents/:propertyId` | Owning Agent or Admin | Returns the property's safe document metadata array. |
+| `GET /documents/:propertyId/:documentId` | Owning Agent or Admin | Streams an authorized private document. |
+| `DELETE /documents/:propertyId/:documentId` | Owning Agent or Admin | Removes an authorized document and queues media cleanup. |
+| `GET /videos/:propertyId` | Owning Agent or Admin | Returns safe video metadata for the authorized property. |
+| `DELETE /videos/:propertyId` | Owning Agent | Removes an owned property's video and queues cleanup. |
+| `GET /admin/all` | Global Admin | Query: `page`, `limit`, `status`, `search`; returns `{ properties, pagination, summary }`. |
+| `PATCH /:id/status` | Global Admin | `{ status: "pending" \| "approved" \| "rejected", rejectionReason? }`; rejection requires a 5–1000 character reason. Returns `{ message, property }`. |
 
-Base mount: `/api/auth` (`backend/server.js:81`, `backend/routes/authRoutes.js`)
+Property categories are House, Apartment, and Land. Listing types are Sale and Rent. New Agent listings are pending; only approved and available properties are public. House/Apartment room counts are validated, and Land room counts are normalized to zero. Sale and Rent availability transitions are checked by the backend. Optional MAP coordinates are stored in `location.coordinates` on existing create/edit requests; there is no separate map endpoint. Property details show an interactive map and Google Maps directions only for valid saved coordinates.
 
-| # | Method | URL | Auth / Role | Request Body / Params | Validation | DB Operations | Response Shape | FE Consumer | Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2 | `POST` | `/api/auth/register` | Public + `registerLimiter` (5/hr) | `{ name, email, phone, password, role? }` | `name` 3–80; regex email; phone ≥7 digits & ≤20 chars; password 8–128; `role` forced to `"agent"` or `"user"` | `User.findOne`, `User.create` (`bcrypt` cost 12) | `201`: `{ ...safeUser, token }` / `400`, `409` | `Register.jsx:86` | Verified (Test) & Integrated | Account enumeration (`409`); phone regex allows letters; bcrypt truncates >72 bytes; no `trust proxy` for IP limiter; no email verification. |
-| 3 | `POST` | `/api/auth/login` | Public + `loginLimiter` (10/15m, skips 2xx) | `{ email, password }` | Valid email regex, string password | `User.findOne().select("+password")`, `bcrypt.compare` | `200`: `{ ...safeUser, token }` / `400`, `401`, `403` | `Login.jsx:66` | Verified (Test) & Integrated | No `trust proxy` for IP limiter; timing safe only when user exists (no dummy hash compare for non-existent email — minor timing oracle). |
-| 4 | `GET` | `/api/auth/me` | `protect` (any role) | — | JWT + active + `tokenVersion` | `User.findById` (in `protect`) | `200`: `safeUser` | `Profile.jsx:75`, `AgentApproval.jsx:77` | Verified (Test) & Integrated | **Not called on app startup** (`AuthContext.jsx` trusts `localStorage` blindly). |
-| 5 | `PUT` | `/api/auth/me` | `protect` (any role) | `{ name?, phone? }` | Strict allowlist `["name", "phone"]`, non-empty body, `name` 3–80, `validatePhone` | `req.user.save()` | `200`: `{ message, user }` / `400` | `Profile.jsx:157` | Verified (Test) & Integrated | Same weak `validatePhone` allowing non-phone letters. |
-| 6 | `PATCH` | `/api/auth/me/password` | `protect` (any role) | `{ currentPassword, newPassword }` | Strings; `newPassword` 8–128; matches current; differs from current | `User.findById().select("+password")`, `save()` (`tokenVersion + 1`) | `200`: `{ message }` / `400`, `404` | `Profile.jsx:252` | Verified (Test) & Integrated | Cleanly invalidates all tokens. Missing dedicated rate limiter (brute-forcing `currentPassword` limited only by 150 req/15m). |
-| 7 | `POST` | `/api/auth/logout` | `protect` (any role) | — | JWT | `User.findByIdAndUpdate` (`$inc tokenVersion`) | `200`: `{ message }` | `Navbar.jsx:27`, `DashboardLayout.jsx:45`, `AgentApproval.jsx:116` | Verified (Test) & Integrated | Logs out **all** devices/tabs globally (no per-device session tracking). |
-| 8 | `GET` | `/api/auth/users` | `protect`, `authorize("admin")` | — | — | `User.find().select(...).sort({createdAt:-1}).lean()` | `200`: `User[]` (raw array) | `AdminDashboard.jsx:120` | Integrated (not directly unit-tested as list) | **No pagination** — unbounded query returns all users. Safe field projection excludes `password`/`tokenVersion`/`favorites`. |
-| 9 | `PATCH` | `/api/auth/users/:id/agent-approval` | `protect`, `authorize("admin")` | Param `id`; body `{ status: "approved" \| "rejected" }` | Valid ObjectId; target is `agent` & `pending` | `User.findById`, `save()` | `200`: `{ message, user }` / `400`, `404` | `AdminDashboard.jsx:517` | Verified (Test) & Integrated | Cannot re-review or overturn a `rejected` agent application. |
-| 10 | `PATCH` | `/api/auth/users/:id/status` | `protect`, `authorize("admin")` | Param `id`; body `{ isActive: boolean }` | Valid ObjectId; boolean; no self-deactivate; keeps ≥1 active admin | `User.findById`, `countDocuments`, `save()` | `200`: `{ message, user }` / `400`, `404` | `AdminDashboard.jsx:351` | Verified (Test) & Integrated | Solid protections. Does not increment `tokenVersion` on deactivation (`protect` still blocks via `user.isActive`). |
+## Inquiries
 
----
+Mounted at `/api/inquiries`.
 
-## 3. Properties (9 endpoints)
+| Method and path | Access | Response / behavior |
+|---|---|---|
+| `POST /` | Authenticated Customer | `{ propertyId, message, phone? }`; creates an inquiry for an approved, available listing and returns `201 { message, inquiry }`. |
+| `GET /agent` | Agent or Global Admin | Optional `status`, `page`, `limit`; Agent results are ownership-scoped, Admin can view all. Returns `{ inquiries, pagination, summary }`. |
+| `GET /my-inquiries` | Authenticated Customer | Returns only the caller's inquiry array with sanitized property fields. |
+| `PATCH /:id/status` | Owning Agent or Global Admin | `{ status: "contacted" \| "closed" }`; closed inquiries cannot be reopened. Returns updated inquiry/message. |
 
-Base mount: `/api/properties` (`backend/server.js:82`, `backend/routes/propertyRoutes.js`)
+## Favorites
 
-| # | Method | URL | Auth / Role | Request Body / Query | Validation | DB / External Ops | Response Shape | FE Consumer | Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 11 | `GET` | `/api/properties` | Public | Query: `keyword`, `listingType`, `propertyCategory`, `district`, `minPrice`, `maxPrice`, `sort`, `page`, `limit` | Enum checks; `district`/`keyword` ≤100 chars; non-neg finite prices; `min ≤ max`; `limit` 1–50; `sort` enum | `Property.find` + `countDocuments` (`status: "approved", availability: "available"`), populates `agent` (`name phone email`) | `200`: `Property[]` + headers `X-Total-Count`, `X-Current-Page`, `X-Total-Pages` | `Home.jsx:74, 138` | Verified (Test) & Integrated | `keyword` and `sort` supported by API but **not exposed in UI**. Unanchored `$regex` causes collection scan. Excludes `imagePublicIds`/`rejectionReason`. |
-| 12 | `GET` | `/api/properties/:id` | Public | Param `id` | `isValidObjectId` | `Property.findOne({ _id, status: "approved", availability: "available" }).populate("agent", "name phone email")` | `200`: `Property` / `400`, `404` | `PropertyDetails.jsx:66` | Integrated | Public cannot view sold/rented/pending/rejected properties (intentional per SRS). |
-| 13 | `GET` | `/api/properties/agent/my-properties` | `protect`, `authorize("agent", "admin")` | — | Agent approval enforced by `authorize` | `Property.find({ agent: req.user._id }).sort({ createdAt: -1 })` | `200`: `Property[]` | `AgentDashboard.jsx:219` | Integrated | **No pagination**. Returns full docs including `imagePublicIds` (needed by edit UI). |
-| 14 | `POST` | `/api/properties` | `protect`, `authorize("agent", "admin")` | `multipart/form-data`: `images` (1–5) + `title`, `description`, `price`, `listingType`, `propertyCategory`, `location` (JSON), `specifications` (JSON) | Magic-byte check; `validatePropertyInput`; land must be `sale` | Cloudinary `upload_stream` → `Property.create`; cleanup queue on partial/DB failure | `201`: `{ message, property }` / `400`, `502` | `AgentDashboard.jsx:601` | Verified (Test) & Integrated | Multer buffers up to 25 MB RAM before body validation; `bedrooms`/`bathrooms` not forced to `0` for `land`; admin-created auto-approved. |
-| 15 | `PUT` | `/api/properties/:id` | `protect`, `authorize("agent", "admin")` (owner or admin) | `multipart/form-data`: `images` (0–5), `keepImagePublicIds` (JSON array), property fields | Ownership check; valid JSON array; no dupes; all IDs belong to property; total images 1–5; magic-byte check | Cloudinary upload → `property.save()` → queue removed IDs for cleanup | `200`: `{ message, property, cloudinaryCleanup, cleanupJobId, cleanupFailures }` | `AgentDashboard.jsx:591` | Verified (Test) & Integrated | Leaks raw `cleanupFailures` array; legacy images without `publicId` cannot be removed; resets agent-edited status to `pending` (keeps admin status). |
-| 16 | `DELETE` | `/api/properties/:id` | `protect`, `authorize("agent", "admin")` (owner or admin) | Param `id` | ObjectId + ownership check | Creates `CloudinaryCleanup` job → `property.deleteOne()` → `User.updateMany($pull favorites)` | `200`: `{ message, cloudinaryCleanup, cleanupJobId, favoritesCleanup }` | `AgentDashboard.jsx:647`, `AdminDashboard.jsx:308` | Verified (Test) & Integrated | **Does NOT clean up or archive `Inquiry` records** referencing the deleted property (orphaned references). |
-| 17 | `PATCH` | `/api/properties/:id/availability` | `protect`, `authorize("agent", "admin")` (owner or admin) | Param `id`; body `{ availability }` | Enum `available`/`rented`/`sold`; land ≠ `rented`; ownership check | `Property.findById`, `save()` | `200`: `{ message, property }` / `400`, `403`, `404` | `AgentDashboard.jsx:699` | Integrated | Allows changing availability on `pending`/`rejected` properties (confirm if intended). |
-| 18 | `GET` | `/api/properties/admin/all` | `protect`, `authorize("admin")` | — | — | `Property.find().populate("agent", "name email phone").sort({ createdAt: -1 })` | `200`: `Property[]` | `AdminDashboard.jsx:119` | Integrated | **No pagination**. Returns full docs including `imagePublicIds`. |
-| 19 | `PATCH` | `/api/properties/:id/status` | `protect`, `authorize("admin")` | Param `id`; body `{ status, rejectionReason? }` | Enum `pending`/`approved`/`rejected`; `rejectionReason` 5–1000 chars when `rejected` | `Property.findById`, `save()` | `200`: `{ message, property }` / `400`, `404` | `AdminDashboard.jsx:203, 271` | Verified (Test) & Integrated | Clears `rejectionReason` when not rejected. Does not restrict transitions (e.g., `approved` → `pending` allowed). |
+Mounted at `/api/favorites`; all routes require an authenticated Customer.
 
----
+| Method and path | Response / behavior |
+|---|---|
+| `GET /` | Returns the caller's approved saved properties. |
+| `POST /:propertyId` | Saves an eligible approved/available listing; duplicate favorites are rejected. |
+| `DELETE /:propertyId` | Removes the caller's saved reference. |
 
-## 4. Inquiries (4 endpoints)
+## Agent accounts and Agency membership
 
-Base mount: `/api/inquiries` (`backend/server.js:83`, `backend/routes/inquiryRoutes.js`)
+`GET /api/agent/accounts` returns `{ accounts }` for an approved Agent. Agency routes are mounted at `/api/agency`, require an Agent identity, and resolve an authorized account context from the supported account selector.
 
-| # | Method | URL | Auth / Role | Request Body / Params | Validation | DB Operations | Response Shape | FE Consumer | Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 20 | `POST` | `/api/inquiries` | `protect`, `authorize("user")` | `{ propertyId, message, phone? }` | ObjectId; `message` 10–1000; strict phone regex (7–15 digits); property must be `approved` & `available` | `Property.findById`, `Inquiry.create` | `201`: `{ message, inquiry }` / `400`, `404` | `PropertyDetails.jsx:113` | Verified (Test) & Integrated | **No endpoint-specific rate limiter** (spam risk — only global 150 req/15m). Customers can submit unlimited duplicate inquiries to the same property. |
-| 21 | `GET` | `/api/inquiries/agent` | `protect`, `authorize("agent", "admin")` | — | Admin sees all; agent sees `{ agent: req.user._id }` | `Inquiry.find(filter).populate("property", "title price location").populate("user", "name email phone").populate("agent", "name email phone").sort({ createdAt: -1 })` | `200`: `Inquiry[]` | `AgentDashboard.jsx:220`, `AdminDashboard.jsx:121` | Verified (Test) & Integrated | **No pagination**. |
-| 22 | `GET` | `/api/inquiries/my-inquiries` | `protect`, `authorize("user")` | — | Own inquiries only | `Inquiry.find({ user: req.user._id }).populate("property", "title price location images").sort({ createdAt: -1 })` | `200`: `Inquiry[]` | `MyInquiries.jsx:83` | Verified (Test) & Integrated | **No pagination**. Does **not** populate `agent` (customers cannot see agent name/phone from My Inquiries). |
-| 23 | `PATCH` | `/api/inquiries/:id/status` | `protect`, `authorize("agent", "admin")` | Param `id`; body `{ status: "contacted" \| "closed" }` | ObjectId; ownership check; cannot reopen `closed` | `Inquiry.findById`, `save()` | `200`: `{ message, inquiry }` / `400`, `403`, `404` | `AgentDashboard.jsx:762`, `AdminDashboard.jsx:388` | Verified (Test) & Integrated | Allows jumping `pending` → `closed` directly via API (UI steps through `contacted`). |
+| Method and path | Summary |
+|---|---|
+| `GET /api/agency/accounts` | Returns the caller's authorized account contexts. |
+| `POST /api/agency` | Creates an Agency account; returns `{ account }`. |
+| `GET /api/agency` | Returns selected Agency details and seat counts. |
+| `GET /api/agency/members` | Returns active/invited members for the selected Agency. |
+| `GET /api/agency/invitations/mine` | Returns current user's matching active invitations. |
+| `POST /api/agency/invitations` | Owner/Admin invitation workflow, subject to membership checks. |
+| `POST /api/agency/invitations/:id/accept` | Accepts an authorized invitation. |
+| `DELETE /api/agency/invitations/:id` | Revokes an authorized invitation. |
+| `PATCH /api/agency/members/:id` | Owner updates an eligible member role. |
+| `DELETE /api/agency/members/:id` | Owner removes an eligible member, subject to contact reassignment. |
+| `PATCH /api/agency/properties/:propertyId/contact` | Owner assigns a valid Agency member as a public property contact. |
 
----
+Agency Owners and Agency Admins retain the established agency-financial permission decision; Agency Members must not access agency financial transactions or revenue. No active Agency finance API or UI is added by this release or documented in this active route list. Agency membership does not grant the global `admin` role.
 
-## 5. Favorites (3 endpoints)
+## Agent verification
 
-Base mount: `/api/favorites` (`backend/server.js:84`, `backend/routes/favoriteRoutes.js`) — Router-level `protect, authorize("user")`.
+Mounted directly at `/api`:
 
-| # | Method | URL | Auth / Role | Params | Validation | DB Operations | Response Shape | FE Consumer | Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 24 | `GET` | `/api/favorites` | `protect`, `authorize("user")` | — | — | `User.findById.select("favorites").populate({ path: "favorites", match: { status: "approved" } })` | `200`: `{ success: true, count, favorites }` | `FavoritesContext.jsx:59, 114` | Verified (Test) & Integrated | Correctly excludes pending/rejected/deleted properties and retains sold/rented approved favorites. |
-| 25 | `POST` | `/api/favorites/:propertyId` | `protect`, `authorize("user")` | Param `propertyId` | 24-hex ObjectId; property exists, `approved` & `available` | `Property.findById`, `User.findByIdAndUpdate($addToSet)` | `200`: `{ success: true, message, alreadySaved, propertyId }` / `400`, `404` | `FavoritesContext.jsx:169` | Verified (Test) & Integrated | Idempotent via `$addToSet`. No maximum favorites cap (minor). |
-| 26 | `DELETE` | `/api/favorites/:propertyId` | `protect`, `authorize("user")` | Param `propertyId` | 24-hex ObjectId | `User.findByIdAndUpdate($pull)` | `200`: `{ success: true, message, propertyId }` / `400`, `404` | `FavoritesContext.jsx:202` | Verified (Test) & Integrated | Allows removing references to deleted/unavailable properties cleanly. |
+| Method and path | Access | Response / behavior |
+|---|---|---|
+| `POST /verification-requests` | Agency/account Owner Agent | Creates a pending request; returns `201 { verificationRequest }`. |
+| `GET /admin/verification-requests` | Global Admin | Paginated pending requests; returns `{ requests, pagination }`. |
+| `PATCH /admin/users/:id/verification` | Global Admin | Reviews/removes verification; transactionally returns user, request, and audit result. |
 
----
+## Global Admin Manual Finance
 
-## 6. Financial Management (6 endpoints)
+Mounted at `/api/admin/finance`. Every route is protected by authentication and `authorize("admin")`; Agency role membership does not grant access.
 
-Base mount: `/api/financial` (`backend/server.js:85`, `backend/routes/financialRoutes.js`) — Router-level `protect, authorize("admin")`.
+| Method and path | Request | Success response |
+|---|---|---|
+| `POST /payments` | `Idempotency-Key` header plus `{ category, amount, paymentDate?, externalReference?, description }`; categories: `commission`, `service_fee`, `subscription` | `201 { payment, replay: false }`; same-key/same-normalized-payload retry returns `200 { payment, replay: true }`; different payload for the key conflicts. New payment is Pending. |
+| `GET /payments` | Optional `page`, `limit`, `search`, `category`, `status`, `from`, `to` | `{ payments, pagination: { page, limit, total, totalPages } }`; `page` and `limit` are numbers; `total` and `totalPages` are exact decimal strings. |
+| `GET /summary` | Optional `from`, `to` | `{ currency, revenue: { totalCents, subscriptionCents, commissionCents, serviceFeeCents }, statuses: { pending, verified, rejected } }`; each status contains decimal-string `count` and `amountCents`. Monetary amounts and counts are exact decimal strings. Only Verified payments are included in revenue. |
+| `GET /payments/:id/audit` | Payment ID | `{ events }`, chronologically ordered; `404` if payment does not exist. |
+| `PATCH /payments/:id/verify` | Payment ID | `{ payment, event }`; only Pending can transition. |
+| `PATCH /payments/:id/reject` | `{ reason }` (3–1000 trimmed characters) | `{ payment, event }`; only Pending can transition. |
 
-| # | Method | URL | Auth / Role | Request Body / Query | Validation | DB Operations | Response Shape | FE Consumer | Status | Issues / Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 27 | `POST` | `/api/financial/transactions` | `protect`, `authorize("admin")` | `{ type, amount, payer?, payee?, property?, originalTransaction?, paymentDate?, reference?, description }` | Enum `type`; 2-dec finite amount `0.01..100B`; desc 3–1000; ref ≤120; valid ObjectIds; refund linkage & total ≤ original verified | `Property.exists`, `FinancialTransaction.aggregate`, `create` (`status: "pending"`) | `201`: `{ message, transaction }` / `400`, `404` | `FinancialDashboard.jsx:311` | Verified (Test) & Integrated | **Does not verify `payer`/`payee` User IDs exist.** Invalid calendar dates like `2026-02-31` roll over silently in JS `Date`. |
-| 28 | `GET` | `/api/financial/transactions` | `protect`, `authorize("admin")` | Query: `type`, `status`, `from`, `to`, `page`, `limit` (1–100) | Enum/date validation; `page`/`limit` via `parseInt` | `find(filter).setOptions({ sanitizeFilter: false })` + populates + `countDocuments` | `200`: `{ transactions, pagination }` | `FinancialDashboard.jsx:158, 198, 484` | Verified (Test) & Integrated (Partial UX bug) | **`parseInt("1abc")` parses as `1`.** Frontend never populates `from`/`to` in `filters` state! No server-side `search` param. |
-| 29 | `PATCH` | `/api/financial/transactions/:id/verify` | `protect`, `authorize("admin")` | Param `id` | Valid ObjectId; `pending` | Non-refund: `findOneAndUpdate`; Refund: **MongoDB transaction** + atomic `refundVerificationVersion` `$inc` lock + refund sum check | `200`: `{ message, transaction }` / `400`, `404`, `409` | `FinancialDashboard.jsx:352` | Verified (Test) & Integrated | Requires MongoDB **replica set** for refund verification (standalone `mongod` will throw). Excellent concurrency protection! |
-| 30 | `PATCH` | `/api/financial/transactions/:id/reject` | `protect`, `authorize("admin")` | Param `id`; body `{ reason }` | Valid ObjectId; `reason` 3–1000 chars | `FinancialTransaction.findOneAndUpdate` | `200`: `{ message, transaction }` / `400`, `404` | `FinancialDashboard.jsx:392` | Verified (Test) & Integrated | Clean atomic status guard (`status: "pending"`). |
-| 31 | `GET` | `/api/financial/summary` | `protect`, `authorize("admin")` | Query: `from`, `to` | Date range check | 5 parallel aggregations (`FinancialTransaction`, `Property`) + `countDocuments` | `200`: `{ currency, revenue, payments, transactions, properties, monthlyRevenue, revenueBreakdown }` | `FinancialDashboard.jsx:140, 195, 483` | Verified (Test) & Integrated | Clean separation of platform revenue vs buyer/seller flows vs asking values. |
-| 32 | `GET` | `/api/financial/export` | `protect`, `authorize("admin")` | Query: `type`, `status`, `from`, `to` | `buildTransactionFilter` | `FinancialTransaction.find(filter).setOptions({ sanitizeFilter: false }).limit(10000).lean()` | `200`: `text/csv` (UTF-8 BOM) | `FinancialDashboard.jsx:428` | Integrated | **HIGH — SEC-01: CSV Formula Injection (CWE-1236)!** Unsanitized leading `=`, `+`, `-`, `@`, `\t`, `\r`. Loads up to 10,000 rows in memory instead of streaming. |
+Payment create/reserve/audit writes and status-transition/audit writes use MongoDB transactions. Required unique and query indexes on the three new collections must be explicitly provisioned and verified before writes are enabled. The application has `autoIndex` disabled, does not provision indexes at startup, and fails closed when required indexes are absent or mismatched. Provision with `cd backend && npm run provision:manual-finance-indexes` against the intended database only after deployment planning and before enabling writes. The script is repeatable, verifies definitions, and does not drop unrelated indexes. Its verifier uses a strict allowlist, so any additional non-`_id` index on these collections, even a harmless one, can cause verification to fail and finance writes to remain blocked. Review unexpected indexes and reconcile the index policy before enabling writes; do not blindly drop indexes. No target database indexes were verified by this documentation audit.
 
----
+## Health and errors
 
-## 7. API Coverage Matrix Summary
+`GET /api/health` returns `200` when the database connection is ready and `503` otherwise. Validation and authorization failures generally return JSON with a stable `code` where provided and a user-facing `message`; exact status/body is endpoint-specific. Internal database details and raw CastError values are not returned to clients. Safe Manual Finance CastError diagnostics are opt-in through `MANUAL_FINANCE_CAST_DIAGNOSTICS=true` and are not part of the response body.
 
-| Module | Endpoints | FE Integrated | Automated Test Coverage | Pagination | Rate Limiting |
-| --- | --- | --- | --- | --- | --- |
-| System / Health | 1 | 0 (infra) | None | N/A | Global (should be excluded) |
-| Auth & Users | 9 | 9 / 9 | 8 / 9 (`GET /users` indirect) | **0 / 1** list endpoints | `register` + `login` + global |
-| Properties | 9 | 9 / 9 | 7 / 9 (`GET /:id`, `GET /agent/my-properties`, `PATCH /availability`, `GET /admin/all` partial) | **1 / 3** list endpoints | Global only |
-| Inquiries | 4 | 4 / 4 | 4 / 4 | **0 / 2** list endpoints | Global only (**no spam limit**) |
-| Favorites | 3 | 3 / 3 | 3 / 3 | **0 / 1** list endpoint | Global only |
-| Financial | 6 | 6 / 6 | 5 / 6 (`GET /export` untested) | **1 / 1** list endpoint | Global only |
-| **TOTAL** | **32** | **31 / 32 (100% app APIs)** | **27 / 32 directly tested** | **2 / 8 list endpoints** | **2 endpoint-specific limiters** |
+## Verification status
+
+On 2026-12-28, the backend automated suite passed 304/304 and the frontend automated suite passed 23/23; frontend lint and production build passed. See [Current release scope](../CURRENT_RELEASE_SCOPE.md) for test commands, reported manual observations, and unverified live/browser/database checks. This reference was checked against source routes; it is not a claim that the application is deployed or that target database indexes have been provisioned.

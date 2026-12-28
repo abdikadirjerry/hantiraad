@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
+    "provision:manual-finance-indexes": "node scripts/provision-manual-finance-indexes.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "keywords": [

@@ -29,9 +29,16 @@ The application provides interfaces for property discovery, user authentication,
 - Customer inquiry management.
 - Agent dashboard.
 - Administrator dashboard.
+- Global Admin Manual Finance, including recording pending payments, review actions, revenue summaries, filters, and audit history.
 - Property approval workflows.
 - Somali and English language support.
-- Cloudinary-hosted property images.
+- Cloudinary-managed property images plus authorized private document and video workflows.
+
+## Admin and Agent Finance Scope
+
+Manual Finance is a dedicated AdminDashboard section and is available only to the global `admin` role. A manually recorded payment starts Pending. A Global Admin can Verify or Reject a pending payment; rejection requires a reason. Only Verified payments contribute to revenue. The dashboard separately displays Subscription, Commission, and Service Fee revenue and status summaries, and offers filtered/paginated payment history plus per-payment audit history. Amounts and potentially large counts remain decimal strings in the API/UI formatting path to avoid lossy JavaScript Number conversion.
+
+The frontend adds no Agency/Agent finance UI. Agency finance permissions remain separate: Agency Owners and Agency Admins may manage their agency financial transactions, and Agency Members must not access them. Subscription-category records are manual one-time payments; subscription plans, recurring billing, automated entitlements, and payment-provider integrations are not part of this interface.
 
 ## Requirements
 
@@ -93,6 +100,7 @@ Make sure the backend is running and accessible.
 | Command           | Description                  |
 | ----------------- | ---------------------------- |
 | `npm run dev`     | Start the development server |
+| `npm test`        | Run frontend automated tests |
 | `npm run lint`    | Run ESLint                   |
 | `npm run build`   | Create a production build    |
 | `npm run preview` | Preview the production build |
@@ -157,6 +165,11 @@ The selected language preference is stored locally in the browser.
 - Do not commit `.env.local`.
 - Do not expose private credentials.
 - Run lint and production build checks before deployment.
+- Automated frontend tests, lint, and build do not constitute browser visual QA or live deployment verification.
+
+## Latest Recorded Verification
+
+On 2026-12-28, `npm test` passed **23/23**, `npm run lint` passed, and `npm run build` passed. Browser visual QA, live-server behavior, deployment, and the target database's Manual Finance indexes remain unverified. See the [current release scope](../docs/CURRENT_RELEASE_SCOPE.md) for full evidence and deployment prerequisites.
 
 ---
 

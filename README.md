@@ -24,6 +24,7 @@ The platform allows users to explore property listings, view property details, s
 - Submit an account for administrator approval.
 - Create and manage property listings.
 - Upload property images using Cloudinary.
+- Upload and manage private property documents and video media through the authorized property workflow.
 - Update existing property information.
 - Select or clear optional property coordinates on a map when creating or editing a listing.
 - Manage customer inquiries.
@@ -38,6 +39,15 @@ The platform allows users to explore property listings, view property details, s
 - Manage user accounts.
 - Monitor inquiries.
 - View platform statistics and charts.
+- Use Global Admin Manual Finance to record Commission, Service Fee, and Subscription payments, review their lifecycle, and inspect audit history.
+
+### Global Admin Manual Finance
+
+Manual Finance is available only to the global `admin` role from AdminDashboard. A Global Admin creates a payment as Pending, then verifies or rejects it; rejection requires a reason. Only Verified payments contribute to Total Revenue and the separate Commission, Service Fee, and Subscription totals. Pending and Rejected amounts are summarized separately. Every creation and successful review transition has an append-only audit event.
+
+Amounts are parsed from decimal USD input to integer cents and stored as BSON Decimal128. Creation, ledger reservation, and audit creation run in a MongoDB transaction; the ledger ceiling is enforced atomically. The manual collections are separate from historical finance records. This feature has no ZAAD/eDahab or other payment-provider integration. Subscription-category payments are one-time manual records; plans, recurring billing, automated subscription management, and entitlements are not included.
+
+Agency finance is not added or expanded here. The established agency permission decision remains unchanged: Agency Owners and Agency Admins may manage their agency financial transactions, and Agency Members must not access them. The new Manual Finance API and UI are Global Admin-only.
 
 ### Property Maps
 
@@ -181,6 +191,8 @@ CLIENT_URLS=http://localhost:5173
 TRUST_PROXY=0
 ```
 
+`MONGO_URI`, `JWT_SECRET`, the Cloudinary variables, `CLIENT_URLS`, `PORT`, `NODE_ENV`, and `TRUST_PROXY` are server-side configuration. `JWT_SECRET` must be at least 32 characters. `TRUST_PROXY` must identify a bounded proxy hop count or trusted addresses/subnets; do not use permissive `true`. `MANUAL_FINANCE_CAST_DIAGNOSTICS=true` is an opt-in temporary safe diagnostic setting and should normally remain unset/disabled; it does not change the user-facing error response. Never copy server secrets into frontend variables.
+
 Use your own credentials. Never commit your actual `.env` file or expose private credentials.
 
 Start the backend development server:
@@ -256,6 +268,16 @@ From the frontend directory:
 npm run lint
 ```
 
+### Frontend Tests
+
+From the frontend directory:
+
+```bash
+npm test
+```
+
+The frontend suite uses Node.js Test Runner and test doubles; it does not replace browser end-to-end or live-service checks.
+
 ### Frontend Production Build
 
 ```bash
@@ -267,6 +289,10 @@ To preview the production build locally:
 ```bash
 npm run preview
 ```
+
+### Latest recorded verification
+
+On 2026-12-28, the full backend suite passed **304/304**, the full frontend suite passed **23/23**, frontend lint passed, and the production build passed. These are local automated test/build results. Browser visual QA, live-server behavior, deployment, and target database index state were not verified. The tests use isolated in-memory MongoDB instances; they do not verify a production database.
 
 ## Security Considerations
 
@@ -285,6 +311,8 @@ HantiRaad includes security measures such as:
 
 Keep database credentials, JWT secrets, and Cloudinary credentials private.
 
+Manual Finance uses three new collections and does not migrate or reinterpret historical finance records. The required unique and query indexes must be provisioned and verified explicitly before enabling Manual Finance writes. Automatic index creation is disabled, startup does not provision indexes, and payment creation/review fail closed if required index definitions are not ready. The provisioning command is documented below and in [Current release scope](docs/CURRENT_RELEASE_SCOPE.md).
+
 The frontend environment variable `VITE_API_URL` is public in the browser build. Never put private credentials in frontend environment variables.
 
 ## Deployment Preparation
@@ -302,6 +330,22 @@ Before deploying:
 9. Verify authentication, property management, image uploads, and API connectivity in production.
 
 Deployment configuration depends on the selected hosting providers.
+
+### Manual Finance database prerequisite
+
+Before permitting Manual Finance payment creation or review on a database, deploy the application code and then, from `backend/`, run the explicit provisioning/verification command against the intended `MONGO_URI`:
+
+```bash
+npm run provision:manual-finance-indexes
+```
+
+This command creates the declared indexes on `ManualPayment`, `ManualPaymentAuditEvent`, and `ManualFinanceLedgerState`, then verifies their definitions. It is safe to repeat, fails on conflicting/unexpected definitions, and does not drop or replace unrelated indexes. **Important:** the verifier uses a strict index allowlist: any additional non-`_id` index on these collections, even one that is otherwise harmless, can cause verification to fail and Manual Finance writes to remain blocked. The provisioner does not remove such indexes. Review unexpected indexes and explicitly reconcile the index policy before enabling writes; do not blindly drop indexes. Do not run this command as part of ordinary server startup. Do not enable finance writes until verification succeeds against the intended database. This audit did not provision or inspect target database indexes.
+
+For rollback, stop Manual Finance writes before rolling back application code. Keep the three Manual Finance collections and their records/indexes; do not drop them as a code rollback step. Historical finance collections remain untouched. Re-enable writes only after deploying compatible code and verifying the required indexes again.
+
+## Current scope and API reference
+
+See [Current release scope](docs/CURRENT_RELEASE_SCOPE.md) for implemented versus excluded features, permission boundaries, verification evidence, and unverified areas. See [Active API reference](docs/audit/API_INVENTORY.md) for current mounted endpoints and response shapes. Dated audit reports under `docs/audit/` are historical snapshots, not current API or release specifications.
 
 ## Project Information
 
