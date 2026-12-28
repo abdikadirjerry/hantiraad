@@ -107,7 +107,7 @@ const editRequest = (propertyId, token, fields = {}) => {
   }
 
   for (const [key, value] of Object.entries(validFields(fields))) {
-    req = req.field(key, value);
+    if (value !== undefined) req = req.field(key, value);
   }
 
   return req;
@@ -511,6 +511,92 @@ test("rejects land properties listed for rent", async () => {
 
   assert.equal(response.status, 400);
   assert.equal(uploadCount, 0);
+});
+
+test("requires House and Apartment room counts on edit", async () => {
+  for (const propertyCategory of ["house", "apartment"]) {
+    for (const [field, otherField] of [["bedrooms", "bathrooms"], ["bathrooms", "bedrooms"]]) {
+      const response = await editRequest(property._id.toString(), createToken(agent), {
+        propertyCategory,
+        specifications: JSON.stringify({ [otherField]: 2, areaSize: "180 sqm" }),
+        keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+      });
+      assert.equal(response.status, 400);
+      assert.ok(response.body.fieldErrors.some((item) => item.field === field));
+      assert.equal(uploadCount, 0);
+    }
+  }
+});
+
+test("changing a House to Land does not require room values and normalizes them to zero", async () => {
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    propertyCategory: "land",
+    listingType: "sale",
+    specifications: JSON.stringify({ areaSize: "20m x 20m" }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.property.propertyCategory, "land");
+  assert.equal(response.body.property.specifications.bedrooms, 0);
+  assert.equal(response.body.property.specifications.bathrooms, 0);
+});
+
+test("changing Land to House requires room values; omitted category uses the stored effective category", async () => {
+  property.propertyCategory = "land";
+  property.listingType = "sale";
+  property.specifications = { areaSize: "20m x 20m" };
+  await property.save();
+
+  const toHouse = await editRequest(property._id.toString(), createToken(agent), {
+    propertyCategory: "house",
+    specifications: JSON.stringify({ areaSize: "180 sqm" }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(toHouse.status, 400);
+  assert.ok(toHouse.body.fieldErrors.some((item) => item.field === "bedrooms"));
+
+  const omittedCategory = await editRequest(property._id.toString(), createToken(agent), {
+    propertyCategory: undefined,
+    listingType: "sale",
+    specifications: JSON.stringify({ areaSize: "20m x 20m" }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(omittedCategory.status, 200);
+  assert.equal(omittedCategory.body.property.propertyCategory, "land");
+});
+
+test("legacy House records remain readable and require supplied room counts when edited", async () => {
+  await Property.collection.updateOne(
+    { _id: property._id },
+    { $unset: { "specifications.bedrooms": "", "specifications.bathrooms": "" } },
+  );
+  const readable = await request(app)
+    .get(`/api/properties/${property._id}`);
+  assert.equal(readable.status, 200);
+
+  const missingCounts = await editRequest(property._id.toString(), createToken(agent), {
+    specifications: JSON.stringify({ areaSize: "200 sqm" }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(missingCounts.status, 400);
+  assert.ok(missingCounts.body.fieldErrors.some((item) => item.field === "bedrooms"));
+
+  const withCounts = await editRequest(property._id.toString(), createToken(agent), {
+    specifications: JSON.stringify({ bedrooms: 3, bathrooms: 2, areaSize: "200 sqm" }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(withCounts.status, 200);
+});
+
+test("rejects Land edits with blank area and returns field error metadata", async () => {
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    propertyCategory: "land",
+    listingType: "sale",
+    specifications: JSON.stringify({ bedrooms: 2, bathrooms: 1, areaSize: "  " }),
+    keepImagePublicIds: JSON.stringify(["hantiraad_properties/first"]),
+  });
+  assert.equal(response.status, 400);
+  assert.ok(response.body.fieldErrors.some((item) => item.field === "areaSize" && item.code === "AREA_SIZE_REQUIRED"));
 });
 
 test("resets availability when an edit changes to an incompatible listing type", async () => {

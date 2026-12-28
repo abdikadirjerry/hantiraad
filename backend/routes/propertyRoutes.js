@@ -469,17 +469,23 @@ const reportCleanupFailure = (error, cleanupResult, context) => {
 
 const validateObjectId = (id) => isValidObjectId(id);
 
-const validatePropertyInput = (body) => {
+const validatePropertyInput = (body, { currentCategory } = {}) => {
   const errors = [];
+  const fieldErrors = [];
+  const addError = (field, code, message) => {
+    errors.push(message);
+    fieldErrors.push({ field, code });
+  };
 
-  const { title, description, listingType, propertyCategory } = body;
+  const { title, description, listingType } = body;
+  const propertyCategory = body.propertyCategory ?? currentCategory;
 
   if (
     typeof title !== "string" ||
     title.trim().length < 5 ||
     title.trim().length > 120
   ) {
-    errors.push("Title must contain between 5 and 120 characters.");
+    addError("title", "TITLE_INVALID", "Title must contain between 5 and 120 characters.");
   }
 
   if (
@@ -487,24 +493,28 @@ const validatePropertyInput = (body) => {
     description.trim().length < 15 ||
     description.trim().length > 5000
   ) {
-    errors.push("Description must contain between 15 and 5000 characters.");
+    addError("description", "DESCRIPTION_INVALID", "Description must contain between 15 and 5000 characters.");
   }
 
   const price = Number(body.price);
 
   if (!Number.isFinite(price) || price < 1 || price > 100000000000) {
-    errors.push("Enter a valid property price.");
+    addError("price", "PRICE_INVALID", "Enter a valid property price.");
   }
 
   if (
     !ALLOWED_LISTING_TYPES.includes(listingType) ||
     !ALLOWED_CATEGORIES.includes(propertyCategory)
   ) {
-    errors.push("Invalid property category or listing type.");
+    addError(
+      ALLOWED_CATEGORIES.includes(propertyCategory) ? "listingType" : "propertyCategory",
+      ALLOWED_CATEGORIES.includes(propertyCategory) ? "LISTING_TYPE_INVALID" : "PROPERTY_CATEGORY_INVALID",
+      "Invalid property category or listing type.",
+    );
   }
 
   if (propertyCategory === "land" && listingType !== "sale") {
-    errors.push("Land properties can only be listed for sale.");
+    addError("listingType", "LAND_SALE_ONLY", "Land properties can only be listed for sale.");
   }
 
   let location;
@@ -532,19 +542,19 @@ const validatePropertyInput = (body) => {
       location.district.trim().length < 2 ||
       location.district.trim().length > 100
     ) {
-      errors.push("Enter a valid property district.");
+      addError("district", "DISTRICT_INVALID", "Enter a valid property district.");
     }
 
     const landmark = location.landmark ?? "";
 
     if (typeof landmark !== "string" || landmark.trim().length > 200) {
-      errors.push("Landmark must not exceed 200 characters.");
+      addError("landmark", "LANDMARK_INVALID", "Landmark must not exceed 200 characters.");
     }
 
     if (Object.prototype.hasOwnProperty.call(location, "coordinates")) {
       const coordinates = location.coordinates;
       if (!coordinates || typeof coordinates !== "object" || Array.isArray(coordinates)) {
-        errors.push("Coordinates must contain valid latitude and longitude values.");
+        addError("coordinates", "COORDINATES_INVALID", "Coordinates must contain valid latitude and longitude values.");
       } else {
         const { latitude, longitude } = coordinates;
         if (!(latitude === undefined && longitude === undefined)) {
@@ -552,7 +562,7 @@ const validatePropertyInput = (body) => {
             typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
             typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
           ) {
-            errors.push("Latitude and longitude must be valid numbers within their allowed ranges and provided together.");
+            addError("coordinates", "COORDINATES_INVALID", "Latitude and longitude must be valid numbers within their allowed ranges and provided together.");
           } else {
             locationCoordinates = { latitude, longitude };
           }
@@ -566,25 +576,42 @@ const validatePropertyInput = (body) => {
   let areaSize = "";
 
   if (specifications) {
-    bedrooms = Number(specifications.bedrooms ?? 0);
-    bathrooms = Number(specifications.bathrooms ?? 0);
+    const hasRoomValue = (value) =>
+      value !== undefined &&
+      value !== null &&
+      !(typeof value === "string" && value.trim().length === 0);
+    const bedroomsProvided = hasRoomValue(specifications.bedrooms);
+    const bathroomsProvided = hasRoomValue(specifications.bathrooms);
+    bedrooms = bedroomsProvided ? Number(specifications.bedrooms) : 0;
+    bathrooms = bathroomsProvided ? Number(specifications.bathrooms) : 0;
     areaSize = specifications.areaSize ?? "";
 
-    if (
+    if (propertyCategory !== "land" && !bedroomsProvided) {
+      addError("bedrooms", "BEDROOMS_REQUIRED", "Bedrooms are required for houses and apartments.");
+    } else if (propertyCategory !== "land" && (
+      !["number", "string"].includes(typeof specifications.bedrooms) ||
       !Number.isInteger(bedrooms) ||
       bedrooms < 0 ||
-      bedrooms > 100 ||
+      bedrooms > 100
+    )) {
+      addError("bedrooms", "BEDROOMS_INVALID", "Bedrooms must be a whole number between 0 and 100.");
+    }
+
+    if (propertyCategory !== "land" && !bathroomsProvided) {
+      addError("bathrooms", "BATHROOMS_REQUIRED", "Bathrooms are required for houses and apartments.");
+    } else if (propertyCategory !== "land" && (
+      !["number", "string"].includes(typeof specifications.bathrooms) ||
       !Number.isInteger(bathrooms) ||
       bathrooms < 0 ||
       bathrooms > 100
-    ) {
-      errors.push(
-        "Bedrooms and bathrooms must be whole numbers between 0 and 100.",
-      );
+    )) {
+      addError("bathrooms", "BATHROOMS_INVALID", "Bathrooms must be a whole number between 0 and 100.");
     }
 
     if (typeof areaSize !== "string" || areaSize.trim().length > 100) {
-      errors.push("Area size must not exceed 100 characters.");
+      addError("areaSize", "AREA_SIZE_INVALID", "Area size must not exceed 100 characters.");
+    } else if (propertyCategory === "land" && areaSize.trim().length === 0) {
+      addError("areaSize", "AREA_SIZE_REQUIRED", "Land area is required.");
     }
   }
 
@@ -593,10 +620,11 @@ const validatePropertyInput = (body) => {
     bathrooms = 0;
   }
 
-  if (errors.length > 0) return { errors };
+  if (errors.length > 0) return { errors, fieldErrors };
 
   return {
     errors: [],
+    fieldErrors: [],
     data: {
       title: title.trim(),
       description: description.trim(),
@@ -998,6 +1026,7 @@ router.post(
         return res.status(400).json({
           code: "VALIDATION_ERROR", message: validation.errors[0],
           errors: validation.errors,
+          fieldErrors: validation.fieldErrors,
         });
       }
 
@@ -1303,12 +1332,15 @@ router.put(
         });
       }
 
-      const validation = validatePropertyInput(req.body);
+      const validation = validatePropertyInput(req.body, {
+        currentCategory: property.propertyCategory,
+      });
 
       if (validation.errors.length > 0) {
         return res.status(400).json({
           code: "VALIDATION_ERROR", message: validation.errors[0],
           errors: validation.errors,
+          fieldErrors: validation.fieldErrors,
         });
       }
 

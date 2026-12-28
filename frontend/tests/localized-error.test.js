@@ -28,6 +28,25 @@ test("maps stable backend codes to Somali and English messages", () => {
   assert.equal(getApiErrorMessage(notFound, makeT("en"), "FB"), "Property not found.");
 });
 
+test("maps authentication and registration validation codes to the intended messages", () => {
+  assert.equal(getApiErrorKey(apiError("INVALID_CREDENTIALS", "Invalid email or password.")), "errors.invalidCredentials");
+  assert.equal(getApiErrorKey(apiError("TOKEN_INVALID", "Invalid or expired authentication token.")), "errors.tokenInvalid");
+  assert.equal(getApiErrorKey(apiError("ACCOUNT_DEACTIVATED", "Your account has been deactivated.")), "errors.accountDeactivated");
+  assert.equal(getApiErrorKey(apiError("EMAIL_ALREADY_EXISTS", "An account with this email already exists.")), "errors.emailAlreadyExists");
+  assert.equal(getApiErrorKey(apiError("INVALID_EMAIL", "Please provide a valid email address.")), "errors.invalidEmail");
+  assert.equal(getApiErrorKey(apiError("PASSWORD_UNCHANGED", "New password must be different.")), "errors.passwordUnchanged");
+  assert.equal(getApiErrorKey(apiError("CURRENT_PASSWORD_INVALID", "Current password is incorrect.")), "errors.currentPasswordInvalid");
+  assert.match(getApiErrorMessage(apiError("EMAIL_ALREADY_EXISTS", "duplicate"), makeT("en"), "fallback"), /already exists/i);
+  assert.equal(
+    getApiErrorMessage(apiError("CURRENT_PASSWORD_INVALID", "Current password is incorrect."), makeT("en"), "fallback"),
+    "The current password you entered is incorrect.",
+  );
+  assert.equal(
+    getApiErrorMessage(apiError("CURRENT_PASSWORD_INVALID", "Current password is incorrect."), makeT("so"), "fallback"),
+    "Password-ka hadda aad gelisay waa khalad.",
+  );
+});
+
 test("retired subscription errors no longer have user-facing translations", () => {
   const noPaidPeriod = apiError("NO_ACTIVE_PAID_PERIOD", "There is no active paid period.");
   const cancellationScheduled = apiError("CANCELLATION_SCHEDULED", "Cancellation is already scheduled.");

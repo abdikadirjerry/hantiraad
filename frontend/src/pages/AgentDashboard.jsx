@@ -11,6 +11,12 @@ import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
 import { PropertyMap } from "../components/PropertyMap.jsx";
 import { isValidCoordinates } from "../utils/propertyCoordinates.js";
+import {
+  clearCategoryDependentErrors,
+  formatPropertyFieldError,
+  mapPropertyFieldErrors,
+  validatePropertyFields,
+} from "../utils/propertyValidation.js";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
 import {
   shouldLoadAgentAccountContexts,
@@ -469,76 +475,12 @@ export default function AgentDashboard() {
   // FORM VALIDATION
 
   const validateForm = () => {
-    const newErrors = {};
-
-    const title = form.title.trim();
-    const description = form.description.trim();
-    const district = form.district.trim();
-    const price = Number(form.price);
-
-    if (title.length < 5 || title.length > 120) {
-      newErrors.title = tr(
-        "Cinwaanku waa inuu ka koobnaadaa 5 ilaa 120 xaraf.",
-        "Title must contain between 5 and 120 characters.",
-      );
-    }
-
-    if (!form.price.trim() || !Number.isFinite(price) || price < 1) {
-      newErrors.price = tr(
-        "Fadlan gali qiimo sax ah.",
-        "Please enter a valid price.",
-      );
-    }
-
-    if (district.length < 2) {
-      newErrors.district = tr(
-        "Fadlan qor magaca xaafadda.",
-        "Please enter the district name.",
-      );
-    }
-
-    if (description.length < 15 || description.length > 5000) {
-      newErrors.description = tr(
-        "Faahfaahintu waa inay ka koobnaataa 15 ilaa 5000 xaraf.",
-        "Description must contain between 15 and 5,000 characters.",
-      );
-    }
-
-    if (form.propertyCategory === "land") {
-      if (form.listingType !== "sale") {
-        newErrors.listingType = tr(
-          "Dhulka waxaa lagu iibin karaa oo keliya sale.",
-          "Land can only be listed for sale.",
-        );
-      }
-
-      if (!form.areaSize.trim()) {
-        newErrors.areaSize = tr(
-          "Fadlan qor cabbirka dhulka.",
-          "Please enter the land area.",
-        );
-      }
-    }
-
-    if (form.propertyCategory !== "land") {
-      const numericFields = [
-        { name: "bedrooms", value: form.bedrooms },
-        { name: "bathrooms", value: form.bathrooms },
-      ];
-
-      numericFields.forEach(({ name, value }) => {
-        if (value.trim() === "") return;
-
-        const number = Number(value);
-
-        if (!Number.isInteger(number) || number < 0 || number > 100) {
-          newErrors[name] = tr(
-            "Tiradu waa inay u dhexaysaa 0 ilaa 100.",
-            "The value must be an integer between 0 and 100.",
-          );
-        }
-      });
-    }
+    const newErrors = Object.fromEntries(
+      Object.entries(validatePropertyFields(form)).map(([field, code]) => [
+        field,
+        formatPropertyFieldError(code, tr),
+      ]),
+    );
 
     const totalImages = existingImages.length + newImages.length;
 
@@ -584,13 +526,7 @@ export default function AgentDashboard() {
       bathrooms: category === "land" ? "" : current.bathrooms,
     }));
 
-    setErrors((current) => ({
-      ...current,
-      propertyCategory: null,
-      listingType: null,
-      bedrooms: null,
-      bathrooms: null,
-    }));
+    setErrors((current) => clearCategoryDependentErrors(current));
   };
 
   // IMAGE VALIDATION
@@ -901,12 +837,23 @@ export default function AgentDashboard() {
       onError: (error) => {
         if (!isMountedRef.current) return;
         console.error("Property submission failed:", error);
-        showErrorNotification(
-          "error",
-          error,
-          "Khalad ayaa dhacay. Fadlan mar kale isku day.",
-          "Something went wrong. Please try again.",
+        const fieldErrors = error?.response?.data?.fieldErrors;
+        const { mappedErrors, hasUnmappedError } = mapPropertyFieldErrors(
+          fieldErrors,
+          tr,
+          form.propertyCategory,
         );
+        if (Object.keys(mappedErrors).length > 0) {
+          setErrors((current) => ({ ...current, ...mappedErrors }));
+        }
+        if (hasUnmappedError) {
+          showErrorNotification(
+            "error",
+            error,
+            "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+            "Something went wrong. Please try again.",
+          );
+        }
       },
       onFinally: ({ current }) => {
         if (submitLockRef.current === submissionToken) {
@@ -1403,6 +1350,7 @@ export default function AgentDashboard() {
                       <input
                         type="number"
                         min="1"
+                        max="100000000000"
                         step="any"
                         value={form.price}
                         onChange={(event) =>
@@ -1431,7 +1379,7 @@ export default function AgentDashboard() {
                     </select>
                   </Field>
 
-                  <Field label={tr("Nooca Hantida", "Property Category")}>
+                  <Field label={tr("Nooca Hantida", "Property Category")} error={errors.propertyCategory}>
                     <select
                       value={form.propertyCategory}
                       onChange={(event) =>
@@ -1449,13 +1397,21 @@ export default function AgentDashboard() {
                 </div>
                 <div className="mt-5 space-y-3">
                   <p className="text-sm font-semibold text-brand-navy">{tr("Dooro goobta khariidadda (ikhtiyaari)", "Select location on map (optional)")}</p>
-                  <PropertyMap selectable coordinates={form.coordinates} onSelect={(coordinates) => setForm((current) => ({ ...current, coordinates }))} />
+                  <PropertyMap
+                    selectable
+                    coordinates={form.coordinates}
+                    onSelect={(coordinates) => {
+                      setForm((current) => ({ ...current, coordinates }));
+                      setErrors((current) => ({ ...current, coordinates: null }));
+                    }}
+                  />
                   <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
                     {form.coordinates ? (
                       <p aria-live="polite">{tr("Latitude", "Latitude")}: {form.coordinates.latitude.toFixed(6)} · {tr("Longitude", "Longitude")}: {form.coordinates.longitude.toFixed(6)}</p>
                     ) : <p>{tr("Guji khariidadda si aad goob u doorato.", "Click the map to select a location.")}</p>}
-                    <button type="button" onClick={() => setForm((current) => ({ ...current, coordinates: null }))} disabled={!form.coordinates} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50">{tr("Nadiifi goobta", "Clear location")}</button>
+                    <button type="button" onClick={() => { setForm((current) => ({ ...current, coordinates: null })); setErrors((current) => ({ ...current, coordinates: null })); }} disabled={!form.coordinates} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50">{tr("Nadiifi goobta", "Clear location")}</button>
                   </div>
+                  {errors.coordinates && <p role="alert" className="text-xs text-red-600">{errors.coordinates}</p>}
                 </div>
               </div>
 
@@ -1480,6 +1436,7 @@ export default function AgentDashboard() {
                   >
                     <input
                       type="text"
+                      maxLength={100}
                       value={form.district}
                       onChange={(event) =>
                         updateField("district", event.target.value)
@@ -1494,6 +1451,7 @@ export default function AgentDashboard() {
 
                   <Field
                     label={tr("Meel caan ah oo u dhow", "Nearby Landmark")}
+                    error={errors.landmark}
                   >
                     <input
                       type="text"
@@ -1528,6 +1486,7 @@ export default function AgentDashboard() {
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <Field
                       label={tr("Tirada Qolalka", "Bedrooms")}
+                      required
                       error={errors.bedrooms}
                     >
                       <input
@@ -1546,6 +1505,7 @@ export default function AgentDashboard() {
 
                     <Field
                       label={tr("Tirada Suuliyada", "Bathrooms")}
+                      required
                       error={errors.bathrooms}
                     >
                       <input
@@ -1570,6 +1530,7 @@ export default function AgentDashboard() {
                   >
                     <input
                       type="text"
+                      maxLength={100}
                       value={form.areaSize}
                       onChange={(event) =>
                         updateField("areaSize", event.target.value)
