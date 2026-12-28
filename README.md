@@ -10,6 +10,7 @@ The platform allows users to explore property listings, view property details, s
 
 - Browse available properties for rent and sale.
 - View detailed property information and images.
+- View an interactive property map when an approved, available listing has valid saved coordinates.
 - Filter and explore property listings.
 - Save and manage favorite properties.
 - Send inquiries to property agents.
@@ -24,6 +25,7 @@ The platform allows users to explore property listings, view property details, s
 - Create and manage property listings.
 - Upload property images using Cloudinary.
 - Update existing property information.
+- Select or clear optional property coordinates on a map when creating or editing a listing.
 - Manage customer inquiries.
 - Track property availability and approval status.
 
@@ -37,11 +39,37 @@ The platform allows users to explore property listings, view property details, s
 - Monitor inquiries.
 - View platform statistics and charts.
 
+### Property Maps
+
+Agents can click the map to choose a property location or drag its marker to adjust it. Saved coordinates load when editing a listing, and the agent can clear them. Map selection does not require entering the property title or price again.
+
+Coordinates are optional and use the existing `location` object:
+
+```json
+{
+  "location": {
+    "coordinates": {
+      "latitude": 9.56,
+      "longitude": 44.06
+    }
+  }
+}
+```
+
+When supplied, latitude and longitude must both be present and numeric. Latitude must be between -90 and 90; longitude must be between -180 and 180. Both may be omitted, so properties created before map coordinates were supported continue to work. The coordinates travel with the existing property create and edit requests and property responses; no separate map API endpoint is required.
+
+Property details show an interactive map and visible OpenStreetMap attribution only when the public property has valid coordinates. The Google Maps directions link uses those saved coordinates as its destination. Properties without coordinates continue to display normally.
+
+Maps use Leaflet and React Leaflet with OpenStreetMap standard raster tiles. The default tile URL is `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. It can be overridden with the optional frontend environment variable `VITE_OSM_TILE_URL`; the application works without setting it.
+
+Leaflet requests tiles for the visible map viewport and uses the browser's normal HTTP cache. The browser respects tile-server cache headers such as `Cache-Control`, `Expires`, and `ETag`; browser retention and freshness rules mean a revisit may request tiles again. The application does not bulk-prefetch tiles, provide offline tile downloads, use a custom tile proxy, or add cache-busting parameters. Standard OpenStreetMap tiles are donation-funded and best-effort, with no SLA or unlimited-use guarantee. Follow the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
 ## Technology Stack
 
 | Area           | Technologies                                          |
 | -------------- | ----------------------------------------------------- |
 | Frontend       | React, JavaScript                                     |
+| Maps           | Leaflet, React Leaflet, OpenStreetMap raster tiles    |
 | Styling        | Tailwind CSS                                          |
 | Build Tool     | Vite                                                  |
 | Routing        | React Router                                          |
@@ -193,6 +221,8 @@ Configure the API URL in `frontend/.env.local`:
 ```env
 VITE_API_URL=http://localhost:5000/api
 ```
+
+`VITE_OSM_TILE_URL` is optional. If it is not set, property maps use `https://tile.openstreetmap.org/{z}/{x}/{y}.png`.
 
 Start the frontend development server:
 

@@ -96,6 +96,8 @@ HantiRaad aims to make property discovery easier through a centralized online pl
 - Sellers shall be able to upload property images.
 - Sellers shall be able to edit and delete their own listings.
 - Each listing shall contain relevant property information.
+- Sellers shall be able to optionally select a listing's coordinates on an interactive map when creating or editing it, by clicking the map or dragging its marker. They shall be able to clear the selected coordinates.
+- If coordinates are supplied, latitude and longitude shall both be present and numeric. Latitude shall be between -90 and 90, and longitude shall be between -180 and 180. Both coordinates may be omitted.
 
 ### FR-03: Property Categories
 
@@ -131,6 +133,8 @@ Each property details page shall display:
 - Price
 - Category and purpose
 - Location
+- An interactive map when the listing has valid saved coordinates
+- A Google Maps Directions link using the saved coordinates as its destination when coordinates are available
 - Images
 - Relevant property specifications
 - Seller contact information
@@ -234,6 +238,7 @@ A property listing should contain:
 | Currency            | USD                                   |
 | City                | Hargeisa                              |
 | Neighborhood        | Property neighborhood                 |
+| Coordinates         | Optional latitude and longitude pair under `location.coordinates`; latitude -90 to 90 and longitude -180 to 180 |
 | Bedrooms            | Number of bedrooms, where applicable  |
 | Bathrooms           | Number of bathrooms, where applicable |
 | Area                | Property size, where available        |
@@ -254,6 +259,7 @@ A property listing should contain:
 - Property image uploads
 - Property search and filters
 - Property details
+- Optional property coordinates and an interactive map on eligible property details
 - Admin approval
 - Seller dashboard
 - Admin dashboard
@@ -265,7 +271,7 @@ A property listing should contain:
 ### Future Enhancements
 
 - Advanced AI property recommendations
-- Interactive maps and location-based search
+- Advanced map functionality and location-based property search
 - Online payments
 - Property verification services
 - Mobile applications
@@ -287,6 +293,7 @@ A property listing should contain:
 | Authentication    | JWT            |
 | Password Security | bcrypt         |
 | Image Storage     | Cloudinary     |
+| Maps              | Leaflet, React Leaflet, OpenStreetMap standard raster tiles |
 | Version Control   | Git and GitHub |
 
 ### AI Integration (Proposed)

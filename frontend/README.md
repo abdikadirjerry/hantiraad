@@ -7,6 +7,8 @@ The application provides interfaces for property discovery, user authentication,
 ## Technology Stack
 
 - React
+- Leaflet and React Leaflet for interactive property maps
+- OpenStreetMap standard raster tiles
 - JavaScript
 - Tailwind CSS
 - Vite
@@ -19,6 +21,7 @@ The application provides interfaces for property discovery, user authentication,
 
 - Responsive user interface.
 - Property listing and details pages.
+- Agent map picker for optional property coordinates, plus maps and directions on eligible property details pages.
 - Property search and filtering.
 - User registration and login.
 - User profile management.
@@ -60,6 +63,12 @@ VITE_API_URL=http://localhost:5000/api
 ```
 
 `VITE_API_URL` must point to the backend API.
+
+`VITE_OSM_TILE_URL` is optional. When unset, maps use the standard OpenStreetMap tile URL: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`.
+
+Agents can click the map to place a marker, drag it to adjust the location, load saved coordinates while editing, or clear the coordinates. Property details show a map and a Google Maps Directions link to the saved coordinates when they are valid. Listings without coordinates continue to work without a details map.
+
+Leaflet requests tiles for the visible viewport and relies on the browser's normal HTTP cache and the tile server's cache headers. Browser caching does not guarantee that a revisit will avoid new requests. The application does not prefetch tiles in bulk or support offline tile downloads. See the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for service limitations.
 
 Note: Variables prefixed with `VITE_` are exposed to the browser. Do not store passwords, API secrets, JWT secrets, or other private credentials in frontend environment variables.
 

@@ -327,6 +327,43 @@ test("creates an administrator property as approved", async () => {
   assert.equal(property.agent.toString(), admin._id.toString());
 });
 
+test("accepts and returns optional property coordinates", async () => {
+  const response = await createRequest(createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "", coordinates: { latitude: -90, longitude: 180 } }),
+  });
+  assert.equal(response.status, 201);
+  assert.deepEqual(response.body.property.location.coordinates, { latitude: -90, longitude: 180 });
+  const saved = await Property.findById(response.body.property._id);
+  assert.equal(saved.location.coordinates.latitude, -90);
+  assert.equal(saved.location.coordinates.longitude, 180);
+});
+
+test("accepts properties without coordinates", async () => {
+  const response = await createRequest(createToken(agent));
+  assert.equal(response.status, 201);
+  assert.equal(response.body.property.location.coordinates, undefined);
+});
+
+for (const [label, coordinates] of [
+  ["latitude below range", { latitude: -90.01, longitude: 0 }],
+  ["latitude above range", { latitude: 90.01, longitude: 0 }],
+  ["longitude below range", { latitude: 0, longitude: -180.01 }],
+  ["longitude above range", { latitude: 0, longitude: 180.01 }],
+  ["missing latitude", { longitude: 0 }],
+  ["missing longitude", { latitude: 0 }],
+  ["non-numeric latitude", { latitude: "9.5", longitude: 0 }],
+  ["non-numeric longitude", { latitude: 0, longitude: "44.0" }],
+]) {
+  test(`rejects ${label}`, async () => {
+    const response = await createRequest(createToken(agent), {
+      location: JSON.stringify({ district: "Hodan", landmark: "", coordinates }),
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /Latitude and longitude/);
+    assert.equal(uploadCount, 0);
+  });
+}
+
 test("reports a cleanup warning when partial upload, cleanup queue, and Cloudinary deletion all fail", async () => {
   const originalDestroy = cloudinary.uploader.destroy;
   const originalCreate = CloudinaryCleanup.create;

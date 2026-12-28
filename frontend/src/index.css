@@ -77,3 +77,11 @@ select:focus-visible {
 #root {
   min-height: 100vh;
 }
+
+.property-map {
+  height: 22rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  background: #e9edf2;
+}

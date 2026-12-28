@@ -9,6 +9,8 @@ import {
 } from "../api/agentProperties.js";
 import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
+import { PropertyMap } from "../components/PropertyMap.jsx";
+import { isValidCoordinates } from "../utils/propertyCoordinates.js";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
 import {
   shouldLoadAgentAccountContexts,
@@ -68,6 +70,7 @@ const INITIAL_FORM = {
   propertyCategory: "house",
   district: "",
   landmark: "",
+  coordinates: null,
   bedrooms: "",
   bathrooms: "",
   areaSize: "",
@@ -770,6 +773,9 @@ export default function AgentDashboard() {
       propertyCategory: property.propertyCategory || "house",
       district: property.location?.district || "",
       landmark: property.location?.landmark || "",
+      coordinates: isValidCoordinates(property.location?.coordinates)
+        ? property.location.coordinates
+        : null,
       bedrooms: isLand ? "" : String(property.specifications?.bedrooms ?? ""),
       bathrooms: isLand
         ? ""
@@ -838,6 +844,7 @@ export default function AgentDashboard() {
           JSON.stringify({
             district: form.district.trim(),
             landmark: form.landmark.trim(),
+            ...(form.coordinates ? { coordinates: form.coordinates } : {}),
           }),
         );
 
@@ -1439,6 +1446,16 @@ export default function AgentDashboard() {
                       </option>
                     </select>
                   </Field>
+                </div>
+                <div className="mt-5 space-y-3">
+                  <p className="text-sm font-semibold text-brand-navy">{tr("Dooro goobta khariidadda (ikhtiyaari)", "Select location on map (optional)")}</p>
+                  <PropertyMap selectable coordinates={form.coordinates} onSelect={(coordinates) => setForm((current) => ({ ...current, coordinates }))} />
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+                    {form.coordinates ? (
+                      <p aria-live="polite">{tr("Latitude", "Latitude")}: {form.coordinates.latitude.toFixed(6)} · {tr("Longitude", "Longitude")}: {form.coordinates.longitude.toFixed(6)}</p>
+                    ) : <p>{tr("Guji khariidadda si aad goob u doorato.", "Click the map to select a location.")}</p>}
+                    <button type="button" onClick={() => setForm((current) => ({ ...current, coordinates: null }))} disabled={!form.coordinates} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50">{tr("Nadiifi goobta", "Clear location")}</button>
+                  </div>
                 </div>
               </div>
 

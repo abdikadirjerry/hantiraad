@@ -525,6 +525,7 @@ const validatePropertyInput = (body) => {
     errors.push(error.message);
   }
 
+  let locationCoordinates;
   if (location) {
     if (
       typeof location.district !== "string" ||
@@ -538,6 +539,25 @@ const validatePropertyInput = (body) => {
 
     if (typeof landmark !== "string" || landmark.trim().length > 200) {
       errors.push("Landmark must not exceed 200 characters.");
+    }
+
+    if (Object.prototype.hasOwnProperty.call(location, "coordinates")) {
+      const coordinates = location.coordinates;
+      if (!coordinates || typeof coordinates !== "object" || Array.isArray(coordinates)) {
+        errors.push("Coordinates must contain valid latitude and longitude values.");
+      } else {
+        const { latitude, longitude } = coordinates;
+        if (!(latitude === undefined && longitude === undefined)) {
+          if (
+            typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+            typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180
+          ) {
+            errors.push("Latitude and longitude must be valid numbers within their allowed ranges and provided together.");
+          } else {
+            locationCoordinates = { latitude, longitude };
+          }
+        }
+      }
     }
   }
 
@@ -586,6 +606,7 @@ const validatePropertyInput = (body) => {
       location: {
         district: location.district.trim(),
         landmark: (location.landmark ?? "").trim(),
+        ...(locationCoordinates ? { coordinates: locationCoordinates } : {}),
       },
       specifications: {
         bedrooms,

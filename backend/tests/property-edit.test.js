@@ -306,6 +306,34 @@ test("allows the owner to retain one image and queues the removed image", async 
   assert.deepEqual(cleanupJob.publicIds, ["hantiraad_properties/second"]);
 });
 
+test("updates and returns saved coordinates for the authorized owner", async () => {
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "Near the main road", coordinates: { latitude: 90, longitude: -180 } }),
+    keepImagePublicIds: JSON.stringify(property.imagePublicIds),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.property.location.coordinates, { latitude: 90, longitude: -180 });
+  const saved = await Property.findById(property._id);
+  assert.equal(saved.location.coordinates.latitude, 90);
+  assert.equal(saved.location.coordinates.longitude, -180);
+});
+
+test("rejects partial coordinates on edit", async () => {
+  const response = await editRequest(property._id.toString(), createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "Near the main road", coordinates: { latitude: 2 } }),
+    keepImagePublicIds: JSON.stringify(property.imagePublicIds),
+  });
+  assert.equal(response.status, 400);
+  assert.match(response.body.message, /Latitude and longitude/);
+});
+
+test("preserves coordinate ownership authorization on edit", async () => {
+  const response = await editRequest(property._id.toString(), createToken(anotherAgent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "", coordinates: { latitude: 1, longitude: 2 } }),
+  });
+  assert.equal(response.status, 403);
+});
+
 test("historical archive metadata no longer blocks ordinary property editing", async () => {
   await Property.collection.updateOne({ _id: property._id }, { $set: { archivedAt: new Date("2025-01-01") } });
   const response = await editRequest(property._id.toString(), createToken(agent), {

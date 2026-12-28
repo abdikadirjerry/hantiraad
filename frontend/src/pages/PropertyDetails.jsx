@@ -7,6 +7,8 @@ import { isValidPhone } from "../utils/validation";
 import { formatWhatsAppNumber } from "../utils/whatsapp";
 import { getApiErrorMessage } from "../utils/localizedError";
 import { canPubliclyPlayVideo } from "../utils/propertyVideo";
+import { PropertyMap } from "../components/PropertyMap.jsx";
+import { getDirectionsUrl, isValidCoordinates } from "../utils/propertyCoordinates.js";
 import {
   MapPin,
   Phone,
@@ -221,6 +223,9 @@ getApiErrorMessage(error, t, t("details.inquiryError")),
   );
 
   const whatsappUrl = `https://wa.me/${whatsappPhone}?text=${whatsappMessage}`;
+  const coordinates = property.location?.coordinates;
+  const hasCoordinates = isValidCoordinates(coordinates);
+  const directionsUrl = getDirectionsUrl(coordinates);
 
   const canSubmitInquiry =
     user?.role === "user" &&
@@ -408,6 +413,16 @@ getApiErrorMessage(error, t, t("details.inquiryError")),
                 {property.description}
               </p>
             </div>
+
+            {hasCoordinates && (
+              <section className="mt-7 border-t border-slate-100 pt-6">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-lg font-bold text-brand-navy">{language === "en" ? "Property location" : "Goobta hantida"}</h2>
+                  <a href={directionsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800">{language === "en" ? "Get directions with Google Maps" : "Tilmaamaha Google Maps"}</a>
+                </div>
+                <PropertyMap coordinates={coordinates} />
+              </section>
+            )}
           </section>
 
           {/* Agent contact and inquiry */}
