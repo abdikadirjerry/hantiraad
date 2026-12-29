@@ -206,7 +206,8 @@ test("rejects invalid bedroom values", async () => {
   });
 
   assert.equal(response.status, 400);
-  assert.match(response.body.message, /whole numbers/);
+  assert.match(response.body.message, /Bedrooms must be/);
+  assert.equal(response.body.fieldErrors[0].field, "bedrooms");
   assert.equal(uploadCount, 0);
   assert.equal(await Property.countDocuments(), 0);
 });
@@ -221,8 +222,105 @@ test("rejects invalid bathroom values", async () => {
   });
 
   assert.equal(response.status, 400);
-  assert.match(response.body.message, /whole numbers/);
+  assert.match(response.body.message, /Bathrooms must be/);
   assert.equal(uploadCount, 0);
+});
+
+test("rejects null and whitespace-only bathroom values", async () => {
+  for (const bathrooms of [null, "   "]) {
+    const response = await createRequest(createToken(agent), {
+      specifications: JSON.stringify({ bedrooms: 3, bathrooms, areaSize: "180 sqm" }),
+    });
+    assert.equal(response.status, 400);
+    assert.ok(response.body.fieldErrors.some((item) => item.field === "bathrooms"));
+  }
+});
+
+test("accepts a 200-character landmark and rejects a 201-character landmark with field metadata", async () => {
+  const accepted = await createRequest(createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "x".repeat(200) }),
+  });
+  assert.equal(accepted.status, 201);
+
+  const rejected = await createRequest(createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "x".repeat(201) }),
+  });
+  assert.equal(rejected.status, 400);
+  assert.ok(rejected.body.fieldErrors.some((item) => item.field === "landmark" && item.code === "LANDMARK_INVALID"));
+});
+
+for (const [field, otherField] of [["bedrooms", "bathrooms"], ["bathrooms", "bedrooms"]]) {
+  test(`requires ${field} for a House`, async () => {
+    const specifications = { areaSize: "180 sqm", [otherField]: 2 };
+    const response = await createRequest(createToken(agent), {
+      specifications: JSON.stringify(specifications),
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.fieldErrors[0].field, field);
+    assert.equal(response.body.fieldErrors[0].code, `${field.toUpperCase()}_REQUIRED`);
+    assert.equal(uploadCount, 0);
+  });
+
+  test(`requires ${field} for an Apartment`, async () => {
+    const specifications = { areaSize: "120 sqm", [otherField]: 2 };
+    const response = await createRequest(createToken(agent), {
+      propertyCategory: "apartment",
+      specifications: JSON.stringify(specifications),
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.fieldErrors[0].field, field);
+  });
+}
+
+test("rejects room values below zero, above 100, decimal, and nonnumeric", async () => {
+  for (const field of ["bedrooms", "bathrooms"]) {
+    for (const value of [-1, 101, 1.5, "many", true]) {
+      const response = await createRequest(createToken(agent), {
+        specifications: JSON.stringify({
+          bedrooms: field === "bedrooms" ? value : 2,
+          bathrooms: field === "bathrooms" ? value : 2,
+          areaSize: "180 sqm",
+        }),
+      });
+      assert.equal(response.status, 400);
+      assert.equal(response.body.fieldErrors[0].field, field);
+    }
+  }
+});
+
+test("accepts an Apartment with valid room counts", async () => {
+  const response = await createRequest(createToken(agent), {
+    propertyCategory: "apartment",
+    specifications: JSON.stringify({ bedrooms: 0, bathrooms: 100, areaSize: "120 sqm" }),
+  });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.property.specifications.bedrooms, 0);
+  assert.equal(response.body.property.specifications.bathrooms, 100);
+});
+
+test("accepts Land without bedroom or bathroom values", async () => {
+  const response = await createRequest(createToken(agent), {
+    propertyCategory: "land",
+    listingType: "sale",
+    specifications: JSON.stringify({ areaSize: "20m x 20m" }),
+  });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.property.specifications.bedrooms, 0);
+  assert.equal(response.body.property.specifications.bathrooms, 0);
+});
+
+test("rejects Land with missing or whitespace-only area", async () => {
+  for (const areaSize of [undefined, "   "]) {
+    const specifications = areaSize === undefined ? {} : { areaSize };
+    const response = await createRequest(createToken(agent), {
+      propertyCategory: "land",
+      listingType: "sale",
+      specifications: JSON.stringify(specifications),
+    });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.fieldErrors[0].field, "areaSize");
+    assert.equal(response.body.fieldErrors[0].code, "AREA_SIZE_REQUIRED");
+  }
 });
 
 test("rejects an area size longer than 100 characters", async () => {
@@ -326,6 +424,43 @@ test("creates an administrator property as approved", async () => {
   assert.equal(property.availability, "available");
   assert.equal(property.agent.toString(), admin._id.toString());
 });
+
+test("accepts and returns optional property coordinates", async () => {
+  const response = await createRequest(createToken(agent), {
+    location: JSON.stringify({ district: "Hodan", landmark: "", coordinates: { latitude: -90, longitude: 180 } }),
+  });
+  assert.equal(response.status, 201);
+  assert.deepEqual(response.body.property.location.coordinates, { latitude: -90, longitude: 180 });
+  const saved = await Property.findById(response.body.property._id);
+  assert.equal(saved.location.coordinates.latitude, -90);
+  assert.equal(saved.location.coordinates.longitude, 180);
+});
+
+test("accepts properties without coordinates", async () => {
+  const response = await createRequest(createToken(agent));
+  assert.equal(response.status, 201);
+  assert.equal(response.body.property.location.coordinates, undefined);
+});
+
+for (const [label, coordinates] of [
+  ["latitude below range", { latitude: -90.01, longitude: 0 }],
+  ["latitude above range", { latitude: 90.01, longitude: 0 }],
+  ["longitude below range", { latitude: 0, longitude: -180.01 }],
+  ["longitude above range", { latitude: 0, longitude: 180.01 }],
+  ["missing latitude", { longitude: 0 }],
+  ["missing longitude", { latitude: 0 }],
+  ["non-numeric latitude", { latitude: "9.5", longitude: 0 }],
+  ["non-numeric longitude", { latitude: 0, longitude: "44.0" }],
+]) {
+  test(`rejects ${label}`, async () => {
+    const response = await createRequest(createToken(agent), {
+      location: JSON.stringify({ district: "Hodan", landmark: "", coordinates }),
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /Latitude and longitude/);
+    assert.equal(uploadCount, 0);
+  });
+}
 
 test("reports a cleanup warning when partial upload, cleanup queue, and Cloudinary deletion all fail", async () => {
   const originalDestroy = cloudinary.uploader.destroy;

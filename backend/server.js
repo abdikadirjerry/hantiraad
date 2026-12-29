@@ -7,6 +7,10 @@ const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const multer = require("multer");
 const mongoose = require("mongoose");
+const {
+  getManualFinanceDiagnosticContext,
+  installManualFinanceCommandMonitoring,
+} = require("./utils/manualFinanceDiagnosticContext");
 
 const connectDB = require("./config/db");
 
@@ -22,6 +26,7 @@ const favoriteRoutes = require("./routes/favoriteRoutes");
 const agentAccountRoutes = require("./routes/agentAccountRoutes");
 const agencyRoutes = require("./routes/agencyRoutes");
 const verificationRoutes = require("./routes/verificationRoutes");
+const manualFinanceRoutes = require("./routes/manualFinanceRoutes");
 
 const app = express();
 
@@ -187,6 +192,7 @@ app.use("/api/favorites", favoriteRoutes);
 app.use("/api/agent", agentAccountRoutes);
 app.use("/api/agency", agencyRoutes);
 app.use("/api", verificationRoutes);
+app.use("/api/admin/finance", manualFinanceRoutes);
 
 // Unknown API routes
 app.use("/api", (req, res) => {
@@ -196,7 +202,7 @@ app.use("/api", (req, res) => {
 });
 
 // Central error handler
-app.use((error, req, res, next) => {
+const handleError = (error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
   }
@@ -218,6 +224,21 @@ app.use((error, req, res, next) => {
   }
 
   if (error.name === "CastError") {
+    if (process.env.MANUAL_FINANCE_CAST_DIAGNOSTICS === "true") {
+      const safeField = (value) => typeof value === "string" && value.length > 0
+        ? value.slice(0, 128)
+        : "unknown";
+      const context = getManualFinanceDiagnosticContext(error);
+      const modelName = context?.modelName || error.modelName || error.model?.modelName;
+      const metadata = {
+        code: "MONGOOSE_CAST_ERROR",
+        path: safeField(error.path),
+        kind: safeField(error.kind),
+        modelName: safeField(modelName),
+      };
+      if (context?.operation) metadata.operation = safeField(context.operation);
+      console.error("MONGOOSE_CAST_ERROR", metadata);
+    }
     return res.status(400).json({
       message: "Invalid resource identifier or value.",
     });
@@ -260,7 +281,9 @@ app.use((error, req, res, next) => {
   }
 
   return res.status(status).json(response);
-});
+};
+
+app.use(handleError);
 
 const startServer = async () => {
   try {
@@ -269,6 +292,7 @@ const startServer = async () => {
     }
 
     await connectDB();
+    installManualFinanceCommandMonitoring(mongoose.connection.getClient());
 
     startCloudinaryCleanupWorker();
 
@@ -314,4 +338,5 @@ module.exports = {
   app,
   startServer,
   parseTrustProxy,
+  handleError,
 };

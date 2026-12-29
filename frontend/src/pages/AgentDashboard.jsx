@@ -9,8 +9,15 @@ import {
 } from "../api/agentProperties.js";
 import { fetchAgentDashboardData } from "../api/agentDashboard.js";
 import DashboardLayout from "../components/DashboardLayout";
+import { PropertyMap } from "../components/PropertyMap.jsx";
+import { isValidCoordinates } from "../utils/propertyCoordinates.js";
+import {
+  clearCategoryDependentErrors,
+  formatPropertyFieldError,
+  mapPropertyFieldErrors,
+  validatePropertyFields,
+} from "../utils/propertyValidation.js";
 import AccountContextSelector from "../components/AccountContextSelector.jsx";
-import AgencyWorkspace from "../components/AgencyWorkspace.jsx";
 import {
   shouldLoadAgentAccountContexts,
   useAgentAccountContext,
@@ -26,6 +33,7 @@ import {
   getCurrentAgentDashboardMetrics,
   parseAgentDashboardData,
 } from "../utils/agentDashboardData";
+import { formatUsdAmount } from "../utils/formatUsdAmount.js";
 import { MAX_PROPERTY_IMAGES } from "../utils/propertyMediaLimits.js";
 import { getAgentAvailabilityControl } from "../utils/propertyAvailability";
 import {
@@ -39,6 +47,7 @@ import {
 import {
   PlusCircle,
   Building2,
+  BarChart3,
   MessageSquare,
   Trash2,
   Upload,
@@ -48,12 +57,13 @@ import {
   X,
   ImagePlus,
   MapPin,
-  Clock,
   Home,
   DollarSign,
+  CircleDollarSign,
+  BadgeDollarSign,
+  KeyRound,
   RefreshCw,
   CalendarDays,
-  ShieldCheck,
   Send,
   Check,
   AlertTriangle,
@@ -69,6 +79,7 @@ const INITIAL_FORM = {
   propertyCategory: "house",
   district: "",
   landmark: "",
+  coordinates: null,
   bedrooms: "",
   bathrooms: "",
   areaSize: "",
@@ -111,20 +122,30 @@ function StatusBadge({ status, label }) {
   );
 }
 
-function SummaryCard({ icon: Icon, label, value, description }) {
+const METRIC_VISUALS = {
+  totalProperties: { icon: Building2, accent: "bg-sky-600", surface: "bg-sky-50", foreground: "text-sky-800" },
+  totalPropertiesPrice: { icon: CircleDollarSign, accent: "bg-violet-600", surface: "bg-violet-50", foreground: "text-violet-800" },
+  totalSaleProperties: { icon: Home, accent: "bg-emerald-600", surface: "bg-emerald-50", foreground: "text-emerald-800" },
+  totalSalePrice: { icon: BadgeDollarSign, accent: "bg-indigo-600", surface: "bg-indigo-50", foreground: "text-indigo-800" },
+  totalRentProperties: { icon: KeyRound, accent: "bg-amber-600", surface: "bg-amber-50", foreground: "text-amber-900" },
+  totalMonthlyRentPrice: { icon: CalendarDays, accent: "bg-rose-600", surface: "bg-rose-50", foreground: "text-rose-800" },
+};
+
+function SummaryCard({ icon: Icon, label, value, description, visual }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md sm:p-5">
+      <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-1 ${visual.accent}`} />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-slate-500">{label}</p>
-          <p className="mt-2 text-2xl font-bold tabular-nums text-brand-navy">
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p>
+          <p className="mt-2 break-words text-2xl font-extrabold tabular-nums tracking-tight text-brand-navy">
             {value}
           </p>
           {description && (
             <p className="mt-1 text-xs text-slate-400">{description}</p>
           )}
         </div>
-        <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+        <div className={`shrink-0 rounded-xl p-3 ${visual.surface} ${visual.foreground}`}>
           <Icon className="h-5 w-5" />
         </div>
       </div>
@@ -464,84 +485,15 @@ export default function AgentDashboard() {
     selectAccount(accountId);
   }, [selectAccount, resetForm]);
 
-  const refreshAgentAccountContexts = async (preferredAccountId) => {
-    await accountContext.reload();
-    if (preferredAccountId) accountContext.selectAccount(preferredAccountId);
-  };
-
   // FORM VALIDATION
 
   const validateForm = () => {
-    const newErrors = {};
-
-    const title = form.title.trim();
-    const description = form.description.trim();
-    const district = form.district.trim();
-    const price = Number(form.price);
-
-    if (title.length < 5 || title.length > 120) {
-      newErrors.title = tr(
-        "Cinwaanku waa inuu ka koobnaadaa 5 ilaa 120 xaraf.",
-        "Title must contain between 5 and 120 characters.",
-      );
-    }
-
-    if (!form.price.trim() || !Number.isFinite(price) || price < 1) {
-      newErrors.price = tr(
-        "Fadlan gali qiimo sax ah.",
-        "Please enter a valid price.",
-      );
-    }
-
-    if (district.length < 2) {
-      newErrors.district = tr(
-        "Fadlan qor magaca xaafadda.",
-        "Please enter the district name.",
-      );
-    }
-
-    if (description.length < 15 || description.length > 5000) {
-      newErrors.description = tr(
-        "Faahfaahintu waa inay ka koobnaataa 15 ilaa 5000 xaraf.",
-        "Description must contain between 15 and 5,000 characters.",
-      );
-    }
-
-    if (form.propertyCategory === "land") {
-      if (form.listingType !== "sale") {
-        newErrors.listingType = tr(
-          "Dhulka waxaa lagu iibin karaa oo keliya sale.",
-          "Land can only be listed for sale.",
-        );
-      }
-
-      if (!form.areaSize.trim()) {
-        newErrors.areaSize = tr(
-          "Fadlan qor cabbirka dhulka.",
-          "Please enter the land area.",
-        );
-      }
-    }
-
-    if (form.propertyCategory !== "land") {
-      const numericFields = [
-        { name: "bedrooms", value: form.bedrooms },
-        { name: "bathrooms", value: form.bathrooms },
-      ];
-
-      numericFields.forEach(({ name, value }) => {
-        if (value.trim() === "") return;
-
-        const number = Number(value);
-
-        if (!Number.isInteger(number) || number < 0 || number > 100) {
-          newErrors[name] = tr(
-            "Tiradu waa inay u dhexaysaa 0 ilaa 100.",
-            "The value must be an integer between 0 and 100.",
-          );
-        }
-      });
-    }
+    const newErrors = Object.fromEntries(
+      Object.entries(validatePropertyFields(form)).map(([field, code]) => [
+        field,
+        formatPropertyFieldError(code, tr),
+      ]),
+    );
 
     const totalImages = existingImages.length + newImages.length;
 
@@ -587,13 +539,7 @@ export default function AgentDashboard() {
       bathrooms: category === "land" ? "" : current.bathrooms,
     }));
 
-    setErrors((current) => ({
-      ...current,
-      propertyCategory: null,
-      listingType: null,
-      bedrooms: null,
-      bathrooms: null,
-    }));
+    setErrors((current) => clearCategoryDependentErrors(current));
   };
 
   // IMAGE VALIDATION
@@ -776,6 +722,9 @@ export default function AgentDashboard() {
       propertyCategory: property.propertyCategory || "house",
       district: property.location?.district || "",
       landmark: property.location?.landmark || "",
+      coordinates: isValidCoordinates(property.location?.coordinates)
+        ? property.location.coordinates
+        : null,
       bedrooms: isLand ? "" : String(property.specifications?.bedrooms ?? ""),
       bathrooms: isLand
         ? ""
@@ -844,6 +793,7 @@ export default function AgentDashboard() {
           JSON.stringify({
             district: form.district.trim(),
             landmark: form.landmark.trim(),
+            ...(form.coordinates ? { coordinates: form.coordinates } : {}),
           }),
         );
 
@@ -900,12 +850,23 @@ export default function AgentDashboard() {
       onError: (error) => {
         if (!isMountedRef.current) return;
         console.error("Property submission failed:", error);
-        showErrorNotification(
-          "error",
-          error,
-          "Khalad ayaa dhacay. Fadlan mar kale isku day.",
-          "Something went wrong. Please try again.",
+        const fieldErrors = error?.response?.data?.fieldErrors;
+        const { mappedErrors, hasUnmappedError } = mapPropertyFieldErrors(
+          fieldErrors,
+          tr,
+          form.propertyCategory,
         );
+        if (Object.keys(mappedErrors).length > 0) {
+          setErrors((current) => ({ ...current, ...mappedErrors }));
+        }
+        if (hasUnmappedError) {
+          showErrorNotification(
+            "error",
+            error,
+            "Khalad ayaa dhacay. Fadlan mar kale isku day.",
+            "Something went wrong. Please try again.",
+          );
+        }
       },
       onFinally: ({ current }) => {
         if (submitLockRef.current === submissionToken) {
@@ -1104,20 +1065,8 @@ export default function AgentDashboard() {
     (inquiry) => inquiry.status === "contacted",
   ).length;
 
-  const approvedProperties = myProperties.filter(
-    (property) => property.status === "approved",
-  ).length;
-
-  const pendingProperties = myProperties.filter(
-    (property) => property.status === "pending",
-  ).length;
-
-  const rejectedProperties = myProperties.filter(
-    (property) => property.status === "rejected",
-  ).length;
-
-  const availableProperties = myProperties.filter(
-    (property) => property.availability === "available",
+  const closedInquiries = inquiries.filter(
+    (inquiry) => inquiry.status === "closed",
   ).length;
 
   const currentDashboardMetrics = isGlobalAdmin
@@ -1142,19 +1091,19 @@ export default function AgentDashboard() {
       label: tr("Hantidayda", "My Properties"),
       icon: Building2,
     },
+    ...(dashboardRole === "agent"
+      ? [{
+          id: "statistics",
+          label: t("agentDashboardMetrics.title"),
+          icon: BarChart3,
+        }]
+      : []),
     {
       id: "inquiries",
       label: tr("Codsiyada Macaamiisha", "Customer Inquiries"),
       icon: MessageSquare,
       badge: pendingInquiries,
     },
-    ...(dashboardRole === "agent"
-      ? [{
-          id: "agency",
-          label: tr("Hay’adda", "Agency"),
-          icon: Building2,
-        }]
-      : []),
   ];
 
   const getStatusLabel = (status) => {
@@ -1196,14 +1145,16 @@ export default function AgentDashboard() {
     >
       <div className="space-y-6">
         {!isGlobalAdmin && (
-          <AccountContextSelector
-            accounts={accountContext.accounts}
-            selectedAccountId={accountContext.selectedAccountId}
-            onSelect={handleAccountSelect}
-            loading={accountContext.loading}
-            error={accountContext.error}
-            errorKey={accountContext.errorKey}
-          />
+          <div className="flex justify-end">
+            <AccountContextSelector
+              accounts={accountContext.accounts}
+              selectedAccountId={accountContext.selectedAccountId}
+              onSelect={handleAccountSelect}
+              loading={accountContext.loading}
+              error={accountContext.error}
+              errorKey={accountContext.errorKey}
+            />
+          </div>
         )}
 
         {/* NOTIFICATION */}
@@ -1267,105 +1218,62 @@ export default function AgentDashboard() {
           </div>
         )}
 
-        {/* DASHBOARD HERO */}
-        <section className="relative overflow-hidden rounded-3xl bg-brand-navy p-6 text-white shadow-lg sm:p-8">
-          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full border border-white/10" />
-          <div className="pointer-events-none absolute -right-4 -top-8 h-44 w-44 rounded-full border border-brand-gold/20" />
-
-          <div className="relative z-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-            <div>
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-brand-gold/30 bg-brand-gold/10 px-3 py-1.5 text-xs font-semibold text-brand-gold">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {tr("Bogga Dilaalka HantiRaad", "HantiRaad Agent Portal")}
+        {/* AGENT STATISTICS */}
+        {activeTab === "statistics" && dashboardRole === "agent" && currentDashboardMetrics ? (
+          <section aria-labelledby="agent-statistics-title" className="space-y-4">
+            <header className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-white to-brand-silver/50 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">
+              <div>
+                <h2 id="agent-statistics-title" className="text-xl font-extrabold tracking-tight text-brand-navy sm:text-2xl">
+                  {t("agentDashboardMetrics.title")}
+                </h2>
+                <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-600">
+                  {tr("Kaadhadhani waxay soo koobayaan waxqabadka hantidaada iyo macaamiisha.", "These cards summarize your property and customer activity.")}
+                </p>
               </div>
-
-              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                {tr(
-                  "Ku soo dhowow Xarunta Dilaalka",
-                  "Welcome to Your Agent Portal",
-                )}
-              </h2>
-
-              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
-                {tr(
-                  "Maamul hantidaada, la soco codsiyada macaamiisha, kuna ilaali xogtaada mid cusub.",
-                  "Manage your properties, track customer inquiries, and keep your listings up to date.",
-                )}
-              </p>
+              <button
+                type="button"
+                onClick={() => { setDataLoading(true); loadData(); }}
+                disabled={dataLoading}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-brand-navy transition hover:border-brand-gold disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`} />
+                {tr("Cusboonaysii", "Refresh")}
+              </button>
+            </header>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {dashboardMetricCards.map((card) => (
+                <SummaryCard
+                  key={card.labelKey}
+                  icon={METRIC_VISUALS[card.labelKey]?.icon || Building2}
+                  visual={METRIC_VISUALS[card.labelKey] || METRIC_VISUALS.totalProperties}
+                  label={t(`agentDashboardMetrics.${card.labelKey}`)}
+                  value={card.amount ? formatUsdAmount(card.value, language) : card.value}
+                />
+              ))}
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDataLoading(true);
-                loadData();
-              }}
-              disabled={dataLoading}
-              className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/15 disabled:opacity-50 sm:self-center"
-            >
-              <RefreshCw
-                className={`h-4 w-4 ${dataLoading ? "animate-spin" : ""}`}
-              />
-              {tr("Cusboonaysii", "Refresh")}
-            </button>
-          </div>
-        </section>
-
-        {/* SUMMARY CARDS */}
-        {isGlobalAdmin ? (
-          <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <SummaryCard icon={Building2} label={tr("Wadarta Hantida", "Total Properties")} value={myProperties.length} description={tr("Hantida aad diiwaangelisay", "Your listed properties")} />
-            <SummaryCard icon={ShieldCheck} label={tr("La Ansixiyay", "Approved")} value={approvedProperties} description={tr("Hanti diyaar u ah macaamiisha", "Approved listings")} />
-            <SummaryCard icon={Clock} label={tr("Sugaya Ansixinta", "Pending Approval")} value={pendingProperties} description={tr("Sugaya dib-u-eegista Admin-ka", "Awaiting admin review")} />
-            <SummaryCard icon={MessageSquare} label={tr("Codsiyada Sugaya", "Pending Inquiries")} value={pendingInquiries} description={tr("Fariimaha u baahan jawaab", "Messages awaiting a response")} />
           </section>
-        ) : currentDashboardMetrics ? (
-          <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {dashboardMetricCards.map((card) => (
-              <SummaryCard
-                key={card.labelKey}
-                icon={Building2}
-                label={t(`agentDashboardMetrics.${card.labelKey}`)}
-                value={card.value}
-              />
-            ))}
-          </section>
-        ) : (
-          <section role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+        ) : activeTab === "statistics" && dashboardRole === "agent" ? (
+          <section role="status" className="rounded-2xl border border-amber-200 bg-white p-4 text-sm text-slate-600 shadow-sm">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-bold text-brand-navy">{t("agentDashboardMetrics.title")}</h2>
+              <button type="button" onClick={() => { setDataLoading(true); loadData(); }} disabled={dataLoading} className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-50">
+                <RefreshCw className={`h-3.5 w-3.5 ${dataLoading ? "animate-spin" : ""}`} />
+                {tr("Mar kale", "Retry")}
+              </button>
+            </div>
             {accountContext.loading || dataLoading
               ? t("agentDashboardMetrics.loading")
               : t("agentDashboardMetrics.metricsUnavailable")}
           </section>
-        )}
-
-        {/* QUICK STATUS */}
-        {!dataLoading && (
-          <section className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              {tr("Xaaladda guud", "Overview")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-emerald-700">
-              {availableProperties} {tr("La heli karo", "Available")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-red-600">
-              {rejectedProperties} {tr("La diiday", "Rejected")}
-            </span>
-            <span className="h-1 w-1 rounded-full bg-slate-300" />
-            <span className="text-xs font-semibold text-sky-700">
-              {contactedInquiries} {tr("La xiriiray", "Contacted")}
-            </span>
-          </section>
-        )}
+        ) : null}
 
         {/* TAB CONTENT */}
         {activeTab === "add" && (
           <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-100 bg-white p-5 sm:p-7">
+            <div className="border-b border-slate-200 bg-gradient-to-br from-white via-white to-brand-silver/50 p-5 sm:p-7">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-start gap-3">
-                  <div className="rounded-xl bg-brand-silver p-3 text-brand-navy">
+                  <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-emerald-700">
                     {isEditing ? (
                       <Pencil className="h-5 w-5" />
                     ) : (
@@ -1461,6 +1369,7 @@ export default function AgentDashboard() {
                       <input
                         type="number"
                         min="1"
+                        max="100000000000"
                         step="any"
                         value={form.price}
                         onChange={(event) =>
@@ -1489,7 +1398,7 @@ export default function AgentDashboard() {
                     </select>
                   </Field>
 
-                  <Field label={tr("Nooca Hantida", "Property Category")}>
+                  <Field label={tr("Nooca Hantida", "Property Category")} error={errors.propertyCategory}>
                     <select
                       value={form.propertyCategory}
                       onChange={(event) =>
@@ -1504,6 +1413,24 @@ export default function AgentDashboard() {
                       </option>
                     </select>
                   </Field>
+                </div>
+                <div className="mt-5 space-y-3">
+                  <p className="text-sm font-semibold text-brand-navy">{tr("Dooro goobta khariidadda (ikhtiyaari)", "Select location on map (optional)")}</p>
+                  <PropertyMap
+                    selectable
+                    coordinates={form.coordinates}
+                    onSelect={(coordinates) => {
+                      setForm((current) => ({ ...current, coordinates }));
+                      setErrors((current) => ({ ...current, coordinates: null }));
+                    }}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+                    {form.coordinates ? (
+                      <p aria-live="polite">{tr("Latitude", "Latitude")}: {form.coordinates.latitude.toFixed(6)} · {tr("Longitude", "Longitude")}: {form.coordinates.longitude.toFixed(6)}</p>
+                    ) : <p>{tr("Guji khariidadda si aad goob u doorato.", "Click the map to select a location.")}</p>}
+                    <button type="button" onClick={() => { setForm((current) => ({ ...current, coordinates: null })); setErrors((current) => ({ ...current, coordinates: null })); }} disabled={!form.coordinates} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 disabled:cursor-not-allowed disabled:opacity-50">{tr("Nadiifi goobta", "Clear location")}</button>
+                  </div>
+                  {errors.coordinates && <p role="alert" className="text-xs text-red-600">{errors.coordinates}</p>}
                 </div>
               </div>
 
@@ -1528,6 +1455,7 @@ export default function AgentDashboard() {
                   >
                     <input
                       type="text"
+                      maxLength={100}
                       value={form.district}
                       onChange={(event) =>
                         updateField("district", event.target.value)
@@ -1542,6 +1470,7 @@ export default function AgentDashboard() {
 
                   <Field
                     label={tr("Meel caan ah oo u dhow", "Nearby Landmark")}
+                    error={errors.landmark}
                   >
                     <input
                       type="text"
@@ -1576,6 +1505,7 @@ export default function AgentDashboard() {
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     <Field
                       label={tr("Tirada Qolalka", "Bedrooms")}
+                      required
                       error={errors.bedrooms}
                     >
                       <input
@@ -1594,6 +1524,7 @@ export default function AgentDashboard() {
 
                     <Field
                       label={tr("Tirada Suuliyada", "Bathrooms")}
+                      required
                       error={errors.bathrooms}
                     >
                       <input
@@ -1618,6 +1549,7 @@ export default function AgentDashboard() {
                   >
                     <input
                       type="text"
+                      maxLength={100}
                       value={form.areaSize}
                       onChange={(event) =>
                         updateField("areaSize", event.target.value)
@@ -1943,7 +1875,7 @@ export default function AgentDashboard() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center">
               <div>
                 <h2 className="text-lg font-bold text-brand-navy">
                   {tr("Hantida Aad Soo Gelisay", "Your Listed Properties")}
@@ -1965,7 +1897,7 @@ export default function AgentDashboard() {
                   resetForm();
                   setActiveTab("add");
                 }}
-                className="inline-flex items-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-navy px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-gold"
               >
                 <PlusCircle className="h-4 w-4" />
                 {tr("Hanti Cusub", "Add Property")}
@@ -2016,7 +1948,7 @@ export default function AgentDashboard() {
                 {/* DESKTOP TABLE */}
                 <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:block">
                   <div className="overflow-x-auto">
-                    <table className="w-full border-collapse text-left text-sm">
+                    <table className="w-full min-w-[900px] border-collapse text-left text-sm">
                       <thead className="border-b border-slate-200 bg-brand-silver/70 text-[11px] uppercase tracking-wide text-slate-600">
                         <tr>
                           <th className="p-4">{tr("Hantida", "Property")}</th>
@@ -2321,10 +2253,23 @@ export default function AgentDashboard() {
         {/* CUSTOMER INQUIRIES */}
         {activeTab === "inquiries" && (
           <section className="space-y-4">
+            {!dataLoading && (
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                {[
+                  { value: inquiries.length, label: tr("Guudmar", "Overview"), tone: "slate" },
+                  { value: pendingInquiries, label: tr("Sugaya", "Pending"), tone: "amber" },
+                  { value: contactedInquiries, label: tr("Lala xiriiray", "Contacted"), tone: "sky" },
+                  { value: closedInquiries, label: tr("La xiray", "Closed"), tone: "emerald" },
+                ].map((item) => <article key={item.label} className={`rounded-2xl border border-slate-200 border-t-4 ${item.tone === "amber" ? "border-t-amber-500" : item.tone === "sky" ? "border-t-sky-500" : item.tone === "emerald" ? "border-t-emerald-500" : "border-t-brand-gold"} bg-white p-4 shadow-sm`}>
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
+                  <p className={`mt-2 text-2xl font-extrabold tabular-nums ${item.tone === "amber" ? "text-amber-700" : item.tone === "sky" ? "text-sky-700" : item.tone === "emerald" ? "text-emerald-700" : "text-brand-navy"}`}>{item.value}</p>
+                </article>)}
+              </div>
+            )}
             {inquiryActionError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 {renderMessage(inquiryActionError)}
@@ -2527,17 +2472,6 @@ export default function AgentDashboard() {
               </div>
             )}
           </section>
-        )}
-
-        {activeTab === "agency" && dashboardRole === "agent" && (
-          <AgencyWorkspace
-            account={accountContext.selectedAccount}
-            accountId={accountContext.selectedAccountId}
-            revision={accountContext.revision}
-            accounts={accountContext.accounts}
-            properties={myProperties}
-            onAccountContextChanged={refreshAgentAccountContexts}
-          />
         )}
 
       </div>

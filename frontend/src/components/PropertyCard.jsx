@@ -81,8 +81,10 @@ export default function PropertyCard({ property }) {
         />
 
         <span
-          className={`absolute left-3 top-3 rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-wide text-white shadow-sm ${
-            property.listingType === "rent" ? "bg-blue-600" : "bg-brand-navy"
+          className={`absolute left-3 top-3 inline-flex items-center rounded-full border px-3 py-1.5 text-[11px] font-extrabold uppercase tracking-wider shadow-sm backdrop-blur-sm ${
+            property.listingType === "rent"
+              ? "border-sky-100 bg-sky-50/95 text-sky-800"
+              : "border-emerald-100 bg-emerald-50/95 text-emerald-800"
           }`}
         >
           {property.listingType === "rent"
@@ -90,7 +92,13 @@ export default function PropertyCard({ property }) {
             : t("propertyCard.sale")}
         </span>
 
-        <span className="absolute right-3 top-3 rounded-md bg-slate-950/75 px-2.5 py-1 text-xs font-medium capitalize text-white backdrop-blur-sm">
+        <span className={`absolute right-3 top-3 inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-sm backdrop-blur-sm ${
+          property.propertyCategory === "land"
+            ? "border-amber-100 bg-amber-50/95 text-amber-900"
+            : property.propertyCategory === "apartment"
+              ? "border-violet-100 bg-violet-50/95 text-violet-900"
+              : "border-white/80 bg-white/95 text-slate-800"
+        }`}>
           {property.propertyCategory === "house"
             ? t("propertyCard.house")
             : property.propertyCategory === "land"

@@ -110,7 +110,7 @@ router.post("/register", registerLimiter, async (req, res, next) => {
 
     if (!validateEmail(email)) {
       return res.status(400).json({
-        code: "INVALID_PHONE", message: "Please provide a valid email address.",
+        code: "INVALID_EMAIL", message: "Please provide a valid email address.",
       });
     }
 
@@ -140,7 +140,7 @@ router.post("/register", registerLimiter, async (req, res, next) => {
 
     if (existingUser) {
       return res.status(409).json({
-        code: "CONFLICT", message: "An account with this email already exists.",
+        code: "EMAIL_ALREADY_EXISTS", message: "An account with this email already exists.",
       });
     }
 
@@ -165,7 +165,7 @@ router.post("/register", registerLimiter, async (req, res, next) => {
   } catch (error) {
     if (error.code === 11000) {
       return res.status(409).json({
-        code: "CONFLICT", message: "An account with this email already exists.",
+        code: "EMAIL_ALREADY_EXISTS", message: "An account with this email already exists.",
       });
     }
 
@@ -191,13 +191,13 @@ router.post("/login", loginLimiter, async (req, res, next) => {
 
     if (!user || !passwordMatches) {
       return res.status(401).json({
-        code: "TOKEN_INVALID", message: "Invalid email or password.",
+        code: "INVALID_CREDENTIALS", message: "Invalid email or password.",
       });
     }
 
     if (!user.isActive) {
       return res.status(403).json({
-        code: "TOKEN_INVALID", message: "Your account has been deactivated.",
+        code: "ACCOUNT_DEACTIVATED", message: "Your account has been deactivated.",
       });
     }
 
@@ -315,7 +315,7 @@ router.patch(
 
       if (!passwordMatches) {
         return res.status(400).json({
-          code: "INVALID_CREDENTIALS", message: "Current password is incorrect.",
+          code: "CURRENT_PASSWORD_INVALID", message: "Current password is incorrect.",
         });
       }
 
@@ -323,7 +323,7 @@ router.patch(
 
       if (samePassword) {
         return res.status(400).json({
-          code: "TOKEN_INVALID", message: "New password must be different from the current password.",
+          code: "PASSWORD_UNCHANGED", message: "New password must be different from the current password.",
         });
       }
 

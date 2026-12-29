@@ -25,7 +25,7 @@ beforeEach(() => {
     const data = config.url === "/inquiries/agent"
       ? { inquiries: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 }, summary: {} }
       : config.url === "/properties/agent/dashboard/metrics"
-        ? { accountId: "personal-1", metrics: { totalProperties: 0, totalSaleProperties: 0, totalRentProperties: 0 } }
+        ? { accountId: "personal-1", metrics: { totalProperties: 0, totalPropertiesPrice: 0, totalSaleProperties: 0, totalSalePrice: 0, totalRentProperties: 0, totalMonthlyRentPrice: 0 } }
         : [];
     return { data, status: 200, statusText: "OK", headers: {}, config };
   };

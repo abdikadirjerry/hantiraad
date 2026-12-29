@@ -128,6 +128,69 @@ test("admin property collection paginates filtered results with stable metadata"
   assert.equal(response.body.properties[0].status, "approved");
 });
 
+test("admin property statistics aggregate sale and monthly rent prices across all statuses", async () => {
+  await createProperty({ title: "Approved Sale Listing", listingType: "sale", price: 200000, status: "approved", availability: "sold" });
+  await createProperty({ title: "Available Rental Listing", listingType: "rent", price: 1200, status: "approved" });
+  await createProperty({ title: "Rejected Rental Listing", listingType: "rent", price: 800, status: "rejected", availability: "rented" });
+  await Property.collection.insertOne({
+    _id: new mongoose.Types.ObjectId(),
+    listingType: "rent",
+    price: "invalid",
+    status: "pending",
+    availability: "available",
+  });
+
+  const response = await request(app)
+    .get("/api/properties/admin/all?page=1&limit=2")
+    .set("Authorization", `Bearer ${createToken(admin)}`)
+    .expect(200);
+
+  assert.equal(response.body.properties.length, 2);
+  assert.deepEqual({
+    totalProperties: response.body.summary.totalProperties,
+    totalPropertiesPrice: response.body.summary.totalPropertiesPrice,
+    totalSaleProperties: response.body.summary.totalSaleProperties,
+    totalSalePrice: response.body.summary.totalSalePrice,
+    totalRentProperties: response.body.summary.totalRentProperties,
+    totalMonthlyRentPrice: response.body.summary.totalMonthlyRentPrice,
+  }, {
+    totalProperties: 5,
+    totalPropertiesPrice: 277000,
+    totalSaleProperties: 2,
+    totalSalePrice: 275000,
+    totalRentProperties: 3,
+    totalMonthlyRentPrice: 2000,
+  });
+});
+
+test("admin property statistics require Admin authorization and return zero for an empty database", async () => {
+  const denied = await request(app)
+    .get("/api/properties/admin/all")
+    .set("Authorization", `Bearer ${createToken(agent)}`);
+  assert.equal(denied.status, 403);
+
+  await Property.deleteMany({});
+  const empty = await request(app)
+    .get("/api/properties/admin/all")
+    .set("Authorization", `Bearer ${createToken(admin)}`)
+    .expect(200);
+  assert.deepEqual({
+    totalProperties: empty.body.summary.totalProperties,
+    totalPropertiesPrice: empty.body.summary.totalPropertiesPrice,
+    totalSaleProperties: empty.body.summary.totalSaleProperties,
+    totalSalePrice: empty.body.summary.totalSalePrice,
+    totalRentProperties: empty.body.summary.totalRentProperties,
+    totalMonthlyRentPrice: empty.body.summary.totalMonthlyRentPrice,
+  }, {
+    totalProperties: 0,
+    totalPropertiesPrice: 0,
+    totalSaleProperties: 0,
+    totalSalePrice: 0,
+    totalRentProperties: 0,
+    totalMonthlyRentPrice: 0,
+  });
+});
+
 test("prevents agents from moderating properties", async () => {
   const response = await moderationRequest(
     property._id.toString(),
