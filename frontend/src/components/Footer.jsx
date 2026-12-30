@@ -1,6 +1,6 @@
 
 import { Link } from "react-router-dom";
-import { Home, Phone, Mail, MapPin } from "lucide-react";
+import { Phone, Mail, MapPin } from "lucide-react";
 import { useLanguage } from "../context/useLanguage";
 
 export default function Footer() {
@@ -37,15 +37,13 @@ export default function Footer() {
         <div>
           <Link
             to="/"
-            className="mb-3 flex items-center gap-2 text-2xl font-extrabold text-white"
+            className="mb-3 inline-flex"
           >
-            <div className="rounded-lg bg-brand-gold p-1.5">
-              <Home className="h-5 w-5 text-brand-navy" />
-            </div>
-
-            <span>
-              Hanti<span className="text-brand-gold">raad</span>
-            </span>
+            <img
+              src="/hantiraad-bg-navy-logo.svg"
+              alt="HantiRaad"
+              className="h-auto w-44 object-contain sm:w-48"
+            />
           </Link>
 
           <p className="text-sm leading-relaxed text-slate-300/80">

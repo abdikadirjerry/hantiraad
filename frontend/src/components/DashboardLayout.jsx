@@ -94,12 +94,11 @@ export default function DashboardLayout({
             to="/"
             className="flex items-center gap-2.5 text-xl font-extrabold tracking-tight text-white"
           >
-            <div className="rounded-lg bg-[#B99A68] p-1.5">
-              <Home className="h-5 w-5 text-[#17243A]" />
-            </div>
-            <span>
-              Hanti<span className="text-[#B99A68]">raad</span>
-            </span>
+            <img
+              src="/hantiraad-bg-navy-logo.svg"
+              alt="HantiRaad"
+              className="h-auto w-40 max-w-full object-contain sm:w-44"
+            />
           </Link>
 
           <button

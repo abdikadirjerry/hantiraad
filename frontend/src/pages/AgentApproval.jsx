@@ -130,12 +130,13 @@ export default function AgentApproval() {
         <header className="mb-8 flex items-center justify-between gap-4">
           <Link
             to="/"
-            className="flex items-center gap-2 text-2xl font-extrabold text-[#17243A]"
+            className="flex shrink-0 items-center"
           >
-            <Home className="h-7 w-7 text-[#B99A68]" />
-            <span className="text-2xl font-extrabold tracking-tight text-brand-navy">
-            Hanti<span className="text-brand-gold">Raad</span>
-          </span>
+            <img
+              src="/hantiraad-bg-white-logo.svg"
+              alt="HantiRaad"
+              className="h-auto w-32 object-contain sm:w-40"
+            />
           </Link>
 
           <div className="flex items-center gap-2">

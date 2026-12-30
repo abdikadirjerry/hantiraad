@@ -1,6 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Home,
   LogOut,
   ShieldCheck,
   PlusCircle,
@@ -44,13 +43,11 @@ export default function Navbar() {
           aria-label={t("navbar.homeAria")}
           className="group flex shrink-0 items-center gap-2.5 rounded-lg"
         >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-navy text-brand-gold shadow-sm transition-transform duration-200 group-hover:scale-105">
-            <Home className="h-5 w-5" strokeWidth={2.3} />
-          </span>
-
-          <span className="whitespace-nowrap text-2xl font-extrabold tracking-tight text-brand-navy">
-            Hanti<span className="text-brand-gold">Raad</span>
-          </span>
+          <img
+            src="/hantiraad-bg-white-logo.svg"
+            alt="HantiRaad"
+            className="h-auto w-36 object-contain transition-transform duration-200 group-hover:scale-[1.02] sm:w-44 lg:w-48"
+          />
         </Link>
 
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-3 gap-y-2 lg:flex-nowrap lg:gap-x-4">

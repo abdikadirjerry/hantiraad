@@ -4,7 +4,6 @@ import {
   Mail,
   Lock,
   AlertCircle,
-  LogIn,
   Eye,
   EyeOff,
   ShieldCheck,
@@ -133,13 +132,11 @@ export default function Login() {
       <div className="w-full max-w-md">
         {/* Brand introduction */}
         <div className="mb-7 text-center">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-navy text-brand-gold shadow-lg shadow-slate-900/10">
-            <LogIn className="h-7 w-7" strokeWidth={2.2} />
-          </div>
-
-          <p className="mb-2 text-xs font-bold uppercase tracking-[0.22em] text-brand-gold">
-            HantiRaad
-          </p>
+          <img
+            src="/hantiraad-bg-white-logo.svg"
+            alt="HantiRaad"
+            className="mx-auto mb-4 h-auto w-48 object-contain sm:w-56"
+          />
 
           <h1 className="text-3xl font-extrabold tracking-tight text-brand-navy sm:text-4xl">
             {t("login.title")}
